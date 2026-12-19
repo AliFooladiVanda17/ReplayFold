@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://replayfold.local/schemas/verification.v1.schema.json",
+  "title": "ReplayFold Reduction Verification Record (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schema_version",
+    "strategy",
+    "outcome",
+    "one_minimal_verified",
+    "cold_replay_verified",
+    "non_monotonic_observed",
+    "original_count",
+    "reduced_count",
+    "evaluations_used",
+    "invalid_candidates",
+    "retained_event_ids",
+    "baseline_target",
+    "single_deletion_checks"
+  ],
+  "properties": {
+    "schema": { "const": "replayfold.verification" },
+    "schema_version": { "const": 1 },
+    "strategy": { "enum": ["single_delete", "ddmin", "hierarchical", "dependency"] },
+    "outcome": {
+      "enum": [
+        "verified_1_minimal",
+        "empty_trace",
+        "baseline_not_reproduced",
+        "budget_exhausted",
+        "cancelled",
+        "internal_error",
+        "cold_replay_mismatch"
+      ]
+    },
+    "one_minimal_verified": { "type": "boolean" },
+    "cold_replay_verified": { "type": "boolean" },
+    "non_monotonic_observed": { "type": "boolean" },
+    "original_count": { "type": "integer", "minimum": 0 },
+    "reduced_count": { "type": "integer", "minimum": 0 },
+    "evaluations_used": { "type": "integer", "minimum": 0 },
+    "invalid_candidates": { "type": "integer", "minimum": 0 },
+    "budget_limit": { "type": ["integer", "null"], "minimum": 0 },
+    "retained_event_ids": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[1-9][0-9]*$" }
+    },
+    "baseline_target": { "type": ["object", "null"] },
+    "single_deletion_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["retained_event_id", "removal_status", "removal_failure_key", "removal_reason"],
+        "properties": {
+          "retained_event_id": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+          "removal_status": { "type": "string" },
+          "removal_failure_key": { "type": ["object", "null"] },
+          "removal_reason": { "type": "string" }
+        }
+      }
+    },
+    "trials_truncated": { "type": "boolean" },
+    "trials": { "type": "array" }
+  }
+}

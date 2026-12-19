@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://replayfold.local/schemas/report.v1.schema.json",
+  "title": "ReplayFold Comparison & Viewer Report (v1)",
+  "type": "object",
+  "required": ["schema", "schema_version", "metadata", "verdict", "entities", "frames"],
+  "properties": {
+    "schema": { "const": "replayfold.report" },
+    "schema_version": { "const": 1 },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "tool_version",
+        "model",
+        "trace_schema_version",
+        "seed",
+        "policies",
+        "original_event_count",
+        "reduced_event_count",
+        "static_precomputed",
+        "sampling"
+      ],
+      "properties": {
+        "tool_version": { "type": "string" },
+        "model": { "enum": ["retry", "dispatch"] },
+        "trace_schema_version": { "const": 1 },
+        "seed": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
+        "policies": {
+          "type": "array",
+          "items": { "enum": ["faulty", "fixed"] },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "original_event_count": { "type": "integer", "minimum": 0 },
+        "reduced_event_count": { "type": "integer", "minimum": 0 },
+        "static_precomputed": { "type": "boolean" },
+        "sampling": {
+          "type": "object",
+          "required": ["windowed", "strategy", "omitted_count", "preserved_event_ids"],
+          "properties": {
+            "windowed": { "type": "boolean" },
+            "strategy": { "type": "string" },
+            "omitted_count": { "type": "integer", "minimum": 0 },
+            "preserved_event_ids": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["faulty_verdict", "fixed_verdict", "failure_key", "first_divergence", "first_violation"],
+      "properties": {
+        "faulty_verdict": { "type": "string" },
+        "fixed_verdict": { "type": "string" },
+        "failure_key": { "type": ["object", "null"] },
+        "first_divergence": { "type": ["object", "null"] },
+        "first_violation": { "type": ["object", "null"] }
+      }
+    },
+    "entities": {
+      "type": "object",
+      "required": ["actors", "bays"],
+      "properties": {
+        "actors": { "type": "array", "items": { "type": "string" } },
+        "bays": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "initial_state": { "type": "object" },
+    "frames": { "type": "array" },
+    "reduction": { "type": ["object", "null"] }
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://replayfold.local/schemas/trace.v1.schema.json",
+  "title": "ReplayFold Trace Record (v1 JSONL line)",
+  "description": "Schema for each individual JSON object line in a replayfold.trace v1 JSON Lines file.",
+  "oneOf": [
+    { "$ref": "#/$defs/header" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "uint64_str": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "uint64_pos_str": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "int64_str": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)$"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_type", "format", "schema_version", "model", "seed", "event_count"],
+      "properties": {
+        "record_type": { "const": "header" },
+        "format": { "const": "replayfold.trace" },
+        "schema_version": { "const": 1 },
+        "model": { "enum": ["retry", "dispatch"] },
+        "seed": { "$ref": "#/$defs/uint64_str" },
+        "event_count": { "type": "integer", "minimum": 0 },
+        "generator": { "type": "string", "maxLength": 128 },
+        "queue_limit": { "type": "integer", "minimum": 1 },
+        "ordered": { "type": "boolean" }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_type", "event_id", "tick", "actor", "action", "payload"],
+      "properties": {
+        "record_type": { "const": "event" },
+        "event_id": { "$ref": "#/$defs/uint64_pos_str" },
+        "tick": { "$ref": "#/$defs/uint64_str" },
+        "emit_tick": { "$ref": "#/$defs/uint64_str" },
+        "actor": { "$ref": "#/$defs/identifier" },
+        "action": { "enum": ["STEP", "SAVE", "RESTART", "REQUEST", "RELEASE", "REDELIVER"] },
+        "payload": { "type": "object" },
+        "causal_ref": { "$ref": "#/$defs/uint64_pos_str" },
+        "fault": { "enum": ["interrupted_write", "drop"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "STEP" } } },
+          "then": {
+            "not": { "required": ["causal_ref"] },
+            "properties": {
+              "fault": { "const": "drop" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["command_id"],
+                "properties": { "command_id": { "$ref": "#/$defs/int64_str" } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "SAVE" } } },
+          "then": {
+            "not": { "required": ["causal_ref"] },
+            "properties": {
+              "payload": { "type": "object", "additionalProperties": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "RESTART" } } },
+          "then": {
+            "not": { "required": ["causal_ref"] },
+            "properties": {
+              "fault": { "const": "drop" },
+              "payload": { "type": "object", "additionalProperties": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "REQUEST" } } },
+          "then": {
+            "not": { "required": ["causal_ref", "fault"] },
+            "properties": {
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bay", "reservation_id"],
+                "properties": {
+                  "bay": { "$ref": "#/$defs/identifier" },
+                  "reservation_id": { "$ref": "#/$defs/int64_str" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "RELEASE" } } },
+          "then": {
+            "not": { "required": ["causal_ref"] },
+            "properties": {
+              "fault": { "const": "drop" },
+              "payload": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bay", "reservation_id"],
+                "properties": {
+                  "bay": { "$ref": "#/$defs/identifier" },
+                  "reservation_id": { "$ref": "#/$defs/int64_str" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "REDELIVER" } } },
+          "then": {
+            "required": ["causal_ref"],
+            "not": { "required": ["fault"] },
+            "properties": {
+              "payload": { "type": "object", "additionalProperties": false }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
