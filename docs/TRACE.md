@@ -18,8 +18,8 @@ Required fields:
 - `event_count`: non-negative JSON integer matching the exact number of following event lines (`0` is valid and clean)
 
 Optional fields:
-- `generator`: bounded UTF-8 string identifying synthetic generator provenance
-- `queue_limit`: positive JSON integer specifying the simulated in-flight queue capacity (defaults to `4096`)
+- `generator`: bounded UTF-8 string (max 128 bytes) identifying synthetic generator provenance
+- `queue_limit`: positive JSON integer (max `4096` by default) specifying the simulated in-flight queue capacity (defaults to `4096`)
 - `ordered`: boolean indicating whether lines are guaranteed monotonic in `(tick, event_id)` (defaults to `true`)
 
 Unknown header fields are rejected in v1.
@@ -71,6 +71,7 @@ To keep 64-bit integers exact across C++, Python, and JavaScript (`Number.MAX_SA
 - Reject comments, trailing commas, `NaN`, `Infinity`, unescaped control characters, trailing garbage after `}`, blank lines, mismatched `event_count`, and missing trailing newline on non-empty files.
 - Writers emit LF (`\n`) using binary mode on Windows. Readers accept LF and CRLF, and reject bare `\r`.
 - Actionable errors report `(line, col)` on stderr and exit with status `2` (`malformed_input`) or `4` (`resource_exhaustion`).
+- Strict JSON Schema note: JSON Schema `maxLength` counts Unicode codepoints, whereas the C++ parser enforces byte limits (`64` UTF-8 bytes for `actor`/`bay`, `128` UTF-8 bytes for `generator`, `256` UTF-8 bytes for generic strings).
 - Traces are pure data; never evaluate trace strings as code, HTML, or shell commands.
 
 ## 4. Resource Limits
