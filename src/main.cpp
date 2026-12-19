@@ -1,0 +1,1236 @@
+#include "compare.hpp"
+#include "export_test.hpp"
+#include "json_strict.hpp"
+#include "reduce.hpp"
+#include "replayfold/engine.hpp"
+#include "replayfold/trace.hpp"
+#include "replayfold/types.hpp"
+
+#include <csignal>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+volatile std::sig_atomic_t g_cancelled = 0;
+
+void SignalHandler(int /*signum*/) {
+  g_cancelled = 1;
+}
+
+bool IsCancelled() noexcept {
+  return g_cancelled != 0;
+}
+
+std::string PathToUtf8(const std::filesystem::path& path) {
+  const std::u8string u8 = path.u8string();
+  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::filesystem::path Utf8ToPath(std::string_view utf8) {
+  std::u8string u8;
+  u8.reserve(utf8.size());
+  for (const char ch : utf8) {
+    u8.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
+  }
+  return std::filesystem::path(u8);
+}
+
+std::string SanitizeStderrText(std::string_view text) {
+  static constexpr std::string_view kHexDigits = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (const char ch : text) {
+    const auto byte = static_cast<unsigned char>(ch);
+    if (byte < 0x20U || byte == 0x7FU) {
+      out += "\\x";
+      out.push_back(kHexDigits[(byte >> 4U) & 0x0FU]);
+      out.push_back(kHexDigits[byte & 0x0FU]);
+    } else {
+      out.push_back(ch);
+    }
+  }
+  return out;
+}
+
+void PrintDiagnosticStderr(const replayfold::Diagnostic& diag) {
+  std::cerr << "error";
+  if (!diag.code.empty()) {
+    std::cerr << " [" << SanitizeStderrText(diag.code) << "]";
+  }
+  if (diag.line > 0U) {
+    std::cerr << " (line " << diag.line;
+    if (diag.col > 0U) {
+      std::cerr << ", col " << diag.col;
+    }
+    std::cerr << ")";
+  }
+  if (diag.event_id > 0U) {
+    std::cerr << " [event_id=" << diag.event_id << "]";
+  }
+  std::cerr << ": " << SanitizeStderrText(diag.message) << "\n";
+}
+
+void PrintErrorJsonAndStderr(replayfold::Verdict verdict, const replayfold::Diagnostic& diag,
+                             std::optional<int> exit_override = std::nullopt) {
+  const int code = exit_override.value_or(replayfold::ReplayExitCode(verdict));
+  PrintDiagnosticStderr(diag);
+  std::cout << "{\"verdict\":\"" << replayfold::JsonEscapeString(replayfold::ToString(verdict))
+            << "\",\"exit_code\":" << code
+            << ",\"diagnostic\":" << replayfold::DiagnosticToJson(diag) << "}\n";
+}
+
+std::string FormatReplayJsonWithExitCode(const replayfold::ReplayResult& result,
+                                         replayfold::Model model, replayfold::Policy policy,
+                                         int exit_code) {
+  std::string out;
+  out.reserve(256U);
+  out += "{\"model\":\"";
+  out += replayfold::JsonEscapeString(replayfold::ToString(model));
+  out += "\",\"policy\":\"";
+  out += replayfold::JsonEscapeString(replayfold::ToString(policy));
+  out += "\",\"verdict\":\"";
+  out += replayfold::JsonEscapeString(replayfold::ToString(result.verdict));
+  out += "\",\"exit_code\":";
+  out += replayfold::Int64ToDecimal(static_cast<std::int64_t>(exit_code));
+  out += ",\"events_processed\":\"";
+  out += replayfold::Uint64ToDecimal(result.events_processed);
+  out += "\",\"failure_key\":";
+  out += result.failure_key.has_value() ? replayfold::FailureKeyToJson(*result.failure_key) : "null";
+  out += ",\"diagnostic\":";
+  out += replayfold::DiagnosticToJson(result.diagnostic);
+  out.push_back('}');
+  return out;
+}
+
+void PrintUsage(std::ostream& os) {
+  os << "ReplayFold " << replayfold::kToolVersion << " (simulation evidence CLI)\n"
+     << "Usage:\n"
+     << "  replayfold --help | --version\n"
+     << "  replayfold generate --case retry|dispatch [--golden | --seed <u64> --events "
+        "<u64>] --out <path> [--force]\n"
+     << "  replayfold replay <trace.jsonl> --policy faulty|fixed [--expect <verdict>] "
+        "[--validate-full-history]\n"
+     << "  replayfold reduce <trace.jsonl> --strategy "
+        "single_delete|ddmin|hierarchical|dependency --out <path> "
+        "[--verification-out <path>] [--budget <u64>] [--force]\n"
+     << "  replayfold compare <trace.jsonl> --out <path> [--validate-full-history] "
+        "[--force]\n"
+     << "  replayfold export-test <trace.jsonl> --out <dir> [--force]\n"
+     << "  replayfold report <trace.jsonl> --out <path.html> [--force]\n";
+}
+
+bool MatchFlagValue(const std::vector<std::string_view>& args, std::size_t& idx,
+                    std::string_view flag, std::optional<std::string_view>& out,
+                    std::string& err_msg) {
+  const std::string_view arg = args[idx];
+  if (arg == flag) {
+    if (idx + 1U >= args.size()) {
+      err_msg = "missing value for option " + std::string(flag);
+      return true;
+    }
+    out = args[++idx];
+    return true;
+  }
+  if (arg.size() > flag.size() && arg.substr(0U, flag.size()) == flag &&
+      arg[flag.size()] == '=') {
+    out = arg.substr(flag.size() + 1U);
+    return true;
+  }
+  return false;
+}
+
+replayfold::Verdict CheckOutputAllowed(const std::filesystem::path& path, bool force,
+                                       replayfold::Diagnostic& err) {
+  if (path.empty()) {
+    err = replayfold::Diagnostic{"empty_output_path", "output path must not be empty", 0U, 0U, 0U};
+    return replayfold::Verdict::kMalformedInput;
+  }
+  std::error_code ec;
+  const auto sym_status = std::filesystem::symlink_status(path, ec);
+  if (!ec && std::filesystem::exists(sym_status)) {
+    if (std::filesystem::is_directory(sym_status)) {
+      err = replayfold::Diagnostic{"output_is_directory",
+                                   "output path is a directory: " + PathToUtf8(path), 0U, 0U, 0U};
+      return replayfold::Verdict::kMalformedInput;
+    }
+    if (!force) {
+      err = replayfold::Diagnostic{"output_exists",
+                                   "output file already exists (use --force to overwrite): " +
+                                       PathToUtf8(path),
+                                   0U, 0U, 0U};
+      return replayfold::Verdict::kMalformedInput;
+    }
+    if (std::filesystem::is_symlink(sym_status)) {
+      std::error_code target_ec;
+      const auto target_status = std::filesystem::status(path, target_ec);
+      if (!target_ec && std::filesystem::is_directory(target_status)) {
+        err = replayfold::Diagnostic{"output_is_directory",
+                                     "output symlink resolves to a directory: " + PathToUtf8(path),
+                                     0U, 0U, 0U};
+        return replayfold::Verdict::kMalformedInput;
+      }
+    }
+  }
+
+  const std::filesystem::path parent =
+      path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+  const auto parent_status = std::filesystem::status(parent, ec);
+  if (ec || !std::filesystem::exists(parent_status) ||
+      !std::filesystem::is_directory(parent_status)) {
+    err = replayfold::Diagnostic{"parent_dir_missing",
+                                 "parent directory does not exist: " + PathToUtf8(parent), 0U, 0U,
+                                 0U};
+    return replayfold::Verdict::kMalformedInput;
+  }
+
+  return replayfold::Verdict::kClean;
+}
+
+std::string EscapeJsonForHtmlScript(std::string_view json) {
+  std::string out;
+  out.reserve(json.size() + 64U);
+  for (std::size_t i = 0; i < json.size(); ++i) {
+    const unsigned char b = static_cast<unsigned char>(json[i]);
+    if (b == '<') {
+      out += "\\u003c";
+    } else if (b == '>') {
+      out += "\\u003e";
+    } else if (b == '&') {
+      out += "\\u0026";
+    } else if (b == 0xE2U && i + 2U < json.size() &&
+               static_cast<unsigned char>(json[i + 1U]) == 0x80U &&
+               static_cast<unsigned char>(json[i + 2U]) == 0xA8U) {
+      out += "\\u2028";
+      i += 2U;
+    } else if (b == 0xE2U && i + 2U < json.size() &&
+               static_cast<unsigned char>(json[i + 1U]) == 0x80U &&
+               static_cast<unsigned char>(json[i + 2U]) == 0xA9U) {
+      out += "\\u2029";
+      i += 2U;
+    } else {
+      out.push_back(json[i]);
+    }
+  }
+  return out;
+}
+
+std::string BuildMinimalHtmlReport(std::string_view comparison_json) {
+  const std::string safe_json = EscapeJsonForHtmlScript(comparison_json);
+  std::string html;
+  html.reserve(safe_json.size() + 4096U);
+  html += R"HTML(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>ReplayFold Simulation Evidence Report</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 1.5rem; max-width: 1120px; line-height: 1.45; }
+  .badge { display: inline-block; padding: 0.15rem 0.5rem; border: 1px solid currentColor; border-radius: 4px; font-size: 0.85rem; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .card { border: 1px solid #8886; border-radius: 6px; padding: 0.75rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin-top: 1rem; }
+  th, td { border: 1px solid #8885; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
+  tr.div { background: rgba(217, 119, 6, 0.18); }
+  tr.viol { background: rgba(220, 38, 38, 0.22); }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
+  pre { white-space: pre-wrap; word-break: break-word; margin: 0.25rem 0 0; }
+</style>
+</head>
+<body>
+<h1>ReplayFold Simulation Evidence Report</h1>
+<p class="badge">Synthetic discrete-event simulation evidence (offline, zero external assets)</p>
+<div id="summary" class="summary"></div>
+<div id="failure-box" class="card"></div>
+<table>
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Event ID</th>
+      <th>Tick</th>
+      <th>Actor</th>
+      <th>Action</th>
+      <th>Payload / Fault</th>
+      <th>Faulty State</th>
+      <th>Fixed State</th>
+      <th>Flags</th>
+    </tr>
+  </thead>
+  <tbody id="frames-body"></tbody>
+</table>
+<script id="replayfold-data" type="application/json">)HTML";
+  html += safe_json;
+  html += R"HTML(</script>
+<script>
+(function() {
+  "use strict";
+  const raw = document.getElementById("replayfold-data").textContent;
+  const data = JSON.parse(raw);
+
+  function addCard(parent, title, text) {
+    const card = document.createElement("div");
+    card.className = "card";
+    const h = document.createElement("strong");
+    h.textContent = title;
+    const p = document.createElement("div");
+    p.textContent = text;
+    card.appendChild(h);
+    card.appendChild(p);
+    parent.appendChild(card);
+  }
+
+  const summary = document.getElementById("summary");
+  addCard(summary, "Model / Seed", data.metadata.model + " / seed=" + data.metadata.seed);
+  addCard(summary, "Verdicts", "faulty=" + data.verdict.faulty_verdict + " | fixed=" + data.verdict.fixed_verdict);
+  addCard(summary, "Events", String(data.metadata.reduced_event_count));
+  addCard(summary, "First Divergence",
+    data.verdict.first_divergence
+      ? "event " + data.verdict.first_divergence.event_id + " (tick " + data.verdict.first_divergence.tick + "): " + data.verdict.first_divergence.summary
+      : "none");
+  addCard(summary, "First Violation",
+    data.verdict.first_violation
+      ? "event " + data.verdict.first_violation.event_id + " (tick " + data.verdict.first_violation.tick + "): " + data.verdict.first_violation.summary
+      : "none");
+
+  const fbox = document.getElementById("failure-box");
+  const fh = document.createElement("strong");
+  fh.textContent = "Failure Key";
+  const fpre = document.createElement("pre");
+  fpre.textContent = data.verdict.failure_key ? JSON.stringify(data.verdict.failure_key, null, 2) : "null";
+  fbox.appendChild(fh);
+  fbox.appendChild(fpre);
+
+  function formatPolicyState(snap) {
+    if (!snap) return "";
+    const parts = [snap.status + " (" + snap.outcome + ")"];
+    if (snap.state && snap.state.actors) {
+      for (const actor of Object.keys(snap.state.actors)) {
+        const st = snap.state.actors[actor];
+        parts.push("actor " + actor + ": pos=" + st.position + " last_cmd=" + String(st.last_cmd_id) +
+          " ckpt=" + (st.checkpoint ? "{" + st.checkpoint.position + "," + String(st.checkpoint.last_cmd_id) + "}" : "null"));
+      }
+    }
+    if (snap.observer_violation) {
+      parts.push("violation=" + snap.observer_violation);
+    }
+    return parts.join("\n");
+  }
+
+  function addCell(tr, text) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    tr.appendChild(td);
+  }
+
+  const tbody = document.getElementById("frames-body");
+  for (const fr of data.frames) {
+    const tr = document.createElement("tr");
+    if (fr.is_violation) tr.className = "viol";
+    else if (fr.is_divergence) tr.className = "div";
+
+    addCell(tr, String(fr.display_index));
+    addCell(tr, fr.event_id);
+    addCell(tr, fr.tick);
+    addCell(tr, fr.actor);
+    addCell(tr, fr.action);
+    addCell(tr, JSON.stringify(fr.payload) + (fr.fault ? " [fault=" + fr.fault + "]" : ""));
+    addCell(tr, formatPolicyState(fr.faulty));
+    addCell(tr, formatPolicyState(fr.fixed));
+    const flags = [];
+    if (fr.is_divergence) flags.push("DIVERGED");
+    if (fr.is_violation) flags.push("VIOLATION");
+    addCell(tr, flags.join(", "));
+    tbody.appendChild(tr);
+  }
+})();
+</script>
+</body>
+</html>
+)HTML";
+  return html;
+}
+
+int HandleGenerate(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> case_str;
+  std::optional<std::string_view> seed_str;
+  std::optional<std::string_view> events_str;
+  std::optional<std::string_view> out_str;
+  bool golden = false;
+  bool force = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--golden") {
+      golden = true;
+    } else if (args[i] == "--force") {
+      force = true;
+    } else if (MatchFlagValue(args, i, "--case", case_str, err_msg) ||
+               MatchFlagValue(args, i, "--seed", seed_str, err_msg) ||
+               MatchFlagValue(args, i, "--events", events_str, err_msg) ||
+               MatchFlagValue(args, i, "--out", out_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!case_str.has_value() || !out_str.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "generate requires --case and --out", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+  const auto model = replayfold::ParseModel(*case_str);
+  if (!model.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"invalid_model", "expected --case retry|dispatch, got: " + std::string(*case_str), 0U,
+         0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_str);
+  replayfold::Diagnostic err;
+  const replayfold::Verdict out_ok = CheckOutputAllowed(out_path, force, err);
+  if (out_ok != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(out_ok, err);
+    return replayfold::ReplayExitCode(out_ok);
+  }
+
+  replayfold::Trace trace;
+  if (golden) {
+    if (*model == replayfold::Model::kDispatch) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kInternalError,
+          {"dispatch_not_implemented", "dispatch model scheduled for Milestone 2", 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
+    }
+    trace = replayfold::GenerateGoldenTrace(*model);
+  } else {
+    if (!seed_str.has_value() || !events_str.has_value()) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "generate requires --seed and --events (or --golden)",
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    const auto seed = replayfold::ParseUint64Canonical(*seed_str);
+    const auto events = replayfold::ParseUint64Canonical(*events_str);
+    if (!seed.has_value() || !events.has_value()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "--seed and --events must be canonical unsigned 64-bit decimal integers",
+           0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    replayfold::GenerateResult gen = replayfold::GenerateTrace(*model, *seed, *events);
+    if (gen.verdict != replayfold::Verdict::kClean || !gen.trace.has_value()) {
+      PrintErrorJsonAndStderr(gen.verdict, gen.error);
+      return replayfold::ReplayExitCode(gen.verdict);
+    }
+    trace = std::move(*gen.trace);
+  }
+
+  const std::string content = replayfold::SerializeTraceJsonl(trace);
+  const replayfold::Verdict write_v = replayfold::WriteFileAtomic(out_path, content, force, err);
+  if (write_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(write_v, err);
+    return replayfold::ReplayExitCode(write_v);
+  }
+
+  std::cout << "{\"command\":\"generate\",\"model\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(trace.header.model))
+            << "\",\"seed\":\"" << replayfold::Uint64ToDecimal(trace.header.seed)
+            << "\",\"event_count\":"
+            << replayfold::Uint64ToDecimal(static_cast<std::uint64_t>(trace.events.size()))
+            << ",\"out\":\"" << replayfold::JsonEscapeString(PathToUtf8(out_path)) << "\"}\n";
+  return 0;
+}
+
+int HandleReplay(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> policy_str;
+  std::optional<std::string_view> expect_str;
+  bool validate_full = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--validate-full-history") {
+      validate_full = true;
+    } else if (MatchFlagValue(args, i, "--policy", policy_str, err_msg) ||
+               MatchFlagValue(args, i, "--expect", expect_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!trace_arg.has_value()) {
+      trace_arg = args[i];
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unexpected positional argument: " +
+                                                std::string(args[i]),
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!trace_arg.has_value() || !policy_str.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "replay requires <trace.jsonl> and --policy", 0U, 0U,
+                             0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+  const auto policy = replayfold::ParsePolicy(*policy_str);
+  if (!policy.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"invalid_policy", "expected --policy faulty|fixed, got: " + std::string(*policy_str), 0U,
+         0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+  std::optional<replayfold::Verdict> expected;
+  if (expect_str.has_value()) {
+    expected = replayfold::ParseVerdict(*expect_str);
+    if (!expected.has_value()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_verdict", "unknown --expect verdict: " + std::string(*expect_str), 0U, 0U,
+           0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (IsCancelled()) {
+    const replayfold::Diagnostic diag{"cancelled", "execution cancelled by signal", 0U, 0U, 0U};
+    PrintErrorJsonAndStderr(replayfold::Verdict::kCancelled, diag);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kCancelled);
+  }
+
+  replayfold::ParseResult parsed = replayfold::ParseTraceFile(Utf8ToPath(*trace_arg));
+  if (parsed.verdict != replayfold::Verdict::kClean || !parsed.trace.has_value()) {
+    const int exit_code = expected.has_value() ? (parsed.verdict == *expected ? 0 : 1)
+                                               : replayfold::ReplayExitCode(parsed.verdict);
+    PrintErrorJsonAndStderr(parsed.verdict, parsed.error, exit_code);
+    return exit_code;
+  }
+
+  if (IsCancelled()) {
+    const replayfold::Diagnostic diag{"cancelled", "execution cancelled by signal", 0U, 0U, 0U};
+    PrintErrorJsonAndStderr(replayfold::Verdict::kCancelled, diag);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kCancelled);
+  }
+
+  const replayfold::Limits defaults;
+  replayfold::ReplayOptions opts;
+  opts.policy = *policy;
+  opts.validate_full_history = validate_full;
+  opts.record_frames = false;
+  opts.queue_limit = parsed.trace->header.queue_limit;
+  opts.max_actors = defaults.max_actors;
+  opts.max_bays = defaults.max_bays;
+
+  const replayfold::ReplayResult res = replayfold::ReplayTrace(*parsed.trace, opts);
+  if (IsCancelled()) {
+    const replayfold::Diagnostic diag{"cancelled", "execution cancelled by signal", 0U, 0U, 0U};
+    PrintErrorJsonAndStderr(replayfold::Verdict::kCancelled, diag);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kCancelled);
+  }
+
+  if (res.verdict == replayfold::Verdict::kInvalidHistory ||
+      res.verdict == replayfold::Verdict::kResourceExhaustion ||
+      res.verdict == replayfold::Verdict::kInternalError) {
+    PrintDiagnosticStderr(res.diagnostic);
+  }
+
+  if (expected.has_value()) {
+    const int exit_code = (res.verdict == *expected) ? 0 : 1;
+    std::cout << FormatReplayJsonWithExitCode(res, parsed.trace->header.model, *policy, exit_code)
+              << "\n";
+    return exit_code;
+  }
+  std::cout << replayfold::SerializeReplayJson(res, parsed.trace->header.model, *policy) << "\n";
+  return replayfold::ReplayExitCode(res.verdict);
+}
+
+int HandleReduce(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> strategy_str;
+  std::optional<std::string_view> out_str;
+  std::optional<std::string_view> verif_out_str;
+  std::optional<std::string_view> budget_str;
+  bool force = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--force") {
+      force = true;
+    } else if (MatchFlagValue(args, i, "--strategy", strategy_str, err_msg) ||
+               MatchFlagValue(args, i, "--out", out_str, err_msg) ||
+               MatchFlagValue(args, i, "--verification-out", verif_out_str, err_msg) ||
+               MatchFlagValue(args, i, "--budget", budget_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!trace_arg.has_value()) {
+      trace_arg = args[i];
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unexpected positional argument: " +
+                                                std::string(args[i]),
+                               0U, 0U, 0U});
+      return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!trace_arg.has_value() || !strategy_str.has_value() || !out_str.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"cli_error", "reduce requires <trace.jsonl>, --strategy, and --out", 0U, 0U, 0U});
+    return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const auto strategy = replayfold::ParseReductionStrategy(*strategy_str);
+  if (!strategy.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"invalid_strategy",
+                             "expected single_delete|ddmin|hierarchical|dependency, got: " +
+                                 std::string(*strategy_str),
+                             0U, 0U, 0U});
+    return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+  }
+  if (*strategy != replayfold::ReductionStrategy::kSingleDelete &&
+      *strategy != replayfold::ReductionStrategy::kDdmin) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kInternalError,
+        {"strategy_not_implemented",
+         "reduction strategy '" + std::string(*strategy_str) + "' scheduled for Milestone 3", 0U,
+         0U, 0U});
+    return replayfold::ReduceExitCode(replayfold::Verdict::kInternalError);
+  }
+
+  std::optional<std::uint64_t> budget;
+  if (budget_str.has_value()) {
+    budget = replayfold::ParseUint64Canonical(*budget_str);
+    if (!budget.has_value()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_budget", "--budget must be a canonical unsigned 64-bit decimal integer", 0U,
+           0U, 0U});
+      return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_str);
+  replayfold::Diagnostic err;
+  replayfold::Verdict out_ok = CheckOutputAllowed(out_path, force, err);
+  if (out_ok != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(out_ok, err);
+    return replayfold::ReduceExitCode(out_ok);
+  }
+  std::optional<std::filesystem::path> verif_path;
+  if (verif_out_str.has_value()) {
+    verif_path = Utf8ToPath(*verif_out_str);
+    out_ok = CheckOutputAllowed(*verif_path, force, err);
+    if (out_ok != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(out_ok, err);
+      return replayfold::ReduceExitCode(out_ok);
+    }
+    std::error_code ec1;
+    std::error_code ec2;
+    const auto canon_out = std::filesystem::weakly_canonical(out_path, ec1);
+    const auto canon_verif = std::filesystem::weakly_canonical(*verif_path, ec2);
+    if (!ec1 && !ec2 && canon_out == canon_verif) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"same_output_paths",
+                               "--out and --verification-out must refer to distinct files", 0U, 0U,
+                               0U});
+      return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  replayfold::ParseResult parsed = replayfold::ParseTraceFile(Utf8ToPath(*trace_arg));
+  if (parsed.verdict != replayfold::Verdict::kClean || !parsed.trace.has_value()) {
+    PrintErrorJsonAndStderr(parsed.verdict, parsed.error);
+    return replayfold::ReduceExitCode(parsed.verdict);
+  }
+
+  replayfold::Trace trace = std::move(*parsed.trace);
+  if (trace.header.model == replayfold::Model::kDispatch) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kInternalError,
+        {"dispatch_not_implemented", "dispatch model scheduled for Milestone 2", 0U, 0U, 0U});
+    return replayfold::ReduceExitCode(replayfold::Verdict::kInternalError);
+  }
+
+  replayfold::CanonicalizeOrder(trace.events);
+
+  const auto id_of = [](const replayfold::Event& ev) noexcept -> std::uint64_t {
+    return ev.event_id;
+  };
+  const auto key_to_json = [](const replayfold::FailureKey& k) -> std::string {
+    return replayfold::FailureKeyToJson(k);
+  };
+
+  auto emit_verification = [&](const std::string& verif_json) -> bool {
+    if (verif_path.has_value()) {
+      replayfold::Diagnostic v_err;
+      const replayfold::Verdict vv =
+          replayfold::WriteFileAtomic(*verif_path, verif_json + "\n", force, v_err);
+      if (vv != replayfold::Verdict::kClean) {
+        PrintErrorJsonAndStderr(vv, v_err);
+        return false;
+      }
+    }
+    std::cout << verif_json << "\n";
+    return true;
+  };
+
+  replayfold::Limits defaults;
+  auto make_replay_opts = [&]() {
+    replayfold::ReplayOptions opts;
+    opts.policy = replayfold::Policy::kFaulty;
+    opts.validate_full_history = false;
+    opts.record_frames = false;
+    opts.queue_limit = trace.header.queue_limit;
+    opts.max_actors = defaults.max_actors;
+    opts.max_bays = defaults.max_bays;
+    return opts;
+  };
+
+  if (trace.events.empty()) {
+    replayfold::ReductionResult<replayfold::Event, replayfold::FailureKey> empty_res;
+    empty_res.strategy = *strategy;
+    empty_res.outcome = replayfold::ReductionOutcome::kEmptyTrace;
+    empty_res.budget_limit = budget;
+    const std::string verif_json =
+        replayfold::SerializeVerificationJson(empty_res, key_to_json, id_of);
+    const std::string out_content = replayfold::SerializeTraceJsonl(trace);
+    const replayfold::Verdict wv = replayfold::WriteFileAtomic(out_path, out_content, force, err);
+    if (wv != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(wv, err);
+      return replayfold::ReduceExitCode(wv);
+    }
+    if (!emit_verification(verif_json)) {
+      return 1;
+    }
+    return 0;
+  }
+
+  // Enforce cancellation and zero budget BEFORE invoking the baseline replay.
+  if (IsCancelled()) {
+    replayfold::ReductionResult<replayfold::Event, replayfold::FailureKey> cancel_res;
+    cancel_res.strategy = *strategy;
+    cancel_res.outcome = replayfold::ReductionOutcome::kCancelled;
+    cancel_res.original_count = trace.events.size();
+    cancel_res.reduced_count = trace.events.size();
+    cancel_res.evaluations_used = 0ULL;
+    cancel_res.budget_limit = budget;
+    cancel_res.reduced_items = trace.events;
+    const std::string verif_json =
+        replayfold::SerializeVerificationJson(cancel_res, key_to_json, id_of);
+    PrintDiagnosticStderr({"cancelled", "execution cancelled before baseline replay", 0U, 0U, 0U});
+    if (!emit_verification(verif_json)) {
+      return 1;
+    }
+    return replayfold::ReduceExitCode(replayfold::Verdict::kCancelled);
+  }
+  if (budget.has_value() && *budget == 0ULL) {
+    replayfold::ReductionResult<replayfold::Event, replayfold::FailureKey> budget_res;
+    budget_res.strategy = *strategy;
+    budget_res.outcome = replayfold::ReductionOutcome::kBudgetExhausted;
+    budget_res.original_count = trace.events.size();
+    budget_res.reduced_count = trace.events.size();
+    budget_res.evaluations_used = 0ULL;
+    budget_res.budget_limit = budget;
+    budget_res.reduced_items = trace.events;
+    const std::string verif_json =
+        replayfold::SerializeVerificationJson(budget_res, key_to_json, id_of);
+    if (!emit_verification(verif_json)) {
+      return 1;
+    }
+    return replayfold::ReduceExitCode(replayfold::Verdict::kBudgetExhausted);
+  }
+
+  const replayfold::ReplayResult baseline = replayfold::ReplayTrace(trace, make_replay_opts());
+  if (baseline.verdict == replayfold::Verdict::kTargetReproduced &&
+      !baseline.failure_key.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kInternalError,
+        {"missing_failure_key", "baseline returned target_reproduced without a failure_key", 0U,
+         0U, 0U});
+    return replayfold::ReduceExitCode(replayfold::Verdict::kInternalError);
+  }
+  if (baseline.verdict != replayfold::Verdict::kTargetReproduced) {
+    replayfold::ReductionResult<replayfold::Event, replayfold::FailureKey> fail_res;
+    fail_res.strategy = *strategy;
+    fail_res.outcome = replayfold::ReductionOutcome::kBaselineNotReproduced;
+    fail_res.original_count = trace.events.size();
+    fail_res.reduced_count = trace.events.size();
+    fail_res.evaluations_used = 1ULL;
+    fail_res.budget_limit = budget;
+    fail_res.reduced_items = trace.events;
+    const std::string verif_json =
+        replayfold::SerializeVerificationJson(fail_res, key_to_json, id_of);
+    if (baseline.verdict == replayfold::Verdict::kClean) {
+      PrintDiagnosticStderr(
+          {"no_target_failure",
+           "non-empty trace is clean under faulty policy; output trace left untouched", 0U, 0U,
+           0U});
+    } else {
+      PrintDiagnosticStderr(baseline.diagnostic);
+    }
+    if (!emit_verification(verif_json)) {
+      return 1;
+    }
+    return replayfold::ReduceExitCode(baseline.verdict);
+  }
+
+  const replayfold::FailureKey baseline_target = *baseline.failure_key;
+  const replayfold::PredicateResult<replayfold::FailureKey> baseline_pred{
+      baseline.verdict, baseline.failure_key, 1ULL, baseline.diagnostic.message};
+
+  const auto predicate = [&](const std::vector<replayfold::Event>& candidate)
+      -> replayfold::PredicateResult<replayfold::FailureKey> {
+    replayfold::Trace cand_trace;
+    cand_trace.header = trace.header;
+    cand_trace.header.event_count = static_cast<std::uint64_t>(candidate.size());
+    cand_trace.header.ordered = true;
+    cand_trace.events = candidate;
+    const replayfold::ReplayResult r = replayfold::ReplayTrace(cand_trace, make_replay_opts());
+    return replayfold::PredicateResult<replayfold::FailureKey>{r.verdict, r.failure_key, 1ULL,
+                                                               r.diagnostic.message};
+  };
+
+  replayfold::ReduceOptions reduce_opts;
+  reduce_opts.strategy = *strategy;
+  reduce_opts.max_evaluations = budget;
+  reduce_opts.max_trial_log_entries = 256U;
+  reduce_opts.is_cancelled = IsCancelled;
+
+  auto result = replayfold::ReduceSequenceWithBaseline(
+      trace.events, baseline_target, baseline_pred, predicate, key_to_json, id_of, reduce_opts);
+
+  replayfold::Trace reduced_trace;
+  reduced_trace.header = trace.header;
+  reduced_trace.header.event_count = static_cast<std::uint64_t>(result.reduced_items.size());
+  reduced_trace.header.ordered = true;
+  reduced_trace.events = result.reduced_items;
+
+  const std::string reduced_jsonl = replayfold::SerializeTraceJsonl(reduced_trace);
+  const replayfold::Verdict write_v =
+      replayfold::WriteFileAtomic(out_path, reduced_jsonl, force, err);
+  if (write_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(write_v, err);
+    return replayfold::ReduceExitCode(write_v);
+  }
+
+  // Cold replay verification from disk.
+  if (result.outcome == replayfold::ReductionOutcome::kVerified1Minimal) {
+    replayfold::ParseResult cold_parsed = replayfold::ParseTraceFile(out_path);
+    if (cold_parsed.verdict != replayfold::Verdict::kClean || !cold_parsed.trace.has_value()) {
+      result.one_minimal_verified = false;
+      result.cold_replay_verified = false;
+      result.outcome = replayfold::ReductionOutcome::kColdReplayMismatch;
+      PrintDiagnosticStderr(cold_parsed.error);
+    } else {
+      const replayfold::ReplayResult cold_res =
+          replayfold::ReplayTrace(*cold_parsed.trace, make_replay_opts());
+      if (cold_res.verdict == replayfold::Verdict::kTargetReproduced &&
+          cold_res.failure_key == baseline_target) {
+        result.cold_replay_verified = true;
+      } else {
+        result.one_minimal_verified = false;
+        result.cold_replay_verified = false;
+        result.outcome = replayfold::ReductionOutcome::kColdReplayMismatch;
+        PrintDiagnosticStderr(
+            {"cold_replay_mismatch",
+             "cold replay of reduced trace failed to reproduce exact baseline FailureKey", 0U, 0U,
+             0U});
+      }
+    }
+  }
+
+  const std::string verif_json = replayfold::SerializeVerificationJson(result, key_to_json, id_of);
+  if (!emit_verification(verif_json)) {
+    return 1;
+  }
+
+  switch (result.outcome) {
+    case replayfold::ReductionOutcome::kVerified1Minimal:
+      return (result.one_minimal_verified && result.cold_replay_verified) ? 0 : 1;
+    case replayfold::ReductionOutcome::kEmptyTrace:
+      return 0;
+    case replayfold::ReductionOutcome::kBudgetExhausted:
+      return replayfold::ReduceExitCode(replayfold::Verdict::kBudgetExhausted);
+    case replayfold::ReductionOutcome::kCancelled:
+      return replayfold::ReduceExitCode(replayfold::Verdict::kCancelled);
+    case replayfold::ReductionOutcome::kBaselineNotReproduced:
+    case replayfold::ReductionOutcome::kColdReplayMismatch:
+    case replayfold::ReductionOutcome::kInternalError:
+      return 1;
+  }
+  return 1;
+}
+
+int HandleCompare(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> out_str;
+  bool validate_full = false;
+  bool force = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--validate-full-history") {
+      validate_full = true;
+    } else if (args[i] == "--force") {
+      force = true;
+    } else if (MatchFlagValue(args, i, "--out", out_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!trace_arg.has_value()) {
+      trace_arg = args[i];
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unexpected positional argument: " +
+                                                std::string(args[i]),
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!trace_arg.has_value() || !out_str.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "compare requires <trace.jsonl> and --out", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_str);
+  replayfold::Diagnostic err;
+  const replayfold::Verdict out_ok = CheckOutputAllowed(out_path, force, err);
+  if (out_ok != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(out_ok, err);
+    return replayfold::ReplayExitCode(out_ok);
+  }
+
+  replayfold::ParseResult parsed = replayfold::ParseTraceFile(Utf8ToPath(*trace_arg));
+  if (parsed.verdict != replayfold::Verdict::kClean || !parsed.trace.has_value()) {
+    PrintErrorJsonAndStderr(parsed.verdict, parsed.error);
+    return replayfold::ReplayExitCode(parsed.verdict);
+  }
+
+  const replayfold::ComparisonResult comp =
+      replayfold::CompareTrace(*parsed.trace, /*record_frames=*/true, validate_full);
+  if (comp.faulty_verdict == replayfold::Verdict::kInternalError ||
+      comp.fixed_verdict == replayfold::Verdict::kInternalError) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kInternalError, comp.diagnostic);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
+  }
+
+  const std::string report_json = replayfold::SerializeComparisonJson(
+      comp, *parsed.trace, "null", /*static_precomputed=*/true);
+  const replayfold::Verdict write_v =
+      replayfold::WriteFileAtomic(out_path, report_json + "\n", force, err);
+  if (write_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(write_v, err);
+    return replayfold::ReplayExitCode(write_v);
+  }
+
+  std::cout << "{\"command\":\"compare\",\"out\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_path)) << "\",\"faulty_verdict\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(comp.faulty_verdict))
+            << "\",\"fixed_verdict\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(comp.fixed_verdict))
+            << "\",\"first_divergence\":" << replayfold::DivergenceInfoToJson(comp.first_divergence)
+            << ",\"first_violation\":" << replayfold::DivergenceInfoToJson(comp.first_violation)
+            << ",\"failure_key\":"
+            << (comp.failure_key.has_value() ? replayfold::FailureKeyToJson(*comp.failure_key)
+                                             : "null")
+            << "}\n";
+  return replayfold::ReplayExitCode(comp.faulty_verdict);
+}
+
+int HandleExportTest(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> out_str;
+  bool force = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--force") {
+      force = true;
+    } else if (MatchFlagValue(args, i, "--out", out_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!trace_arg.has_value()) {
+      trace_arg = args[i];
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unexpected positional argument: " +
+                                                std::string(args[i]),
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!trace_arg.has_value() || !out_str.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "export-test requires <trace.jsonl> and --out", 0U, 0U,
+                             0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  replayfold::ParseResult parsed = replayfold::ParseTraceFile(Utf8ToPath(*trace_arg));
+  if (parsed.verdict != replayfold::Verdict::kClean || !parsed.trace.has_value()) {
+    PrintErrorJsonAndStderr(parsed.verdict, parsed.error);
+    return replayfold::ReplayExitCode(parsed.verdict);
+  }
+
+  const std::filesystem::path out_dir = Utf8ToPath(*out_str);
+  replayfold::Diagnostic err;
+  const replayfold::Verdict v =
+      replayfold::ExportRegressionBundle(*parsed.trace, out_dir, force, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+
+  std::cout << "{\"command\":\"export-test\",\"out\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_dir)) << "\",\"trace\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_dir / "trace.jsonl"))
+            << "\",\"manifest\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_dir / "manifest.json"))
+            << "\",\"test\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_dir / "test_regression.py")) << "\"}\n";
+  return 0;
+}
+
+int HandleReport(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> out_str;
+  bool force = false;
+  std::string err_msg;
+
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--force") {
+      force = true;
+    } else if (MatchFlagValue(args, i, "--out", out_str, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", err_msg, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U,
+                               0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!trace_arg.has_value()) {
+      trace_arg = args[i];
+    } else {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unexpected positional argument: " +
+                                                std::string(args[i]),
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!trace_arg.has_value() || !out_str.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "report requires <trace.jsonl> and --out", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_str);
+  replayfold::Diagnostic err;
+  const replayfold::Verdict out_ok = CheckOutputAllowed(out_path, force, err);
+  if (out_ok != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(out_ok, err);
+    return replayfold::ReplayExitCode(out_ok);
+  }
+
+  replayfold::ParseResult parsed = replayfold::ParseTraceFile(Utf8ToPath(*trace_arg));
+  if (parsed.verdict != replayfold::Verdict::kClean || !parsed.trace.has_value()) {
+    PrintErrorJsonAndStderr(parsed.verdict, parsed.error);
+    return replayfold::ReplayExitCode(parsed.verdict);
+  }
+
+  const replayfold::ComparisonResult comp = replayfold::CompareTrace(
+      *parsed.trace, /*record_frames=*/true, /*validate_full_history=*/false);
+  if (comp.faulty_verdict == replayfold::Verdict::kInternalError ||
+      comp.fixed_verdict == replayfold::Verdict::kInternalError) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kInternalError, comp.diagnostic);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
+  }
+
+  const std::string comp_json = replayfold::SerializeComparisonJson(
+      comp, *parsed.trace, "null", /*static_precomputed=*/true);
+  const std::string html = BuildMinimalHtmlReport(comp_json);
+  const replayfold::Verdict write_v = replayfold::WriteFileAtomic(out_path, html, force, err);
+  if (write_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(write_v, err);
+    return replayfold::ReplayExitCode(write_v);
+  }
+
+  std::cout << "{\"command\":\"report\",\"out\":\""
+            << replayfold::JsonEscapeString(PathToUtf8(out_path)) << "\",\"frames\":"
+            << replayfold::Uint64ToDecimal(static_cast<std::uint64_t>(comp.frames.size()))
+            << ",\"faulty_verdict\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(comp.faulty_verdict))
+            << "\",\"fixed_verdict\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(comp.fixed_verdict)) << "\"}\n";
+  return 0;
+}
+
+int RunCli(const std::vector<std::string>& args_owned) {
+  std::signal(SIGINT, SignalHandler);
+
+  if (args_owned.size() < 2U) {
+    PrintUsage(std::cerr);
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::string_view cmd = args_owned[1];
+  if (cmd == "--help" || cmd == "-h") {
+    PrintUsage(std::cout);
+    return 0;
+  }
+  if (cmd == "--version" || cmd == "-v") {
+    std::cout << "replayfold " << replayfold::kToolVersion << "\n";
+    return 0;
+  }
+
+  std::vector<std::string_view> rest;
+  rest.reserve(args_owned.size() - 2U);
+  for (std::size_t i = 2U; i < args_owned.size(); ++i) {
+    rest.emplace_back(args_owned[i]);
+  }
+
+  if (cmd == "generate") {
+    return HandleGenerate(rest);
+  }
+  if (cmd == "replay") {
+    return HandleReplay(rest);
+  }
+  if (cmd == "reduce") {
+    return HandleReduce(rest);
+  }
+  if (cmd == "compare") {
+    return HandleCompare(rest);
+  }
+  if (cmd == "export-test") {
+    return HandleExportTest(rest);
+  }
+  if (cmd == "report") {
+    return HandleReport(rest);
+  }
+
+  PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                          {"unknown_command", "unknown command: " + std::string(cmd), 0U, 0U, 0U});
+  return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+}
+
+#ifdef _WIN32
+std::optional<std::string> WideToUtf8(const wchar_t* wide) {
+  if (wide == nullptr) {
+    return std::string{};
+  }
+  if (*wide == L'\0') {
+    return std::string{};
+  }
+  const int needed =
+      WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) {
+    return std::nullopt;
+  }
+  std::string utf8(static_cast<std::size_t>(needed - 1), '\0');
+  const int converted = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, utf8.data(),
+                                            needed, nullptr, nullptr);
+  if (converted <= 0) {
+    return std::nullopt;
+  }
+  return utf8;
+}
+#endif
+
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+  std::vector<std::string> args;
+  args.reserve(static_cast<std::size_t>(argc > 0 ? argc : 0));
+  for (int i = 0; i < argc; ++i) {
+    auto utf8 = WideToUtf8(argv[i]);
+    if (!utf8.has_value()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_cli_utf16", "command-line argument contains invalid UTF-16", 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    args.push_back(std::move(*utf8));
+  }
+  return RunCli(args);
+}
+#else
+int main(int argc, char** argv) {
+  std::vector<std::string> args;
+  args.reserve(static_cast<std::size_t>(argc > 0 ? argc : 0));
+  for (int i = 0; i < argc; ++i) {
+    args.emplace_back(argv[i] != nullptr ? argv[i] : "");
+  }
+  return RunCli(args);
+}
+#endif
