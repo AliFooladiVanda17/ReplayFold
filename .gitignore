@@ -1,0 +1,64 @@
+# Master brief and local agent configuration (kept out of Git history)
+ReplayFold-Production-Prompt.md
+.agents/
+
+# Local build trees and user CMake presets
+build/
+build-*/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+
+# Compiler and linker outputs
+*.obj
+*.o
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.profraw
+*.profdata
+*.gcda
+*.gcno
+*.gcov
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node / frontend tooling
+node_modules/
+web/dist/
+.npm/
+*.tsbuildinfo
+
+# Packaging and temporary outputs
+dist/
+*.tmp
+*.partial
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor local state
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
