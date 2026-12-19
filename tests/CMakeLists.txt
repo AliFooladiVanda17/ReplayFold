@@ -1,0 +1,21 @@
+function(replayfold_add_test_executable target_name source_file)
+  add_executable(${target_name} "${source_file}")
+  target_compile_features(${target_name} PRIVATE cxx_std_20)
+  target_include_directories(
+    ${target_name}
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(
+    ${target_name}
+    PRIVATE
+      replayfold_core
+      replayfold_warnings
+  )
+  add_test(NAME ${target_name} COMMAND ${target_name})
+endfunction()
+
+replayfold_add_test_executable(test_json_trace test_json_trace.cpp)
+replayfold_add_test_executable(test_case_a test_case_a.cpp)
+replayfold_add_test_executable(test_reduce test_reduce.cpp)
