@@ -1,5 +1,6 @@
 #include "export_test.hpp"
 
+#include "compare.hpp"
 #include "json_strict.hpp"
 #include "replayfold/engine.hpp"
 
@@ -54,6 +55,17 @@ std::string BuildManifestJson(const Trace& trace, const ComparisonResult& comp) 
   out += ",\n";
   out += "    \"failure_key\": ";
   out += comp.failure_key.has_value() ? FailureKeyToJson(*comp.failure_key) : "null";
+  out += "\n";
+  out += "  },\n";
+  out += "  \"diagnostic_metadata\": {\n";
+  out += "    \"stale_release_event_id\": ";
+  out += OptionalEventIdToJson(comp.stale_release_event_id);
+  out += ",\n";
+  out += "    \"incumbent\": ";
+  out += OptionalClaimPairToJson(comp.incumbent);
+  out += ",\n";
+  out += "    \"challenger\": ";
+  out += OptionalClaimPairToJson(comp.challenger);
   out += "\n";
   out += "  },\n";
   out += "  \"reproduce_commands\": [\n";
@@ -166,6 +178,11 @@ Verdict ExportRegressionBundle(const Trace& trace, const std::filesystem::path& 
       comp.fixed_verdict == Verdict::kInternalError) {
     error = comp.diagnostic;
     return Verdict::kInternalError;
+  }
+  if (comp.faulty_verdict == Verdict::kResourceExhaustion ||
+      comp.fixed_verdict == Verdict::kResourceExhaustion) {
+    error = comp.diagnostic;
+    return Verdict::kResourceExhaustion;
   }
   if (comp.faulty_verdict != Verdict::kTargetReproduced || !comp.failure_key.has_value()) {
     error = Diagnostic{"no_target_failure",

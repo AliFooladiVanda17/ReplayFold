@@ -5,15 +5,21 @@
 #include "replayfold/engine.hpp"
 #include "replayfold/trace.hpp"
 #include "replayfold/types.hpp"
+#include "scheduler.hpp"
+#include "timetravel.hpp"
 
+#include <algorithm>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #ifdef _WIN32
@@ -113,6 +119,12 @@ std::string FormatReplayJsonWithExitCode(const replayfold::ReplayResult& result,
   out += replayfold::Uint64ToDecimal(result.events_processed);
   out += "\",\"failure_key\":";
   out += result.failure_key.has_value() ? replayfold::FailureKeyToJson(*result.failure_key) : "null";
+  out += ",\"stale_release_event_id\":";
+  out += replayfold::OptionalEventIdToJson(result.stale_release_event_id);
+  out += ",\"incumbent\":";
+  out += replayfold::OptionalClaimPairToJson(result.incumbent);
+  out += ",\"challenger\":";
+  out += replayfold::OptionalClaimPairToJson(result.challenger);
   out += ",\"diagnostic\":";
   out += replayfold::DiagnosticToJson(result.diagnostic);
   out.push_back('}');
@@ -124,12 +136,13 @@ void PrintUsage(std::ostream& os) {
      << "Usage:\n"
      << "  replayfold --help | --version\n"
      << "  replayfold generate --case retry|dispatch [--golden | --seed <u64> --events "
-        "<u64>] --out <path> [--force]\n"
+        "<u64> [--rovers <u64>] [--profile standard|competing|clean|drop|interrupted|overflow]] "
+        "--out <path> [--force]\n"
      << "  replayfold replay <trace.jsonl> --policy faulty|fixed [--expect <verdict>] "
         "[--validate-full-history]\n"
      << "  replayfold reduce <trace.jsonl> --strategy "
         "single_delete|ddmin|hierarchical|dependency --out <path> "
-        "[--verification-out <path>] [--budget <u64>] [--force]\n"
+        "[--verification-out <path>] [--budget <u64>] [--checkpoint-cache] [--force]\n"
      << "  replayfold compare <trace.jsonl> --out <path> [--validate-full-history] "
         "[--force]\n"
      << "  replayfold export-test <trace.jsonl> --out <dir> [--force]\n"
@@ -318,6 +331,15 @@ std::string BuildMinimalHtmlReport(std::string_view comparison_json) {
   fpre.textContent = data.verdict.failure_key ? JSON.stringify(data.verdict.failure_key, null, 2) : "null";
   fbox.appendChild(fh);
   fbox.appendChild(fpre);
+  if (data.verdict.stale_release_event_id !== null || data.verdict.incumbent !== null || data.verdict.challenger !== null) {
+    const metaPre = document.createElement("pre");
+    metaPre.textContent = "Diagnostic metadata (excluded from failure_key): " + JSON.stringify({
+      stale_release_event_id: data.verdict.stale_release_event_id,
+      incumbent: data.verdict.incumbent,
+      challenger: data.verdict.challenger
+    }, null, 2);
+    fbox.appendChild(metaPre);
+  }
 
   function formatPolicyState(snap) {
     if (!snap) return "";
@@ -327,6 +349,21 @@ std::string BuildMinimalHtmlReport(std::string_view comparison_json) {
         const st = snap.state.actors[actor];
         parts.push("actor " + actor + ": pos=" + st.position + " last_cmd=" + String(st.last_cmd_id) +
           " ckpt=" + (st.checkpoint ? "{" + st.checkpoint.position + "," + String(st.checkpoint.last_cmd_id) + "}" : "null"));
+      }
+    }
+    if (snap.state && snap.state.dispatcher) {
+      const claimMap = snap.state.local_claims || {};
+      const bays = Object.keys(snap.state.dispatcher);
+      for (const bay of bays) {
+        const d = snap.state.dispatcher[bay];
+        const dispText = d ? (d.actor + "/" + d.reservation_id) : "free";
+        const claims = Object.prototype.hasOwnProperty.call(claimMap, bay) && Array.isArray(claimMap[bay]) ? claimMap[bay].map((c) => c.actor + "/" + c.reservation_id).join(",") : "";
+        parts.push("bay " + bay + ": dispatcher=" + dispText + " claims=[" + claims + "]");
+      }
+      if (snap.state.in_flight_release) {
+        const r = snap.state.in_flight_release;
+        parts.push("in_flight_release: #" + r.release_event_id + " " + r.actor + " " + r.bay + "/" + r.reservation_id +
+          " active=" + String(r.matched_active_res_id));
       }
     }
     if (snap.observer_violation) {
@@ -352,7 +389,11 @@ std::string BuildMinimalHtmlReport(std::string_view comparison_json) {
     addCell(tr, fr.tick);
     addCell(tr, fr.actor);
     addCell(tr, fr.action);
-    addCell(tr, JSON.stringify(fr.payload) + (fr.fault ? " [fault=" + fr.fault + "]" : ""));
+    const meta = [];
+    if (fr.causal_ref !== null && fr.causal_ref !== undefined) meta.push("causal_ref=" + fr.causal_ref);
+    if (fr.emit_tick !== null && fr.emit_tick !== undefined) meta.push("emit_tick=" + fr.emit_tick);
+    if (fr.fault) meta.push("fault=" + fr.fault);
+    addCell(tr, JSON.stringify(fr.payload) + (meta.length ? " [" + meta.join(", ") + "]" : ""));
     addCell(tr, formatPolicyState(fr.faulty));
     addCell(tr, formatPolicyState(fr.fixed));
     const flags = [];
@@ -373,6 +414,8 @@ int HandleGenerate(const std::vector<std::string_view>& args) {
   std::optional<std::string_view> case_str;
   std::optional<std::string_view> seed_str;
   std::optional<std::string_view> events_str;
+  std::optional<std::string_view> rovers_str;
+  std::optional<std::string_view> profile_str;
   std::optional<std::string_view> out_str;
   bool golden = false;
   bool force = false;
@@ -386,6 +429,8 @@ int HandleGenerate(const std::vector<std::string_view>& args) {
     } else if (MatchFlagValue(args, i, "--case", case_str, err_msg) ||
                MatchFlagValue(args, i, "--seed", seed_str, err_msg) ||
                MatchFlagValue(args, i, "--events", events_str, err_msg) ||
+               MatchFlagValue(args, i, "--rovers", rovers_str, err_msg) ||
+               MatchFlagValue(args, i, "--profile", profile_str, err_msg) ||
                MatchFlagValue(args, i, "--out", out_str, err_msg)) {
       if (!err_msg.empty()) {
         PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
@@ -424,11 +469,11 @@ int HandleGenerate(const std::vector<std::string_view>& args) {
 
   replayfold::Trace trace;
   if (golden) {
-    if (*model == replayfold::Model::kDispatch) {
-      PrintErrorJsonAndStderr(
-          replayfold::Verdict::kInternalError,
-          {"dispatch_not_implemented", "dispatch model scheduled for Milestone 2", 0U, 0U, 0U});
-      return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
+    if (rovers_str.has_value() || profile_str.has_value()) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "--golden cannot be combined with --rovers or --profile",
+                               0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
     }
     trace = replayfold::GenerateGoldenTrace(*model);
   } else {
@@ -447,7 +492,30 @@ int HandleGenerate(const std::vector<std::string_view>& args) {
            0U, 0U, 0U});
       return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
     }
-    replayfold::GenerateResult gen = replayfold::GenerateTrace(*model, *seed, *events);
+    std::size_t rover_count = 0U;
+    if (rovers_str.has_value()) {
+      const auto parsed_rovers = replayfold::ParseUint64Canonical(*rovers_str);
+      const replayfold::Limits defaults;
+      if (!parsed_rovers.has_value()) {
+        PrintErrorJsonAndStderr(
+            replayfold::Verdict::kMalformedInput,
+            {"cli_error", "--rovers must be a canonical unsigned 64-bit decimal integer", 0U, 0U,
+             0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+      if (*parsed_rovers > static_cast<std::uint64_t>(defaults.max_actors) ||
+          *parsed_rovers > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
+        PrintErrorJsonAndStderr(
+            replayfold::Verdict::kResourceExhaustion,
+            {"max_actors_exceeded", "requested --rovers exceeds default max_actors (4096)", 0U, 0U,
+             0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kResourceExhaustion);
+      }
+      rover_count = static_cast<std::size_t>(*parsed_rovers);
+    }
+    const std::string_view profile = profile_str.value_or("standard");
+    replayfold::GenerateResult gen =
+        replayfold::GenerateWithProfile(*model, *seed, *events, rover_count, profile);
     if (gen.verdict != replayfold::Verdict::kClean || !gen.trace.has_value()) {
       PrintErrorJsonAndStderr(gen.verdict, gen.error);
       return replayfold::ReplayExitCode(gen.verdict);
@@ -555,7 +623,7 @@ int HandleReplay(const std::vector<std::string_view>& args) {
   opts.policy = *policy;
   opts.validate_full_history = validate_full;
   opts.record_frames = false;
-  opts.queue_limit = parsed.trace->header.queue_limit;
+  opts.queue_limit = std::min(parsed.trace->header.queue_limit, defaults.max_queue_limit);
   opts.max_actors = defaults.max_actors;
   opts.max_bays = defaults.max_bays;
 
@@ -582,18 +650,138 @@ int HandleReplay(const std::vector<std::string_view>& args) {
   return replayfold::ReplayExitCode(res.verdict);
 }
 
+replayfold::DependencyHint BuildDependencyHint(const std::vector<replayfold::Event>& events,
+                                               replayfold::Model model,
+                                               const replayfold::FailureKey& target) {
+  replayfold::DependencyHint hint;
+  hint.removal_priority.assign(events.size(), 0U);
+  if (events.empty()) {
+    return hint;
+  }
+
+  std::size_t trigger_idx = events.size() - 1U;
+  for (std::size_t i = 0U; i < events.size(); ++i) {
+    if (events[i].event_id == target.trigger_event_id) {
+      trigger_idx = i;
+      break;
+    }
+  }
+
+  if (model == replayfold::Model::kRetry) {
+    std::map<std::string, std::size_t> prev_actor_idx;
+    std::map<std::string, std::size_t> last_save_idx;
+    std::map<std::pair<std::string, replayfold::CommandId>, std::size_t> prev_cmd_idx;
+
+    for (std::size_t i = 0U; i < events.size(); ++i) {
+      const replayfold::Event& ev = events[i];
+      if (const auto ait = prev_actor_idx.find(ev.actor); ait != prev_actor_idx.end()) {
+        hint.edges.emplace_back(i, ait->second);
+      }
+      prev_actor_idx[ev.actor] = i;
+
+      if (ev.action == replayfold::Action::kSave) {
+        if (ev.fault == replayfold::FaultKind::kNone) {
+          last_save_idx[ev.actor] = i;
+        }
+      } else if (ev.action == replayfold::Action::kRestart) {
+        if (const auto sit = last_save_idx.find(ev.actor); sit != last_save_idx.end()) {
+          hint.edges.emplace_back(i, sit->second);
+        }
+      } else if (ev.action == replayfold::Action::kStep) {
+        const auto cmd_key = std::make_pair(ev.actor, ev.command_id);
+        if (const auto cit = prev_cmd_idx.find(cmd_key); cit != prev_cmd_idx.end()) {
+          hint.edges.emplace_back(i, cit->second);
+        }
+        prev_cmd_idx[cmd_key] = i;
+      }
+
+      if (ev.actor == target.actor) {
+        hint.removal_priority[i] = (i <= trigger_idx) ? 2U : 1U;
+      }
+    }
+    return hint;
+  }
+
+  // Case B (dispatch): explicit REDELIVER->RELEASE causal edges and intra-bay
+  // RELEASE->REQUEST edges, keeping unrelated bays at priority 0.
+  std::map<replayfold::EventId, std::size_t> id_to_idx;
+  std::map<std::tuple<std::string, std::string, replayfold::ReservationId>, std::size_t>
+      prior_req_idx;
+  std::vector<std::string> effective_bay(events.size());
+
+  for (std::size_t i = 0U; i < events.size(); ++i) {
+    const replayfold::Event& ev = events[i];
+    id_to_idx.emplace(ev.event_id, i);
+
+    if (ev.action == replayfold::Action::kRequest) {
+      effective_bay[i] = ev.bay;
+      prior_req_idx[std::make_tuple(ev.actor, ev.bay, ev.reservation_id)] = i;
+    } else if (ev.action == replayfold::Action::kRelease) {
+      effective_bay[i] = ev.bay;
+      const auto rkey = std::make_tuple(ev.actor, ev.bay, ev.reservation_id);
+      if (const auto rit = prior_req_idx.find(rkey); rit != prior_req_idx.end()) {
+        hint.edges.emplace_back(i, rit->second);
+      }
+    } else if (ev.action == replayfold::Action::kRedeliver && ev.causal_ref.has_value()) {
+      if (const auto cit = id_to_idx.find(*ev.causal_ref); cit != id_to_idx.end()) {
+        hint.edges.emplace_back(i, cit->second);
+        if (events[cit->second].action == replayfold::Action::kRelease) {
+          effective_bay[i] = events[cit->second].bay;
+        }
+      }
+    }
+  }
+
+  // Build adjacency for reverse causal walk so referenced RELEASE/REQUEST
+  // ancestors of target.bay events up to trigger_idx are also priority 2.
+  std::vector<std::vector<std::size_t>> deps(events.size());
+  for (const auto& [from_idx, to_idx] : hint.edges) {
+    if (from_idx < events.size() && to_idx < events.size() && from_idx != to_idx) {
+      deps[from_idx].push_back(to_idx);
+    }
+  }
+
+  std::vector<std::size_t> stack;
+  for (std::size_t i = 0U; i < events.size(); ++i) {
+    if (!effective_bay[i].empty() && effective_bay[i] == target.bay) {
+      if (i <= trigger_idx) {
+        hint.removal_priority[i] = 2U;
+        stack.push_back(i);
+      } else {
+        hint.removal_priority[i] = 1U;
+      }
+    }
+  }
+
+  while (!stack.empty()) {
+    const std::size_t cur = stack.back();
+    stack.pop_back();
+    for (const std::size_t anc : deps[cur]) {
+      if (hint.removal_priority[anc] < 2U) {
+        hint.removal_priority[anc] = 2U;
+        stack.push_back(anc);
+      }
+    }
+  }
+
+  return hint;
+}
+
 int HandleReduce(const std::vector<std::string_view>& args) {
   std::optional<std::string_view> trace_arg;
   std::optional<std::string_view> strategy_str;
   std::optional<std::string_view> out_str;
   std::optional<std::string_view> verif_out_str;
   std::optional<std::string_view> budget_str;
+  bool use_checkpoint_cache = false;
   bool force = false;
   std::string err_msg;
 
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--force") {
       force = true;
+    } else if (args[i] == "--checkpoint-cache") {
+      use_checkpoint_cache = true;
     } else if (MatchFlagValue(args, i, "--strategy", strategy_str, err_msg) ||
                MatchFlagValue(args, i, "--out", out_str, err_msg) ||
                MatchFlagValue(args, i, "--verification-out", verif_out_str, err_msg) ||
@@ -634,15 +822,6 @@ int HandleReduce(const std::vector<std::string_view>& args) {
                                  std::string(*strategy_str),
                              0U, 0U, 0U});
     return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
-  }
-  if (*strategy != replayfold::ReductionStrategy::kSingleDelete &&
-      *strategy != replayfold::ReductionStrategy::kDdmin) {
-    PrintErrorJsonAndStderr(
-        replayfold::Verdict::kInternalError,
-        {"strategy_not_implemented",
-         "reduction strategy '" + std::string(*strategy_str) + "' scheduled for Milestone 3", 0U,
-         0U, 0U});
-    return replayfold::ReduceExitCode(replayfold::Verdict::kInternalError);
   }
 
   std::optional<std::uint64_t> budget;
@@ -692,13 +871,6 @@ int HandleReduce(const std::vector<std::string_view>& args) {
   }
 
   replayfold::Trace trace = std::move(*parsed.trace);
-  if (trace.header.model == replayfold::Model::kDispatch) {
-    PrintErrorJsonAndStderr(
-        replayfold::Verdict::kInternalError,
-        {"dispatch_not_implemented", "dispatch model scheduled for Milestone 2", 0U, 0U, 0U});
-    return replayfold::ReduceExitCode(replayfold::Verdict::kInternalError);
-  }
-
   replayfold::CanonicalizeOrder(trace.events);
 
   const auto id_of = [](const replayfold::Event& ev) noexcept -> std::uint64_t {
@@ -707,6 +879,9 @@ int HandleReduce(const std::vector<std::string_view>& args) {
   const auto key_to_json = [](const replayfold::FailureKey& k) -> std::string {
     return replayfold::FailureKeyToJson(k);
   };
+
+  replayfold::PrefixCheckpointCache checkpoint_cache;
+  replayfold::CacheStats cache_stats;
 
   auto emit_verification = [&](const std::string& verif_json) -> bool {
     if (verif_path.has_value()) {
@@ -718,6 +893,10 @@ int HandleReduce(const std::vector<std::string_view>& args) {
         return false;
       }
     }
+    if (use_checkpoint_cache) {
+      std::cerr << "[checkpoint-cache] enabled=true hits=" << cache_stats.hits
+                << " misses=" << cache_stats.misses << "\n";
+    }
     std::cout << verif_json << "\n";
     return true;
   };
@@ -728,7 +907,7 @@ int HandleReduce(const std::vector<std::string_view>& args) {
     opts.policy = replayfold::Policy::kFaulty;
     opts.validate_full_history = false;
     opts.record_frames = false;
-    opts.queue_limit = trace.header.queue_limit;
+    opts.queue_limit = std::min(trace.header.queue_limit, defaults.max_queue_limit);
     opts.max_actors = defaults.max_actors;
     opts.max_bays = defaults.max_bays;
     return opts;
@@ -833,9 +1012,19 @@ int HandleReduce(const std::vector<std::string_view>& args) {
     cand_trace.header.event_count = static_cast<std::uint64_t>(candidate.size());
     cand_trace.header.ordered = true;
     cand_trace.events = candidate;
-    const replayfold::ReplayResult r = replayfold::ReplayTrace(cand_trace, make_replay_opts());
+    const replayfold::ReplayResult r =
+        use_checkpoint_cache
+            ? replayfold::ReplayWithCheckpointCache(cand_trace, make_replay_opts(),
+                                                    checkpoint_cache, &cache_stats)
+            : replayfold::ReplayTrace(cand_trace, make_replay_opts());
     return replayfold::PredicateResult<replayfold::FailureKey>{r.verdict, r.failure_key, 1ULL,
                                                                r.diagnostic.message};
+  };
+
+  const auto dep_provider = [&](const std::vector<replayfold::Event>& items,
+                                const replayfold::FailureKey& target)
+      -> replayfold::DependencyHint {
+    return BuildDependencyHint(items, trace.header.model, target);
   };
 
   replayfold::ReduceOptions reduce_opts;
@@ -844,8 +1033,9 @@ int HandleReduce(const std::vector<std::string_view>& args) {
   reduce_opts.max_trial_log_entries = 256U;
   reduce_opts.is_cancelled = IsCancelled;
 
-  auto result = replayfold::ReduceSequenceWithBaseline(
-      trace.events, baseline_target, baseline_pred, predicate, key_to_json, id_of, reduce_opts);
+  auto result = replayfold::ReduceSequenceWithBaselineAndDependencies(
+      trace.events, baseline_target, baseline_pred, predicate, key_to_json, id_of, dep_provider,
+      reduce_opts);
 
   replayfold::Trace reduced_trace;
   reduced_trace.header = trace.header;
@@ -971,6 +1161,13 @@ int HandleCompare(const std::vector<std::string_view>& args) {
     return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
   }
 
+  if (comp.faulty_verdict == replayfold::Verdict::kInvalidHistory ||
+      comp.faulty_verdict == replayfold::Verdict::kResourceExhaustion ||
+      comp.fixed_verdict == replayfold::Verdict::kInvalidHistory ||
+      comp.fixed_verdict == replayfold::Verdict::kResourceExhaustion) {
+    PrintDiagnosticStderr(comp.diagnostic);
+  }
+
   const std::string report_json = replayfold::SerializeComparisonJson(
       comp, *parsed.trace, "null", /*static_precomputed=*/true);
   const replayfold::Verdict write_v =
@@ -990,6 +1187,10 @@ int HandleCompare(const std::vector<std::string_view>& args) {
             << ",\"failure_key\":"
             << (comp.failure_key.has_value() ? replayfold::FailureKeyToJson(*comp.failure_key)
                                              : "null")
+            << ",\"stale_release_event_id\":"
+            << replayfold::OptionalEventIdToJson(comp.stale_release_event_id)
+            << ",\"incumbent\":" << replayfold::OptionalClaimPairToJson(comp.incumbent)
+            << ",\"challenger\":" << replayfold::OptionalClaimPairToJson(comp.challenger)
             << "}\n";
   return replayfold::ReplayExitCode(comp.faulty_verdict);
 }
@@ -1114,6 +1315,12 @@ int HandleReport(const std::vector<std::string_view>& args) {
       comp.fixed_verdict == replayfold::Verdict::kInternalError) {
     PrintErrorJsonAndStderr(replayfold::Verdict::kInternalError, comp.diagnostic);
     return replayfold::ReplayExitCode(replayfold::Verdict::kInternalError);
+  }
+  if (comp.faulty_verdict == replayfold::Verdict::kInvalidHistory ||
+      comp.faulty_verdict == replayfold::Verdict::kResourceExhaustion ||
+      comp.fixed_verdict == replayfold::Verdict::kInvalidHistory ||
+      comp.fixed_verdict == replayfold::Verdict::kResourceExhaustion) {
+    PrintDiagnosticStderr(comp.diagnostic);
   }
 
   const std::string comp_json = replayfold::SerializeComparisonJson(

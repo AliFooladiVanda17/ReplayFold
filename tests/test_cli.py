@@ -25,7 +25,15 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-from spec_oracle import Policy, RetryAction, RetryEvent, Verdict, simulate_retry  # noqa: E402
+from spec_oracle import (  # noqa: E402
+    BayAction,
+    BayEvent,
+    Policy,
+    RetryAction,
+    RetryEvent,
+    simulate_bay,
+    simulate_retry,
+)
 
 DEFAULT_CLI = REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe"
 
@@ -91,6 +99,82 @@ def golden_case_a_oracle_events() -> list[RetryEvent]:
         RetryEvent(event_id=168, delivery_tick=168, rover=0, action=RetryAction.SAVE),
         RetryEvent(event_id=341, delivery_tick=341, rover=0, action=RetryAction.RESTART),
         RetryEvent(event_id=496, delivery_tick=496, rover=0, action=RetryAction.STEP, cmd_id=42),
+    ]
+
+
+def make_dispatch_jsonl(
+    events: list[dict[str, object]],
+    seed: str = "17",
+    ordered: bool = True,
+) -> str:
+    header = {
+        "record_type": "header",
+        "format": "replayfold.trace",
+        "schema_version": 1,
+        "model": "dispatch",
+        "seed": seed,
+        "event_count": len(events),
+        "ordered": ordered,
+    }
+    lines = [json.dumps(header, separators=(",", ":"))]
+    lines.extend(json.dumps(ev, separators=(",", ":")) for ev in events)
+    return "\n".join(lines) + "\n"
+
+
+def golden_case_b_json_events() -> list[dict[str, object]]:
+    return [
+        {
+            "record_type": "event",
+            "event_id": "1",
+            "tick": "1",
+            "actor": "A",
+            "action": "REQUEST",
+            "payload": {"bay": "X", "reservation_id": "11"},
+        },
+        {
+            "record_type": "event",
+            "event_id": "2",
+            "tick": "2",
+            "actor": "A",
+            "action": "RELEASE",
+            "payload": {"bay": "X", "reservation_id": "11"},
+        },
+        {
+            "record_type": "event",
+            "event_id": "3",
+            "tick": "3",
+            "actor": "A",
+            "action": "REQUEST",
+            "payload": {"bay": "X", "reservation_id": "12"},
+        },
+        {
+            "record_type": "event",
+            "event_id": "4",
+            "tick": "4",
+            "emit_tick": "2",
+            "actor": "A",
+            "action": "REDELIVER",
+            "payload": {},
+            "causal_ref": "2",
+        },
+        {
+            "record_type": "event",
+            "event_id": "5",
+            "tick": "5",
+            "actor": "B",
+            "action": "REQUEST",
+            "payload": {"bay": "X", "reservation_id": "21"},
+        },
+    ]
+
+
+def golden_case_b_oracle_events() -> list[BayEvent]:
+    return [
+        BayEvent(event_id=1, delivery_tick=1, action=BayAction.REQUEST, rover="A", bay="X", res_id=11),
+        BayEvent(event_id=2, delivery_tick=2, action=BayAction.RELEASE, rover="A", bay="X", res_id=11),
+        BayEvent(event_id=3, delivery_tick=3, action=BayAction.REQUEST, rover="A", bay="X", res_id=12),
+        BayEvent(event_id=4, delivery_tick=4, action=BayAction.REDELIVER, rover="A", release_event_id=2),
+        BayEvent(event_id=5, delivery_tick=5, action=BayAction.REQUEST, rover="B", bay="X", res_id=21),
     ]
 
 
@@ -360,7 +444,7 @@ class TestReplayFoldCli(unittest.TestCase):
                         }[expected]
                         self.assertEqual(proc.returncode, expected_exit)
 
-    def test_empty_trace_expect_flag_malformed_and_dispatch_refused(self) -> None:
+    def test_empty_trace_expect_flag_malformed_and_empty_dispatch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="replayfold_edge_") as tmp_str:
             work = Path(tmp_str)
 
@@ -392,27 +476,615 @@ class TestReplayFoldCli(unittest.TestCase):
                 self.assertEqual(err_obj["verdict"], "malformed_input")
                 self.assertEqual(err_obj["exit_code"], 2)
 
-            # Dispatch trace cleanly refused (not silently treated as clean or faked).
+            # Empty 0-event dispatch trace is now supported -> clean, exit 0.
             disp_path = work / "disp.jsonl"
-            write_lf_bytes(
-                disp_path,
-                json.dumps(
-                    {
-                        "record_type": "header",
-                        "format": "replayfold.trace",
-                        "schema_version": 1,
-                        "model": "dispatch",
-                        "seed": "1",
-                        "event_count": 0,
-                    },
-                    separators=(",", ":"),
-                )
-                + "\n",
+            write_lf_bytes(disp_path, make_dispatch_jsonl([]))
+            res_disp_f = run_cli(self.cli, "replay", str(disp_path), "--policy", "faulty")
+            self.assertEqual(res_disp_f.returncode, 0, res_disp_f.stderr)
+            self.assertEqual(json.loads(res_disp_f.stdout)["verdict"], "clean")
+            res_disp_x = run_cli(self.cli, "replay", str(disp_path), "--policy", "fixed")
+            self.assertEqual(res_disp_x.returncode, 0, res_disp_x.stderr)
+            self.assertEqual(json.loads(res_disp_x.stdout)["verdict"], "clean")
+
+    def test_case_b_golden_and_all_32_subsequences_parity(self) -> None:
+        json_events = golden_case_b_json_events()
+        oracle_events = golden_case_b_oracle_events()
+        expected_key = {
+            "model": "dispatch",
+            "invariant": "conflicting_local_bay_claims",
+            "trigger_event_id": "5",
+            "bay": "X",
+            "claims": [
+                {"actor": "A", "reservation_id": "12"},
+                {"actor": "B", "reservation_id": "21"},
+            ],
+        }
+
+        with tempfile.TemporaryDirectory(prefix="replayfold_case_b_parity_") as tmp_str:
+            work = Path(tmp_str)
+            golden_path = work / "golden_b.jsonl"
+            write_lf_bytes(golden_path, make_dispatch_jsonl(json_events))
+
+            # Golden Case B replay (faulty & fixed).
+            rf = run_cli(self.cli, "replay", str(golden_path), "--policy", "faulty")
+            self.assertEqual(rf.returncode, 10, rf.stderr)
+            rf_data = json.loads(rf.stdout)
+            self.assertEqual(rf_data["verdict"], "target_reproduced")
+            self.assertEqual(rf_data["failure_key"], expected_key)
+            self.assertEqual(rf_data.get("stale_release_event_id"), "2")
+            self.assertEqual(rf_data.get("incumbent"), {"actor": "A", "reservation_id": "12"})
+            self.assertEqual(rf_data.get("challenger"), {"actor": "B", "reservation_id": "21"})
+
+            rx = run_cli(self.cli, "replay", str(golden_path), "--policy", "fixed")
+            self.assertEqual(rx.returncode, 0, rx.stderr)
+            self.assertEqual(json.loads(rx.stdout)["verdict"], "clean")
+
+            # Golden Case B compare.
+            comp_path = work / "compare_b.json"
+            cmp_proc = run_cli(self.cli, "compare", str(golden_path), "--out", str(comp_path))
+            self.assertEqual(cmp_proc.returncode, 10, cmp_proc.stderr)
+            comp = json.loads(comp_path.read_text(encoding="utf-8"))
+            self.assertEqual(comp["schema"], "replayfold.report")
+            self.assertEqual(comp["verdict"]["failure_key"], expected_key)
+            self.assertEqual(comp["verdict"]["first_divergence"]["event_id"], "4")
+            self.assertEqual(comp["verdict"]["first_violation"]["event_id"], "5")
+            in_flight = comp["frames"][3]["faulty"]["state"]["in_flight_release"]
+            self.assertEqual(in_flight["release_event_id"], "2")
+            self.assertEqual(in_flight["reservation_id"], "11")
+            self.assertEqual(in_flight["matched_active_res_id"], "12")
+
+            # Trailing invalid RELEASE with --validate-full-history preserves first failure_key.
+            inv_events = list(json_events)
+            inv_events.append(
+                {
+                    "record_type": "event",
+                    "event_id": "6",
+                    "tick": "6",
+                    "actor": "B",
+                    "action": "RELEASE",
+                    "payload": {"bay": "X", "reservation_id": "21"},
+                }
             )
-            res_disp = run_cli(self.cli, "replay", str(disp_path), "--policy", "faulty")
-            self.assertNotEqual(res_disp.returncode, 0)
-            self.assertNotEqual(res_disp.returncode, 10)
-            self.assertIn("dispatch_not_implemented", res_disp.stderr)
+            inv_path = work / "golden_b_trailing_inv.jsonl"
+            write_lf_bytes(inv_path, make_dispatch_jsonl(inv_events))
+            rv = run_cli(
+                self.cli, "replay", str(inv_path), "--policy", "faulty", "--validate-full-history"
+            )
+            self.assertEqual(rv.returncode, 3, rv.stderr)
+            rv_data = json.loads(rv.stdout)
+            self.assertEqual(rv_data["verdict"], "invalid_history")
+            self.assertEqual(rv_data["failure_key"], expected_key)
+
+            # All 32 ordered subsequences match independent spec_oracle.
+            faulty_counts = {"invalid_history": 0, "clean": 0, "target_reproduced": 0}
+            fixed_counts = {"invalid_history": 0, "clean": 0, "target_reproduced": 0}
+            for mask in range(1 << len(json_events)):
+                sub_json = [json_events[i] for i in range(len(json_events)) if (mask >> i) & 1]
+                sub_oracle = [oracle_events[i] for i in range(len(oracle_events)) if (mask >> i) & 1]
+                trace_path = work / f"sub_b_{mask}.jsonl"
+                write_lf_bytes(trace_path, make_dispatch_jsonl(sub_json))
+
+                for policy_str, policy_enum, counts in (
+                    ("faulty", Policy.FAULTY, faulty_counts),
+                    ("fixed", Policy.FIXED, fixed_counts),
+                ):
+                    with self.subTest(mask=mask, policy=policy_str):
+                        expected = simulate_bay(sub_oracle, policy_enum).verdict.value
+                        proc = run_cli(self.cli, "replay", str(trace_path), "--policy", policy_str)
+                        data = json.loads(proc.stdout)
+                        self.assertEqual(data["verdict"], expected)
+                        expected_exit = {
+                            "clean": 0,
+                            "invalid_history": 3,
+                            "target_reproduced": 10,
+                        }[expected]
+                        self.assertEqual(proc.returncode, expected_exit)
+                        counts[expected] += 1
+
+            self.assertEqual(
+                faulty_counts,
+                {"invalid_history": 16, "clean": 15, "target_reproduced": 1},
+            )
+            self.assertEqual(
+                fixed_counts,
+                {"invalid_history": 16, "clean": 16, "target_reproduced": 0},
+            )
+
+    def test_end_to_end_case_b_100_rover_warehouse(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="replayfold_warehouse_") as tmp_str:
+            work = Path(tmp_str)
+            trace1 = work / "warehouse_1.jsonl"
+            trace2 = work / "warehouse_2.jsonl"
+
+            g1 = run_cli(
+                self.cli, "generate", "--case", "dispatch", "--seed", "17", "--events", "512", "--out", str(trace1)
+            )
+            g2 = run_cli(
+                self.cli, "generate", "--case", "dispatch", "--seed", "17", "--events", "512", "--out", str(trace2)
+            )
+            self.assertEqual(g1.returncode, 0, g1.stderr)
+            self.assertEqual(g2.returncode, 0, g2.stderr)
+            self.assertEqual(sha256_file(trace1), sha256_file(trace2))
+            raw = trace1.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            self.assertTrue(raw.endswith(b"\n"))
+
+            lines = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+            self.assertEqual(lines[0]["model"], "dispatch")
+            self.assertEqual(lines[0]["event_count"], 512)
+            distinct_actors = {rec["actor"] for rec in lines[1:]}
+            self.assertEqual(len(distinct_actors), 100)
+
+            rf = run_cli(self.cli, "replay", str(trace1), "--policy", "faulty")
+            self.assertEqual(rf.returncode, 10, rf.stderr)
+            rf_data = json.loads(rf.stdout)
+            self.assertEqual(rf_data["verdict"], "target_reproduced")
+            target_key = rf_data["failure_key"]
+            self.assertEqual(target_key["model"], "dispatch")
+            self.assertEqual(target_key["invariant"], "conflicting_local_bay_claims")
+
+            retained_by_strategy: dict[str, list[str]] = {}
+            short_path = work / "short_ddmin.jsonl"
+            for strategy in ("ddmin", "hierarchical", "dependency"):
+                out_trace = short_path if strategy == "ddmin" else work / f"short_{strategy}.jsonl"
+                verif_path = work / f"verif_{strategy}.json"
+                rd = run_cli(
+                    self.cli,
+                    "reduce",
+                    str(trace1),
+                    "--strategy",
+                    strategy,
+                    "--out",
+                    str(out_trace),
+                    "--verification-out",
+                    str(verif_path),
+                )
+                self.assertEqual(rd.returncode, 0, f"{strategy}: {rd.stderr}")
+                rd_data = json.loads(rd.stdout)
+                self.assertEqual(rd_data, json.loads(verif_path.read_text(encoding="utf-8")))
+                self.assertEqual(rd_data["strategy"], strategy)
+                self.assertEqual(rd_data["outcome"], "verified_1_minimal")
+                self.assertTrue(rd_data["one_minimal_verified"])
+                self.assertTrue(rd_data["cold_replay_verified"])
+                self.assertEqual(len(rd_data["retained_event_ids"]), 5)
+                self.assertEqual(rd_data["baseline_target"], target_key)
+                self.assertEqual(
+                    [c["removal_status"] for c in rd_data["single_deletion_checks"]],
+                    ["invalid_history", "invalid_history", "clean", "clean", "clean"],
+                )
+                retained_by_strategy[strategy] = rd_data["retained_event_ids"]
+
+            self.assertEqual(retained_by_strategy["ddmin"], retained_by_strategy["hierarchical"])
+            self.assertEqual(retained_by_strategy["ddmin"], retained_by_strategy["dependency"])
+            retained_ids = retained_by_strategy["ddmin"]
+
+            # Reduced trace under fixed -> clean (exit 0).
+            rx = run_cli(self.cli, "replay", str(short_path), "--policy", "fixed")
+            self.assertEqual(rx.returncode, 0, rx.stderr)
+            self.assertEqual(json.loads(rx.stdout)["verdict"], "clean")
+
+            # Compare reduced trace.
+            comp_path = work / "compare_b.json"
+            cmp_proc = run_cli(self.cli, "compare", str(short_path), "--out", str(comp_path))
+            self.assertEqual(cmp_proc.returncode, 10, cmp_proc.stderr)
+            comp = json.loads(comp_path.read_text(encoding="utf-8"))
+            self.assertEqual(comp["schema"], "replayfold.report")
+            for key in ("schema", "schema_version", "metadata", "verdict", "entities", "frames"):
+                self.assertIn(key, comp)
+            self.assertEqual(comp["verdict"]["faulty_verdict"], "target_reproduced")
+            self.assertEqual(comp["verdict"]["fixed_verdict"], "clean")
+            self.assertEqual(comp["verdict"]["failure_key"], target_key)
+            self.assertEqual(comp["verdict"]["first_divergence"]["event_id"], retained_ids[3])
+            self.assertEqual(comp["verdict"]["first_violation"]["event_id"], retained_ids[4])
+            self.assertEqual(comp["verdict"].get("stale_release_event_id"), retained_ids[1])
+
+            # Export regression bundle and execute against real CLI (PASS) and negative controls (FAIL).
+            reg_dir = work / "regression_b"
+            exp = run_cli(self.cli, "export-test", str(short_path), "--out", str(reg_dir))
+            self.assertEqual(exp.returncode, 0, exp.stderr)
+            test_py = reg_dir / "test_regression.py"
+            self.assertTrue(test_py.exists())
+
+            reg_pass = subprocess.run(
+                [sys.executable, str(test_py)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "REPLAYFOLD_BIN": str(self.cli)},
+                timeout=30,
+            )
+            self.assertEqual(reg_pass.returncode, 0, f"stdout={reg_pass.stdout}\nstderr={reg_pass.stderr}")
+
+            # Negative control 1: stub returning clean for faulty policy must FAIL.
+            stub1_py = work / "fake_b_clean.py"
+            stub1_py.write_text(
+                "import json, sys\n"
+                "print(json.dumps({'verdict': 'clean', 'failure_key': None}))\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            stub1_cmd = work / "fake_b_clean.cmd"
+            stub1_cmd.write_text(f'@"{sys.executable}" "{stub1_py}" %*\r\n', encoding="utf-8")
+            reg_fail1 = subprocess.run(
+                [sys.executable, str(test_py)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "REPLAYFOLD_BIN": str(stub1_cmd)},
+                timeout=30,
+            )
+            self.assertNotEqual(reg_fail1.returncode, 0)
+
+            # Negative control 2: stub returning target_reproduced for fixed policy must FAIL.
+            stub2_py = work / "fake_b_broken_fix.py"
+            stub2_py.write_text(
+                "import json, sys\n"
+                f"key = {target_key!r}\n"
+                "print(json.dumps({'verdict': 'target_reproduced', 'failure_key': key}))\n"
+                "sys.exit(10)\n",
+                encoding="utf-8",
+            )
+            stub2_cmd = work / "fake_b_broken_fix.cmd"
+            stub2_cmd.write_text(f'@"{sys.executable}" "{stub2_py}" %*\r\n', encoding="utf-8")
+            reg_fail2 = subprocess.run(
+                [sys.executable, str(test_py)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "REPLAYFOLD_BIN": str(stub2_cmd)},
+                timeout=30,
+            )
+            self.assertNotEqual(reg_fail2.returncode, 0)
+
+            # Offline HTML report check.
+            html_path = work / "report_b.html"
+            rep = run_cli(self.cli, "report", str(short_path), "--out", str(html_path))
+            self.assertEqual(rep.returncode, 0, rep.stderr)
+            html = html_path.read_text(encoding="utf-8")
+            self.assertIn("Content-Security-Policy", html)
+            self.assertIsNone(re.search(r"https?://", html, flags=re.IGNORECASE))
+
+    def test_case_b_report_xss_safety(self) -> None:
+        xss_actor = "</script><img src=x onerror=alert(1)>"
+        xss_bay = "</script><img src=x onerror=alert(1)>"
+        trace_text = make_dispatch_jsonl(
+            [
+                {
+                    "record_type": "event",
+                    "event_id": "1",
+                    "tick": "1",
+                    "actor": xss_actor,
+                    "action": "REQUEST",
+                    "payload": {"bay": xss_bay, "reservation_id": "11"},
+                },
+                {
+                    "record_type": "event",
+                    "event_id": "2",
+                    "tick": "2",
+                    "actor": xss_actor,
+                    "action": "RELEASE",
+                    "payload": {"bay": xss_bay, "reservation_id": "11"},
+                },
+                {
+                    "record_type": "event",
+                    "event_id": "3",
+                    "tick": "3",
+                    "actor": xss_actor,
+                    "action": "REQUEST",
+                    "payload": {"bay": xss_bay, "reservation_id": "12"},
+                },
+                {
+                    "record_type": "event",
+                    "event_id": "4",
+                    "tick": "4",
+                    "actor": xss_actor,
+                    "action": "REDELIVER",
+                    "payload": {},
+                    "causal_ref": "2",
+                },
+                {
+                    "record_type": "event",
+                    "event_id": "5",
+                    "tick": "5",
+                    "actor": "B",
+                    "action": "REQUEST",
+                    "payload": {"bay": xss_bay, "reservation_id": "21"},
+                },
+            ]
+        )
+        with tempfile.TemporaryDirectory(prefix="replayfold_xss_b_") as tmp_str:
+            work = Path(tmp_str)
+            trace_path = work / "xss_b.jsonl"
+            html_path = work / "xss_b.html"
+            write_lf_bytes(trace_path, trace_text)
+            rep = run_cli(self.cli, "report", str(trace_path), "--out", str(html_path))
+            self.assertEqual(rep.returncode, 0, rep.stderr)
+            html = html_path.read_text(encoding="utf-8")
+            self.assertNotIn("</script><img", html.lower())
+            self.assertNotIn("<img src=x", html.lower())
+            self.assertIn("Content-Security-Policy", html)
+            self.assertIsNone(re.search(r"https?://", html, flags=re.IGNORECASE))
+            m = re.search(
+                r'<script id="replayfold-data" type="application/json">(.*?)</script>',
+                html,
+                flags=re.DOTALL,
+            )
+            self.assertIsNotNone(m)
+            assert m is not None
+            embedded = json.loads(m.group(1))
+            self.assertEqual(embedded["verdict"]["failure_key"]["bay"], xss_bay)
+            actors_in_claims = {c["actor"] for c in embedded["verdict"]["failure_key"]["claims"]}
+            self.assertIn(xss_actor, actors_in_claims)
+
+    def test_profiles_and_checkpoint_cache_cli(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="replayfold_profiles_") as tmp_str:
+            work = Path(tmp_str)
+
+            # competing (dispatch): faulty 10, fixed 0, ddmin keeps original incumbent.
+            comp_path = work / "dispatch_competing.jsonl"
+            self.assertEqual(
+                run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    "dispatch",
+                    "--seed",
+                    "17",
+                    "--events",
+                    "32",
+                    "--rovers",
+                    "4",
+                    "--profile",
+                    "competing",
+                    "--out",
+                    str(comp_path),
+                ).returncode,
+                0,
+            )
+            cf = run_cli(self.cli, "replay", str(comp_path), "--policy", "faulty")
+            self.assertEqual(cf.returncode, 10, cf.stderr)
+            cf_key = json.loads(cf.stdout)["failure_key"]
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(comp_path), "--policy", "fixed").returncode, 0
+            )
+            comp_short = work / "dispatch_competing_short.jsonl"
+            comp_red = run_cli(
+                self.cli,
+                "reduce",
+                str(comp_path),
+                "--strategy",
+                "ddmin",
+                "--out",
+                str(comp_short),
+            )
+            self.assertEqual(comp_red.returncode, 0, comp_red.stderr)
+            comp_red_data = json.loads(comp_red.stdout)
+            self.assertEqual(comp_red_data["baseline_target"], cf_key)
+            self.assertTrue(comp_red_data["one_minimal_verified"])
+            self.assertTrue(comp_red_data["cold_replay_verified"])
+
+            # clean (retry & dispatch): both policies clean (exit 0).
+            for case_name in ("retry", "dispatch"):
+                p = work / f"{case_name}_clean.jsonl"
+                g = run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    case_name,
+                    "--seed",
+                    "17",
+                    "--events",
+                    "32",
+                    "--profile",
+                    "clean",
+                    "--out",
+                    str(p),
+                )
+                self.assertEqual(g.returncode, 0, g.stderr)
+                for pol in ("faulty", "fixed"):
+                    r = run_cli(self.cli, "replay", str(p), "--policy", pol)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(json.loads(r.stdout)["verdict"], "clean")
+
+            # drop (retry: faulty 10 / fixed 0; dispatch: both clean 0).
+            retry_drop = work / "retry_drop.jsonl"
+            self.assertEqual(
+                run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    "retry",
+                    "--seed",
+                    "17",
+                    "--events",
+                    "32",
+                    "--profile",
+                    "drop",
+                    "--out",
+                    str(retry_drop),
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(retry_drop), "--policy", "faulty").returncode, 10
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(retry_drop), "--policy", "fixed").returncode, 0
+            )
+
+            disp_drop = work / "dispatch_drop.jsonl"
+            self.assertEqual(
+                run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    "dispatch",
+                    "--seed",
+                    "17",
+                    "--events",
+                    "32",
+                    "--rovers",
+                    "6",
+                    "--profile",
+                    "drop",
+                    "--out",
+                    str(disp_drop),
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(disp_drop), "--policy", "faulty").returncode, 0
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(disp_drop), "--policy", "fixed").returncode, 0
+            )
+
+            # interrupted (retry: faulty 10 / fixed 0; dispatch: refused exit 2).
+            retry_iw = work / "retry_interrupted.jsonl"
+            self.assertEqual(
+                run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    "retry",
+                    "--seed",
+                    "17",
+                    "--events",
+                    "32",
+                    "--profile",
+                    "interrupted",
+                    "--out",
+                    str(retry_iw),
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(retry_iw), "--policy", "faulty").returncode, 10
+            )
+            self.assertEqual(
+                run_cli(self.cli, "replay", str(retry_iw), "--policy", "fixed").returncode, 0
+            )
+            disp_iw = run_cli(
+                self.cli,
+                "generate",
+                "--case",
+                "dispatch",
+                "--seed",
+                "17",
+                "--events",
+                "16",
+                "--profile",
+                "interrupted",
+                "--out",
+                str(work / "disp_iw.jsonl"),
+            )
+            self.assertEqual(disp_iw.returncode, 2)
+            self.assertIn("profile_model_mismatch", disp_iw.stderr)
+
+            # overflow (retry & dispatch): both policies exit 4 (simulated_queue_overflow).
+            for case_name in ("retry", "dispatch"):
+                p = work / f"{case_name}_overflow.jsonl"
+                g = run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    case_name,
+                    "--seed",
+                    "17",
+                    "--events",
+                    "5",
+                    "--profile",
+                    "overflow",
+                    "--out",
+                    str(p),
+                )
+                self.assertEqual(g.returncode, 0, g.stderr)
+                for pol in ("faulty", "fixed"):
+                    r = run_cli(self.cli, "replay", str(p), "--policy", pol)
+                    self.assertEqual(r.returncode, 4, r.stderr)
+                    rdata = json.loads(r.stdout)
+                    self.assertEqual(rdata["verdict"], "resource_exhaustion")
+                    self.assertEqual(rdata["diagnostic"]["code"], "simulated_queue_overflow")
+
+            # --checkpoint-cache parity with cold ddmin on dispatch warehouse.
+            wh = work / "wh_cache.jsonl"
+            self.assertEqual(
+                run_cli(
+                    self.cli,
+                    "generate",
+                    "--case",
+                    "dispatch",
+                    "--seed",
+                    "17",
+                    "--events",
+                    "128",
+                    "--out",
+                    str(wh),
+                ).returncode,
+                0,
+            )
+            cold_out = work / "wh_cold.jsonl"
+            cached_out = work / "wh_cached.jsonl"
+            cold_verif = work / "wh_cold_verif.json"
+            cached_verif = work / "wh_cached_verif.json"
+            allowed_verification_keys = {
+                "schema",
+                "schema_version",
+                "strategy",
+                "outcome",
+                "one_minimal_verified",
+                "cold_replay_verified",
+                "non_monotonic_observed",
+                "original_count",
+                "reduced_count",
+                "evaluations_used",
+                "invalid_candidates",
+                "budget_limit",
+                "retained_event_ids",
+                "baseline_target",
+                "single_deletion_checks",
+                "trials_truncated",
+                "trials",
+            }
+            rc = run_cli(
+                self.cli,
+                "reduce",
+                str(wh),
+                "--strategy",
+                "ddmin",
+                "--out",
+                str(cold_out),
+                "--verification-out",
+                str(cold_verif),
+            )
+            rk = run_cli(
+                self.cli,
+                "reduce",
+                str(wh),
+                "--strategy",
+                "ddmin",
+                "--checkpoint-cache",
+                "--out",
+                str(cached_out),
+                "--verification-out",
+                str(cached_verif),
+            )
+            self.assertEqual(rc.returncode, 0, rc.stderr)
+            self.assertEqual(rk.returncode, 0, rk.stderr)
+            rc_data = json.loads(rc.stdout)
+            rk_data = json.loads(rk.stdout)
+            self.assertEqual(rc_data, json.loads(cold_verif.read_text(encoding="utf-8")))
+            self.assertEqual(rk_data, json.loads(cached_verif.read_text(encoding="utf-8")))
+            self.assertTrue(set(rc_data.keys()).issubset(allowed_verification_keys))
+            self.assertTrue(set(rk_data.keys()).issubset(allowed_verification_keys))
+            self.assertRegex(
+                rk.stderr,
+                r"\[checkpoint-cache\] enabled=true hits=\d+ misses=\d+",
+            )
+            self.assertEqual(rc_data["retained_event_ids"], rk_data["retained_event_ids"])
+            self.assertEqual(rc_data["evaluations_used"], rk_data["evaluations_used"])
+            self.assertTrue(rk_data["one_minimal_verified"])
+            self.assertTrue(rk_data["cold_replay_verified"])
 
     def test_milestone1_review_regressions(self) -> None:
         # No-arg invocation prints usage to stderr (exit 2, empty stdout).
