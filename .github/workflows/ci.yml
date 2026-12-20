@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-gcc:
+    name: Linux GCC (Debug & Release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build g++
+      - name: Configure, build, and test (Debug)
+        run: |
+          cmake --preset linux-gcc-debug
+          cmake --build --preset linux-gcc-debug
+          ctest --preset linux-gcc-debug
+      - name: Configure, build, and test (Release)
+        run: |
+          cmake --preset linux-gcc-release
+          cmake --build --preset linux-gcc-release
+          ctest --preset linux-gcc-release
+      - name: Run Python oracle and CLI suite
+        env:
+          REPLAYFOLD_BIN: build/linux-gcc-release/replayfold
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  linux-clang-sanitizers:
+    name: Linux Clang (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install Clang and Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang
+      - name: Configure, build, and test (ASan + UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake --preset linux-clang-asan
+          cmake --build --preset linux-clang-asan
+          ctest --preset linux-clang-asan
+      - name: Run Python CLI suite under sanitizers
+        env:
+          REPLAYFOLD_BIN: build/linux-clang-asan/replayfold
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: python3 -m unittest discover -s tests -p "test_cli.py" -v
+
+  windows-msvc:
+    name: Windows MSVC (Debug & Release)
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Configure MSVC environment and test (Debug & Release)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset win-msvc-debug || exit /b 1
+          cmake --build --preset win-msvc-debug || exit /b 1
+          ctest --preset win-msvc-debug || exit /b 1
+          cmake --preset win-msvc-release || exit /b 1
+          cmake --build --preset win-msvc-release || exit /b 1
+          ctest --preset win-msvc-release || exit /b 1
+      - name: Run Python oracle and CLI suite
+        env:
+          REPLAYFOLD_BIN: build/win-msvc-release/replayfold.exe
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Check reproducible docs/index.html drift
+        run: python tools/report.py --cli build/win-msvc-release/replayfold.exe --out docs/index.html --check-drift
+
+  docs-and-static-checks:
+    name: Format, Schema & JS Syntax Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Check Python compilation and JS syntax
+        run: |
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tools/report.py tools/ai_adapter.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          node --check web/viewer.js
+      - name: Validate checked-in JSON schemas parse cleanly
+        run: |
+          python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"
+      - name: Upload example artifacts (manual inspection)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: replayfold-offline-viewer
+          path: docs/index.html
+          if-no-files-found: ignore
