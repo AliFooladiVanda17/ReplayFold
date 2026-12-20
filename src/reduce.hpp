@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -44,7 +45,8 @@ namespace replayfold {
 // - `cold_replay_verified` is always left `false` by `ReduceSequence`; callers
 //   must set it only after writing, re-parsing from disk, and replaying cold.
 //
-// Termination, complexity, and memory (N = input.size()):
+// Termination, complexity, and memory (N = input.size(), E = sanitized unique
+// advisory edges <= input hint size):
 // - Termination:
 //   * `kSingleDelete` repeats passes while `m = current.size()` strictly
 //     decreases; a pass with zero accepted deletions terminates immediately.
@@ -53,6 +55,26 @@ namespace replayfold {
 //     passes with `n < m` strictly increase `n`; rejected passes with `n == m`
 //     exit the loop. The follow-up final verification pass strictly decreases
 //     `m` on any accepted deletion and exits when a full pass accepts none.
+//   * `kHierarchical` executes:
+//     (1) Top-down halving sweeps with `chunk_size = LargestPow2AtMost(m / 2)`
+//         strictly halving down to `2` (`<= floor(log2(N))` levels, never
+//         repeating a level),
+//     (2) An adjacent-pair sweep (even-aligned then odd-aligned right-to-left)
+//         that repeats only when `m` strictly decreases by at least 2, and
+//     (3) The explicit exhaustive `final_verify` single-deletion pass (repeats
+//         only when `m` strictly decreases).
+//   * `kDependency` executes strictly terminating bounded stages:
+//     (1) Optional backward-cone unreached slice reduction over a fixed subset
+//         of size `U < m` (`chunk_size = U`, then powers of two down to `1`),
+//     (2) Optional single pass over disjoint weakly connected components of
+//         size `2 <= |C| < m` and a finite list (`<= m`) of forward-closed
+//         dependent subsets `F(u)` with capped graph-visit work,
+//     (3) Right-to-left `ddmin` fallback (`(m, m - n)` variant; unconditionally
+//         when no advisory hints are present, else when `m > 16`), plus an
+//         adjacent-pair sweep on the no-hint path, and
+//     (4) The explicit exhaustive `final_verify` single-deletion pass ordered
+//         by ascending `(removal_priority, -orig_index)` (restarting only when
+//         `m` strictly decreases).
 // - Cost per check: `O(m)` candidate materialization + 1 predicate call +
 //   `O(N)` bounded monotonicity bookkeeping while `!non_monotonic_observed`.
 // - Worst-case predicate calls (excluding early budget/cancel/error exits):
@@ -61,11 +83,32 @@ namespace replayfold {
 //   * `kDdmin`: baseline (`1`) + ddmin loop (at most `N^2 + 2N - 4` for `N >= 2`,
 //     proved via telescoping step costs across failing `2n <= m`, failing
 //     `n < m < 2n`, succeeding, and terminal `n == m` passes) + explicit
-//     `final_verify` pass (`<= N` on monotone predicates, `<= N(N + 1)/2` if
-//     non-monotonicity causes restarts), i.e., `O(N^2)` worst case.
-//     Typical monotone case with minimal interaction size `k`: `O(k log(N/k))`.
+//     `final_verify` pass (`<= N` if no further deletions succeed,
+//     `<= N(N + 1)/2` if deletions/non-monotonicity cause restarts), i.e.,
+//     `O(N^2)` worst case. Typical monotone case with minimal interaction size
+//     `k`: `O(k log(N/k))`.
+//   * `kHierarchical`: baseline (`1`) + halving sweeps (`< N + floor(log2(N))`
+//     for `N >= 4`; `0` for `N <= 3`) + adjacent-pair sweeps (`<= floor(N^2/4)`
+//     for `N >= 3`, because each pass tests `<= m - 1` pairs and any repeat
+//     drops `m` by `>= 2`) + `final_verify` (`<= N` when irreducible,
+//     `<= N(N + 1)/2` with restarts), i.e., `O(N^2)` worst case.
+//   * `kDependency`:
+//     - With advisory hints: baseline (`1`) + slice sweep
+//       (`<= 2N + floor(log2(max(N, 1)))`) + components & forward closures
+//       (`<= floor(N/2) + N`) + optional `ddmin` fallback (`<= N^2 + 2N - 4`) +
+//       priority-ordered `final_verify` (`<= N` when irreducible,
+//       `<= N(N + 1)/2` with restarts), i.e., `O(N^2)` worst case.
+//     - Without advisory hints: baseline (`1`) + right-to-left `ddmin`
+//       (`<= N^2 + 2N - 4`) + adjacent-pair sweeps (`<= floor(N^2/4)`) +
+//       reverse-order `final_verify` (`<= N(N + 1)/2`), i.e., `O(N^2)` worst
+//       case.
+//     (Typical case with truthful hints: disconnected low-priority noise is
+//     dropped in 1 trial, redundant co-dependent groups in 1 trial each.)
 // - Memory use:
-//   * Working index lists & reusable candidate buffer: `O(N)`.
+//   * Working index lists, masks & reusable candidate buffer: `O(N)`.
+//   * `kDependency` advisory graph (only when hints are supplied): `O(N + E)`
+//     for sanitized edges, adjacency lists, union-find, and BFS buffers, plus
+//     capped exact closure deduplication (`<= 256` sets, `<= 32768` indices).
 //   * `single_deletion_checks`: `O(reduced_count)` (`<= N`).
 //   * `non_monotonic_observed` tracker: `O(N)` bytes for all single-element
 //     removals plus capped multi-element removal history (<= 4096 sets and
@@ -166,12 +209,37 @@ struct TrialRecord {
   bool accepted = false;
 };
 
+// Optional advisory dependency hints indexed over the original `input`
+// sequence passed to `ReduceSequence*`.
+//
+// Safety invariant: strictly advisory. Out-of-bounds indices, self-loops, and
+// duplicate edges are ignored safely. Every accepted deletion is confirmed by
+// replay against exact `baseline_target`, and `one_minimal_verified = true` is
+// set only after an uninterrupted exhaustive `final_verify` single-deletion
+// pass over every element in the exact returned `reduced_items`.
+struct DependencyHint {
+  // Source-index edges: `{from_idx, to_idx}` means `from_idx` causally depends
+  // on `to_idx` (both indices refer to positions in the original `input`).
+  std::vector<std::pair<std::size_t, std::size_t>> edges;
+  // Optional priority score per original `input` index (lower = try removing
+  // earlier; higher = likely relevant to the target failure, try later).
+  // Missing trailing entries default to 0.
+  std::vector<std::uint32_t> removal_priority;
+};
+
 struct ReduceOptions {
   ReductionStrategy strategy = ReductionStrategy::kDdmin;
   std::optional<std::uint64_t> max_evaluations;
   std::size_t max_trial_log_entries = 2000U;
   std::function<bool()> is_cancelled;
+  std::optional<DependencyHint> dependency_hint;
 };
+
+inline ReduceOptions DefaultDependencyReduceOptions() {
+  ReduceOptions opts;
+  opts.strategy = ReductionStrategy::kDependency;
+  return opts;
+}
 
 template <typename ItemT, typename FailureKeyT>
 struct ReductionResult {
@@ -196,6 +264,158 @@ namespace detail {
 
 inline constexpr std::size_t kMaxTrackedRejectedSets = 4096U;
 inline constexpr std::size_t kMaxTrackedRejectedIndices = 262144U;
+inline constexpr std::size_t kMaxClosureDedupEntries = 256U;
+inline constexpr std::size_t kMaxClosureDedupIndices = 32768U;
+inline constexpr std::size_t kDependencyFallbackThreshold = 16U;
+inline constexpr std::size_t kMinClosureEdgeBudget = 4096U;
+
+template <typename T>
+struct IsStdFunction : std::false_type {};
+
+template <typename Signature>
+struct IsStdFunction<std::function<Signature>> : std::true_type {};
+
+inline std::size_t LargestPow2AtMost(std::size_t value) noexcept {
+  if (value <= 1U) {
+    return value;
+  }
+  std::size_t power = 1U;
+  while (power <= value / 2U) {
+    power *= 2U;
+  }
+  return power;
+}
+
+struct SanitizedDependencyHint {
+  std::vector<std::pair<std::size_t, std::size_t>> edges;
+  std::vector<std::uint32_t> priority;
+  std::uint32_t min_priority = 0U;
+  std::uint32_t max_priority = 0U;
+  bool has_priority_spread = false;
+  bool has_hints = false;
+};
+
+inline SanitizedDependencyHint SanitizeDependencyHint(const DependencyHint& raw,
+                                                      std::size_t input_size) {
+  SanitizedDependencyHint clean;
+  clean.priority.assign(input_size, 0U);
+  if (input_size == 0U) {
+    return clean;
+  }
+
+  const std::size_t copy_count = std::min(input_size, raw.removal_priority.size());
+  for (std::size_t idx = 0U; idx < copy_count; ++idx) {
+    clean.priority[idx] = raw.removal_priority[idx];
+  }
+  if (!raw.removal_priority.empty()) {
+    clean.min_priority = clean.priority[0];
+    clean.max_priority = clean.priority[0];
+    for (std::size_t idx = 1U; idx < input_size; ++idx) {
+      clean.min_priority = std::min(clean.min_priority, clean.priority[idx]);
+      clean.max_priority = std::max(clean.max_priority, clean.priority[idx]);
+    }
+    clean.has_priority_spread = (clean.max_priority > clean.min_priority);
+  }
+
+  clean.edges.reserve(raw.edges.size());
+  for (const auto& edge : raw.edges) {
+    if (edge.first < input_size && edge.second < input_size && edge.first != edge.second) {
+      clean.edges.push_back(edge);
+    }
+  }
+  std::sort(clean.edges.begin(), clean.edges.end());
+  clean.edges.erase(std::unique(clean.edges.begin(), clean.edges.end()), clean.edges.end());
+
+  clean.has_hints = (!clean.edges.empty() || clean.has_priority_spread);
+  return clean;
+}
+
+class DeterministicDisjointSet {
+ public:
+  explicit DeterministicDisjointSet(std::size_t count) : parent_(count, 0U) {
+    for (std::size_t idx = 0U; idx < count; ++idx) {
+      parent_[idx] = idx;
+    }
+  }
+
+  [[nodiscard]] std::size_t Find(std::size_t node) noexcept {
+    std::size_t root = node;
+    while (parent_[root] != root) {
+      root = parent_[root];
+    }
+    while (parent_[node] != root) {
+      const std::size_t next = parent_[node];
+      parent_[node] = root;
+      node = next;
+    }
+    return root;
+  }
+
+  void Unite(std::size_t lhs, std::size_t rhs) noexcept {
+    const std::size_t lhs_root = Find(lhs);
+    const std::size_t rhs_root = Find(rhs);
+    if (lhs_root == rhs_root) {
+      return;
+    }
+    if (lhs_root < rhs_root) {
+      parent_[rhs_root] = lhs_root;
+    } else {
+      parent_[lhs_root] = rhs_root;
+    }
+  }
+
+ private:
+  std::vector<std::size_t> parent_;
+};
+
+// CSR-style adjacency list for deterministic zero-recursion graph traversals.
+struct CompactGraph {
+  std::vector<std::size_t> offsets;
+  std::vector<std::size_t> targets;
+};
+
+inline CompactGraph BuildCompactGraph(
+    std::size_t node_count, const std::vector<std::pair<std::size_t, std::size_t>>& edges,
+    bool reverse_edges) {
+  CompactGraph graph;
+  graph.offsets.assign(node_count + 1U, 0U);
+  for (const auto& edge : edges) {
+    const std::size_t src = reverse_edges ? edge.second : edge.first;
+    ++graph.offsets[src + 1U];
+  }
+  for (std::size_t node = 0U; node < node_count; ++node) {
+    graph.offsets[node + 1U] += graph.offsets[node];
+  }
+  std::vector<std::size_t> cursor = graph.offsets;
+  graph.targets.assign(edges.size(), 0U);
+  for (const auto& edge : edges) {
+    const std::size_t src = reverse_edges ? edge.second : edge.first;
+    const std::size_t dst = reverse_edges ? edge.first : edge.second;
+    graph.targets[cursor[src]++] = dst;
+  }
+  return graph;
+}
+
+class ExactSetDedup {
+ public:
+  [[nodiscard]] bool ContainsOrInsert(const std::vector<std::size_t>& sorted_items) {
+    for (const std::vector<std::size_t>& existing : sets_) {
+      if (existing == sorted_items) {
+        return true;
+      }
+    }
+    if (sets_.size() < kMaxClosureDedupEntries &&
+        sorted_items.size() <= kMaxClosureDedupIndices - total_indices_) {
+      total_indices_ += sorted_items.size();
+      sets_.push_back(sorted_items);
+    }
+    return false;
+  }
+
+ private:
+  std::vector<std::vector<std::size_t>> sets_;
+  std::size_t total_indices_ = 0U;
+};
 
 inline void AppendDecimalU64(std::string& out, std::uint64_t value) {
   std::array<char, 24> buffer{};
@@ -340,7 +560,7 @@ inline ReductionOutcome ToReductionOutcome(EvalStatus status) noexcept {
 namespace detail {
 
 template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
-          typename IdFn>
+          typename IdFn, typename DependencyFn>
 ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     const std::vector<ItemT>& input,
     const FailureKeyT& baseline_target,
@@ -348,17 +568,17 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     PredicateFn&& predicate,
     KeyToJsonFn&& key_to_json,
     IdFn&& id_of,
+    [[maybe_unused]] DependencyFn&& dependency_provider,
     const ReduceOptions& options) {
   ReductionResult<ItemT, FailureKeyT> result;
   result.strategy = options.strategy;
   result.budget_limit = options.max_evaluations;
   result.original_count = input.size();
 
-  // M3 will implement `kHierarchical` and `kDependency` (with optional advisory
-  // dependency ordering). Fail explicitly here rather than disguising another
-  // strategy as hierarchical or dependency-aware reduction.
   if (options.strategy != ReductionStrategy::kSingleDelete &&
-      options.strategy != ReductionStrategy::kDdmin) {
+      options.strategy != ReductionStrategy::kDdmin &&
+      options.strategy != ReductionStrategy::kHierarchical &&
+      options.strategy != ReductionStrategy::kDependency) {
     result.outcome = ReductionOutcome::kInternalError;
     result.one_minimal_verified = false;
     result.reduced_items = input;
@@ -562,17 +782,11 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     return finalize_partial(ReductionOutcome::kBudgetExhausted);
   }
 
-  if (options.strategy == ReductionStrategy::kSingleDelete) {
-    // For kSingleDelete, the terminating pass with zero accepted deletions is
-    // itself an uninterrupted exhaustive single-deletion check over every item
-    // in the exact final `reduced_items` (avoids duplicating the final N checks).
-    if (const std::optional<ReductionOutcome> abort_outcome =
-            run_exhaustive_single_delete("single_delete");
-        abort_outcome.has_value()) {
-      return finalize_partial(*abort_outcome);
-    }
-  } else {
-    // Ordered complement-based delta debugging (Zeller / Debugging Book).
+  // Ordered complement-based delta debugging (Zeller / Debugging Book).
+  // When `reverse_order` is true, complements are tried from right to left so
+  // trailing irrelevant events are pruned earlier.
+  const auto run_ddmin_loop = [&](std::string_view phase,
+                                  bool reverse_order) -> std::optional<ReductionOutcome> {
     std::size_t chunk_count = 2U;
     std::vector<std::size_t> chunk_drop;
     while (current_indices.size() >= 2U) {
@@ -582,7 +796,8 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
       const std::size_t remainder = cur_size % clamped_chunks;
 
       bool reduced = false;
-      for (std::size_t chunk_idx = 0U; chunk_idx < clamped_chunks; ++chunk_idx) {
+      for (std::size_t step = 0U; step < clamped_chunks; ++step) {
+        const std::size_t chunk_idx = reverse_order ? (clamped_chunks - 1U - step) : step;
         const std::size_t chunk_start =
             chunk_idx * base_chunk_size + std::min(chunk_idx, remainder);
         const std::size_t chunk_len = base_chunk_size + (chunk_idx < remainder ? 1U : 0U);
@@ -601,11 +816,11 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
           chunk_drop.push_back(current_indices[drop_pos]);
         }
 
-        const detail::EvalOutcome eval = evaluate(candidate_buffer, "ddmin", chunk_drop);
+        const detail::EvalOutcome eval = evaluate(candidate_buffer, phase, chunk_drop);
         if (eval.status == detail::EvalStatus::kBudgetExhausted ||
             eval.status == detail::EvalStatus::kCancelled ||
             eval.status == detail::EvalStatus::kInternalError) {
-          return finalize_partial(detail::ToReductionOutcome(eval.status));
+          return detail::ToReductionOutcome(eval.status);
         }
         if (eval.status == detail::EvalStatus::kAccepted) {
           removed_from_input = detail::MergeDisjointSorted(removed_from_input, chunk_drop);
@@ -626,12 +841,609 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
         }
       }
     }
+    return std::nullopt;
+  };
+
+  // Repeats right-to-left adjacent-pair sweeps (even-aligned then odd-aligned)
+  // until no adjacent pair can be deleted, catching coupled pairs (e.g., setup
+  // and teardown) and nested pairs. At most `floor(N^2 / 4)` evaluations total.
+  const auto run_adjacent_pair_sweeps =
+      [&](std::string_view phase, bool skip_initial_even) -> std::optional<ReductionOutcome> {
+    std::vector<std::size_t> pair_drop(2U, 0U);
+    bool first_pass = true;
+    while (current_indices.size() >= 3U) {
+      bool accepted_any = false;
+
+      if (!(first_pass && skip_initial_even)) {
+        std::size_t block_end = current_indices.size();
+        while (block_end >= 2U) {
+          const std::size_t block_start = block_end - 2U;
+          candidate_buffer.clear();
+          for (std::size_t keep_pos = 0U; keep_pos < block_start; ++keep_pos) {
+            candidate_buffer.push_back(input[current_indices[keep_pos]]);
+          }
+          for (std::size_t keep_pos = block_end; keep_pos < current_indices.size(); ++keep_pos) {
+            candidate_buffer.push_back(input[current_indices[keep_pos]]);
+          }
+          pair_drop[0] = current_indices[block_start];
+          pair_drop[1] = current_indices[block_start + 1U];
+
+          const detail::EvalOutcome eval = evaluate(candidate_buffer, phase, pair_drop);
+          if (eval.status == detail::EvalStatus::kBudgetExhausted ||
+              eval.status == detail::EvalStatus::kCancelled ||
+              eval.status == detail::EvalStatus::kInternalError) {
+            return detail::ToReductionOutcome(eval.status);
+          }
+          if (eval.status == detail::EvalStatus::kAccepted) {
+            removed_from_input = detail::MergeDisjointSorted(removed_from_input, pair_drop);
+            current_indices.erase(
+                current_indices.begin() + static_cast<std::ptrdiff_t>(block_start),
+                current_indices.begin() + static_cast<std::ptrdiff_t>(block_end));
+            accepted_any = true;
+          }
+          block_end = block_start;
+        }
+      }
+
+      if (current_indices.size() >= 3U) {
+        std::size_t block_end = current_indices.size() - 1U;
+        while (block_end >= 2U) {
+          const std::size_t block_start = block_end - 2U;
+          candidate_buffer.clear();
+          for (std::size_t keep_pos = 0U; keep_pos < block_start; ++keep_pos) {
+            candidate_buffer.push_back(input[current_indices[keep_pos]]);
+          }
+          for (std::size_t keep_pos = block_end; keep_pos < current_indices.size(); ++keep_pos) {
+            candidate_buffer.push_back(input[current_indices[keep_pos]]);
+          }
+          pair_drop[0] = current_indices[block_start];
+          pair_drop[1] = current_indices[block_start + 1U];
+
+          const detail::EvalOutcome eval = evaluate(candidate_buffer, phase, pair_drop);
+          if (eval.status == detail::EvalStatus::kBudgetExhausted ||
+              eval.status == detail::EvalStatus::kCancelled ||
+              eval.status == detail::EvalStatus::kInternalError) {
+            return detail::ToReductionOutcome(eval.status);
+          }
+          if (eval.status == detail::EvalStatus::kAccepted) {
+            removed_from_input = detail::MergeDisjointSorted(removed_from_input, pair_drop);
+            current_indices.erase(
+                current_indices.begin() + static_cast<std::ptrdiff_t>(block_start),
+                current_indices.begin() + static_cast<std::ptrdiff_t>(block_end));
+            accepted_any = true;
+          }
+          block_end = block_start;
+        }
+      }
+
+      first_pass = false;
+      if (!accepted_any) {
+        break;
+      }
+    }
+    return std::nullopt;
+  };
+
+  // Exhaustive single-deletion pass testing retained positions in caller-given
+  // priority order while recording `single_deletion_checks` in canonical source
+  // order. Restarts immediately if any deletion is accepted so the returned
+  // checks correspond 1:1 to the exact final `reduced_items`.
+  const auto run_ordered_exhaustive_single_delete =
+      [&](std::string_view phase,
+          const std::vector<std::uint32_t>* priority) -> std::optional<ReductionOutcome> {
+    std::vector<std::size_t> single_drop(1U, 0U);
+    std::vector<std::size_t> visit_positions;
+    std::vector<SingleDeletionCheck> checks;
+    std::vector<std::uint8_t> check_done;
+
+    const auto commit_partial_checks = [&]() {
+      result.single_deletion_checks.clear();
+      for (std::size_t idx = 0U; idx < check_done.size(); ++idx) {
+        if (check_done[idx] != 0U) {
+          result.single_deletion_checks.push_back(std::move(checks[idx]));
+        }
+      }
+    };
+
+    while (true) {
+      const std::size_t cur_size = current_indices.size();
+      visit_positions.clear();
+      visit_positions.reserve(cur_size);
+      for (std::size_t pos = 0U; pos < cur_size; ++pos) {
+        visit_positions.push_back(pos);
+      }
+      if (priority != nullptr) {
+        std::sort(visit_positions.begin(), visit_positions.end(),
+                  [&](std::size_t lhs_pos, std::size_t rhs_pos) {
+                    const std::size_t lhs_orig = current_indices[lhs_pos];
+                    const std::size_t rhs_orig = current_indices[rhs_pos];
+                    if ((*priority)[lhs_orig] != (*priority)[rhs_orig]) {
+                      return (*priority)[lhs_orig] < (*priority)[rhs_orig];
+                    }
+                    return lhs_orig > rhs_orig;
+                  });
+      } else {
+        std::reverse(visit_positions.begin(), visit_positions.end());
+      }
+
+      checks.assign(cur_size, SingleDeletionCheck{});
+      check_done.assign(cur_size, 0U);
+      result.single_deletion_checks.clear();
+      bool accepted_any = false;
+
+      for (const std::size_t pos : visit_positions) {
+        candidate_buffer.clear();
+        for (std::size_t keep_pos = 0U; keep_pos < cur_size; ++keep_pos) {
+          if (keep_pos != pos) {
+            candidate_buffer.push_back(input[current_indices[keep_pos]]);
+          }
+        }
+        single_drop[0] = current_indices[pos];
+        const detail::EvalOutcome eval = evaluate(candidate_buffer, phase, single_drop);
+        if (eval.status == detail::EvalStatus::kBudgetExhausted ||
+            eval.status == detail::EvalStatus::kCancelled ||
+            eval.status == detail::EvalStatus::kInternalError) {
+          commit_partial_checks();
+          return detail::ToReductionOutcome(eval.status);
+        }
+        if (eval.status == detail::EvalStatus::kAccepted) {
+          removed_from_input = detail::MergeDisjointSorted(removed_from_input, single_drop);
+          current_indices.erase(current_indices.begin() + static_cast<std::ptrdiff_t>(pos));
+          accepted_any = true;
+          break;
+        }
+        SingleDeletionCheck check;
+        check.retained_event_id =
+            static_cast<EventId>(std::invoke(id_of, input[current_indices[pos]]));
+        check.removal_status = eval.recorded_verdict;
+        check.removal_failure_key_json = eval.failure_key_json;
+        check.removal_reason = eval.reason;
+        checks[pos] = std::move(check);
+        check_done[pos] = 1U;
+      }
+
+      if (!accepted_any) {
+        result.single_deletion_checks = std::move(checks);
+        return std::nullopt;
+      }
+    }
+  };
+
+  if (options.strategy == ReductionStrategy::kSingleDelete) {
+    // For kSingleDelete, the terminating pass with zero accepted deletions is
+    // itself an uninterrupted exhaustive single-deletion check over every item
+    // in the exact final `reduced_items` (avoids duplicating the final N checks).
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            run_exhaustive_single_delete("single_delete");
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
+  } else if (options.strategy == ReductionStrategy::kDdmin) {
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            run_ddmin_loop("ddmin", /*reverse_order=*/false);
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
+    // Explicit uninterrupted final exhaustive single-deletion verification pass.
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            run_exhaustive_single_delete("final_verify");
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
+  } else if (options.strategy == ReductionStrategy::kHierarchical) {
+    bool ran_chunk2_no_accept = false;
+    if (current_indices.size() >= 4U) {
+      std::size_t chunk_size = detail::LargestPow2AtMost(current_indices.size() / 2U);
+      std::vector<std::size_t> chunk_drop;
+      while (chunk_size >= 2U && current_indices.size() >= 4U) {
+        bool level_accepted = false;
+        std::size_t block_end = current_indices.size();
+        while (block_end > 0U) {
+          const std::size_t block_len = std::min(chunk_size, block_end);
+          const std::size_t block_start = block_end - block_len;
+          const bool skip_full_drop =
+              (block_start == 0U && block_end == current_indices.size());
+          const bool skip_pair_tail = (chunk_size == 2U && block_len < 2U);
+          if (!skip_full_drop && !skip_pair_tail) {
+            candidate_buffer.clear();
+            for (std::size_t keep_pos = 0U; keep_pos < block_start; ++keep_pos) {
+              candidate_buffer.push_back(input[current_indices[keep_pos]]);
+            }
+            for (std::size_t keep_pos = block_end; keep_pos < current_indices.size(); ++keep_pos) {
+              candidate_buffer.push_back(input[current_indices[keep_pos]]);
+            }
+            chunk_drop.clear();
+            chunk_drop.reserve(block_len);
+            for (std::size_t drop_pos = block_start; drop_pos < block_end; ++drop_pos) {
+              chunk_drop.push_back(current_indices[drop_pos]);
+            }
+            const detail::EvalOutcome eval = evaluate(candidate_buffer, "hierarchical", chunk_drop);
+            if (eval.status == detail::EvalStatus::kBudgetExhausted ||
+                eval.status == detail::EvalStatus::kCancelled ||
+                eval.status == detail::EvalStatus::kInternalError) {
+              return finalize_partial(detail::ToReductionOutcome(eval.status));
+            }
+            if (eval.status == detail::EvalStatus::kAccepted) {
+              removed_from_input = detail::MergeDisjointSorted(removed_from_input, chunk_drop);
+              current_indices.erase(
+                  current_indices.begin() + static_cast<std::ptrdiff_t>(block_start),
+                  current_indices.begin() + static_cast<std::ptrdiff_t>(block_end));
+              level_accepted = true;
+            }
+          }
+          block_end = block_start;
+        }
+        if (chunk_size == 2U && !level_accepted) {
+          ran_chunk2_no_accept = true;
+        }
+        if (current_indices.size() < 4U) {
+          break;
+        }
+        const std::size_t next_cap = detail::LargestPow2AtMost(current_indices.size() / 2U);
+        chunk_size = std::min(chunk_size / 2U, next_cap);
+      }
+    }
+
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            run_adjacent_pair_sweeps("hierarchical_pair", ran_chunk2_no_accept);
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
 
     // Explicit uninterrupted final exhaustive single-deletion verification pass.
     if (const std::optional<ReductionOutcome> abort_outcome =
             run_exhaustive_single_delete("final_verify");
         abort_outcome.has_value()) {
       return finalize_partial(*abort_outcome);
+    }
+  } else {
+    // ReductionStrategy::kDependency.
+    if (options.is_cancelled && options.is_cancelled()) {
+      return finalize_partial(ReductionOutcome::kCancelled);
+    }
+    detail::SanitizedDependencyHint hints;
+    if (current_indices.size() >= 2U) {
+      bool loaded_from_provider = false;
+      using DecayedDependencyFn = std::decay_t<DependencyFn>;
+      if constexpr (!std::is_same_v<DecayedDependencyFn, std::nullptr_t>) {
+        if constexpr (std::is_pointer_v<DecayedDependencyFn> ||
+                      detail::IsStdFunction<DecayedDependencyFn>::value) {
+          if (dependency_provider != nullptr) {
+            const DependencyHint raw = std::invoke(dependency_provider, input, baseline_target);
+            hints = detail::SanitizeDependencyHint(raw, input.size());
+            loaded_from_provider = true;
+          }
+        } else {
+          const DependencyHint raw = std::invoke(dependency_provider, input, baseline_target);
+          hints = detail::SanitizeDependencyHint(raw, input.size());
+          loaded_from_provider = true;
+        }
+      }
+      if (!loaded_from_provider && options.dependency_hint.has_value()) {
+        hints = detail::SanitizeDependencyHint(*options.dependency_hint, input.size());
+      }
+    }
+
+    if (!hints.has_hints) {
+      // No advisory hints: deterministic reverse-index complement ddmin,
+      // adjacent-pair sweep, and reverse-order exhaustive final_verify.
+      if (const std::optional<ReductionOutcome> abort_outcome =
+              run_ddmin_loop("dependency_fallback", /*reverse_order=*/true);
+          abort_outcome.has_value()) {
+        return finalize_partial(*abort_outcome);
+      }
+      if (const std::optional<ReductionOutcome> abort_outcome =
+              run_adjacent_pair_sweeps("dependency_group", /*skip_initial_even=*/false);
+          abort_outcome.has_value()) {
+        return finalize_partial(*abort_outcome);
+      }
+      if (const std::optional<ReductionOutcome> abort_outcome =
+              run_ordered_exhaustive_single_delete("final_verify", nullptr);
+          abort_outcome.has_value()) {
+        return finalize_partial(*abort_outcome);
+      }
+    } else {
+      std::vector<std::uint8_t> active_mask(input.size(), 0U);
+      for (const std::size_t orig_idx : current_indices) {
+        active_mask[orig_idx] = 1U;
+      }
+      std::vector<std::uint8_t> drop_mask(input.size(), 0U);
+
+      // Applies a strictly sorted list of active original indices to drop.
+      // Returns `{accepted, abort_outcome}`.
+      const auto try_drop_sorted =
+          [&](const std::vector<std::size_t>& drop_sorted, std::string_view phase,
+              bool& accepted_out) -> std::optional<ReductionOutcome> {
+        accepted_out = false;
+        if (drop_sorted.empty() || drop_sorted.size() >= current_indices.size()) {
+          return std::nullopt;
+        }
+        for (const std::size_t orig_idx : drop_sorted) {
+          drop_mask[orig_idx] = 1U;
+        }
+        candidate_buffer.clear();
+        for (const std::size_t orig_idx : current_indices) {
+          if (drop_mask[orig_idx] == 0U) {
+            candidate_buffer.push_back(input[orig_idx]);
+          }
+        }
+        const detail::EvalOutcome eval = evaluate(candidate_buffer, phase, drop_sorted);
+        if (eval.status == detail::EvalStatus::kBudgetExhausted ||
+            eval.status == detail::EvalStatus::kCancelled ||
+            eval.status == detail::EvalStatus::kInternalError) {
+          for (const std::size_t orig_idx : drop_sorted) {
+            drop_mask[orig_idx] = 0U;
+          }
+          return detail::ToReductionOutcome(eval.status);
+        }
+        if (eval.status == detail::EvalStatus::kAccepted) {
+          accepted_out = true;
+          removed_from_input = detail::MergeDisjointSorted(removed_from_input, drop_sorted);
+          std::size_t write_pos = 0U;
+          for (std::size_t read_pos = 0U; read_pos < current_indices.size(); ++read_pos) {
+            const std::size_t orig_idx = current_indices[read_pos];
+            if (drop_mask[orig_idx] == 0U) {
+              current_indices[write_pos++] = orig_idx;
+            } else {
+              active_mask[orig_idx] = 0U;
+            }
+          }
+          current_indices.resize(write_pos);
+        }
+        for (const std::size_t orig_idx : drop_sorted) {
+          drop_mask[orig_idx] = 0U;
+        }
+        return std::nullopt;
+      };
+
+      // Stage 1: coarse-to-fine removal of items outside the backward
+      // dependency cone of any priority > min_priority seed.
+      if (hints.has_priority_spread && current_indices.size() >= 2U) {
+        const detail::CompactGraph dep_graph =
+            detail::BuildCompactGraph(input.size(), hints.edges, /*reverse_edges=*/false);
+        std::vector<std::uint8_t> in_cone(input.size(), 0U);
+        std::vector<std::size_t> stack;
+        for (const std::size_t orig_idx : current_indices) {
+          if (hints.priority[orig_idx] > hints.min_priority) {
+            in_cone[orig_idx] = 1U;
+            stack.push_back(orig_idx);
+          }
+        }
+        while (!stack.empty()) {
+          const std::size_t node = stack.back();
+          stack.pop_back();
+          const std::size_t begin = dep_graph.offsets[node];
+          const std::size_t end = dep_graph.offsets[node + 1U];
+          for (std::size_t edge_idx = begin; edge_idx < end; ++edge_idx) {
+            const std::size_t dep = dep_graph.targets[edge_idx];
+            if (in_cone[dep] == 0U) {
+              in_cone[dep] = 1U;
+              stack.push_back(dep);
+            }
+          }
+        }
+
+        std::vector<std::size_t> unreached;
+        for (const std::size_t orig_idx : current_indices) {
+          if (in_cone[orig_idx] == 0U) {
+            unreached.push_back(orig_idx);
+          }
+        }
+
+        if (!unreached.empty() && unreached.size() < current_indices.size()) {
+          bool all_dropped = false;
+          if (const std::optional<ReductionOutcome> abort_outcome =
+                  try_drop_sorted(unreached, "dependency_slice", all_dropped);
+              abort_outcome.has_value()) {
+            return finalize_partial(*abort_outcome);
+          }
+          if (!all_dropped && unreached.size() >= 2U) {
+            std::vector<std::size_t> slice_drop;
+            std::size_t slice_chunk = detail::LargestPow2AtMost(unreached.size() - 1U);
+            while (slice_chunk >= 1U && current_indices.size() >= 2U) {
+              std::size_t block_end = unreached.size();
+              while (block_end > 0U && current_indices.size() >= 2U) {
+                const std::size_t block_len = std::min(slice_chunk, block_end);
+                const std::size_t block_start = block_end - block_len;
+                slice_drop.clear();
+                slice_drop.reserve(block_len);
+                for (std::size_t pos = block_start; pos < block_end; ++pos) {
+                  const std::size_t orig_idx = unreached[pos];
+                  if (active_mask[orig_idx] != 0U) {
+                    slice_drop.push_back(orig_idx);
+                  }
+                }
+                if (!slice_drop.empty() && slice_drop.size() < current_indices.size()) {
+                  bool chunk_accepted = false;
+                  if (const std::optional<ReductionOutcome> abort_outcome =
+                          try_drop_sorted(slice_drop, "dependency_slice", chunk_accepted);
+                      abort_outcome.has_value()) {
+                    return finalize_partial(*abort_outcome);
+                  }
+                }
+                block_end = block_start;
+              }
+              if (slice_chunk == 1U) {
+                break;
+              }
+              slice_chunk /= 2U;
+            }
+          }
+        }
+      }
+
+      // Stage 2: remove closed co-dependent groups (weakly connected components
+      // first, then bounded forward-closed dependent subsets).
+      if (!hints.edges.empty() && current_indices.size() >= 3U) {
+        // Stage 2a: weakly connected components restricted to active nodes.
+        detail::DeterministicDisjointSet dsu(input.size());
+        for (const auto& edge : hints.edges) {
+          if (active_mask[edge.first] != 0U && active_mask[edge.second] != 0U) {
+            dsu.Unite(edge.first, edge.second);
+          }
+        }
+        std::vector<std::size_t> comp_slot(input.size(), input.size());
+        struct GroupCandidate {
+          std::uint32_t max_prio = 0U;
+          std::size_t min_orig = 0U;
+          std::vector<std::size_t> members;
+        };
+        std::vector<GroupCandidate> components;
+        for (const std::size_t orig_idx : current_indices) {
+          const std::size_t root = dsu.Find(orig_idx);
+          if (comp_slot[root] == input.size()) {
+            comp_slot[root] = components.size();
+            GroupCandidate comp;
+            comp.max_prio = hints.priority[orig_idx];
+            comp.min_orig = orig_idx;
+            comp.members.push_back(orig_idx);
+            components.push_back(std::move(comp));
+          } else {
+            GroupCandidate& comp = components[comp_slot[root]];
+            comp.max_prio = std::max(comp.max_prio, hints.priority[orig_idx]);
+            comp.members.push_back(orig_idx);
+          }
+        }
+        std::vector<std::size_t> comp_order;
+        comp_order.reserve(components.size());
+        for (std::size_t c_idx = 0U; c_idx < components.size(); ++c_idx) {
+          if (components[c_idx].members.size() >= 2U &&
+              components[c_idx].members.size() < current_indices.size()) {
+            comp_order.push_back(c_idx);
+          }
+        }
+        std::sort(comp_order.begin(), comp_order.end(), [&](std::size_t lhs, std::size_t rhs) {
+          const GroupCandidate& a = components[lhs];
+          const GroupCandidate& b = components[rhs];
+          if (a.max_prio != b.max_prio) {
+            return a.max_prio < b.max_prio;
+          }
+          return a.min_orig > b.min_orig;
+        });
+        std::vector<std::size_t> active_group;
+        for (const std::size_t c_idx : comp_order) {
+          if (current_indices.size() < 3U) {
+            break;
+          }
+          active_group.clear();
+          for (const std::size_t orig_idx : components[c_idx].members) {
+            if (active_mask[orig_idx] != 0U) {
+              active_group.push_back(orig_idx);
+            }
+          }
+          if (active_group.size() >= 2U && active_group.size() < current_indices.size()) {
+            bool group_accepted = false;
+            if (const std::optional<ReductionOutcome> abort_outcome =
+                    try_drop_sorted(active_group, "dependency_group", group_accepted);
+                abort_outcome.has_value()) {
+              return finalize_partial(*abort_outcome);
+            }
+          }
+        }
+
+        // Stage 2b: forward-closed dependent subsets `F(u)` computed on the fly
+        // along reverse edges `to -> from` with bounded total edge visits.
+        if (current_indices.size() >= 3U) {
+          const detail::CompactGraph rev_graph =
+              detail::BuildCompactGraph(input.size(), hints.edges, /*reverse_edges=*/true);
+          std::vector<std::size_t> roots = current_indices;
+          std::sort(roots.begin(), roots.end(), [&](std::size_t lhs, std::size_t rhs) {
+            if (hints.priority[lhs] != hints.priority[rhs]) {
+              return hints.priority[lhs] < hints.priority[rhs];
+            }
+            return lhs < rhs;
+          });
+          std::vector<std::uint32_t> visit_stamp(input.size(), 0U);
+          std::uint32_t current_stamp = 0U;
+          std::vector<std::size_t> queue;
+          std::vector<std::size_t> closure;
+          detail::ExactSetDedup dedup;
+          const std::size_t edge_visit_budget = std::max(
+              detail::kMinClosureEdgeBudget, 16U * (current_indices.size() + hints.edges.size()));
+          std::size_t edge_visits = 0U;
+
+          for (const std::size_t root : roots) {
+            if (current_indices.size() < 3U || edge_visits >= edge_visit_budget) {
+              break;
+            }
+            if (active_mask[root] == 0U) {
+              continue;
+            }
+            if (hints.has_priority_spread && hints.priority[root] == hints.max_priority) {
+              continue;
+            }
+            ++current_stamp;
+            if (current_stamp == 0U) {
+              visit_stamp.assign(input.size(), 0U);
+              current_stamp = 1U;
+            }
+            queue.clear();
+            closure.clear();
+            visit_stamp[root] = current_stamp;
+            queue.push_back(root);
+            bool touches_max_prio = false;
+            bool aborted_bfs = false;
+            for (std::size_t q_pos = 0U; q_pos < queue.size(); ++q_pos) {
+              const std::size_t node = queue[q_pos];
+              closure.push_back(node);
+              const std::size_t begin = rev_graph.offsets[node];
+              const std::size_t end = rev_graph.offsets[node + 1U];
+              for (std::size_t edge_idx = begin; edge_idx < end; ++edge_idx) {
+                ++edge_visits;
+                if (edge_visits > edge_visit_budget) {
+                  aborted_bfs = true;
+                  break;
+                }
+                const std::size_t dependent = rev_graph.targets[edge_idx];
+                if (active_mask[dependent] != 0U && visit_stamp[dependent] != current_stamp) {
+                  visit_stamp[dependent] = current_stamp;
+                  if (hints.has_priority_spread &&
+                      hints.priority[dependent] == hints.max_priority) {
+                    touches_max_prio = true;
+                  }
+                  queue.push_back(dependent);
+                }
+              }
+              if (aborted_bfs || touches_max_prio) {
+                break;
+              }
+            }
+            if (aborted_bfs || touches_max_prio || closure.size() < 2U ||
+                closure.size() >= current_indices.size()) {
+              continue;
+            }
+            std::sort(closure.begin(), closure.end());
+            if (dedup.ContainsOrInsert(closure)) {
+              continue;
+            }
+            bool closure_accepted = false;
+            if (const std::optional<ReductionOutcome> abort_outcome =
+                    try_drop_sorted(closure, "dependency_group", closure_accepted);
+                abort_outcome.has_value()) {
+              return finalize_partial(*abort_outcome);
+            }
+          }
+        }
+      }
+
+      // Stage 3: if hints were incomplete or adversarial and the trace is still
+      // large, fall back to right-to-left complement ddmin (`O(k log(N/k))`).
+      if (current_indices.size() > detail::kDependencyFallbackThreshold) {
+        if (const std::optional<ReductionOutcome> abort_outcome =
+                run_ddmin_loop("dependency_fallback", /*reverse_order=*/true);
+            abort_outcome.has_value()) {
+          return finalize_partial(*abort_outcome);
+        }
+      }
+
+      // Stage 4: explicit uninterrupted exhaustive single-deletion verification
+      // ordered by ascending `(removal_priority, -orig_index)` while emitting
+      // `single_deletion_checks` in canonical source order.
+      if (const std::optional<ReductionOutcome> abort_outcome =
+              run_ordered_exhaustive_single_delete("final_verify", &hints.priority);
+          abort_outcome.has_value()) {
+        return finalize_partial(*abort_outcome);
+      }
     }
   }
 
@@ -656,7 +1468,7 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequence(const std::vector<ItemT>& inp
   return detail::ReduceSequenceImpl(
       input, baseline_target, static_cast<const PredicateResult<FailureKeyT>*>(nullptr),
       std::forward<PredicateFn>(predicate), std::forward<KeyToJsonFn>(key_to_json),
-      std::forward<IdFn>(id_of), options);
+      std::forward<IdFn>(id_of), nullptr, options);
 }
 
 // Reuses a caller-executed baseline evaluation as `evaluations_used = 1` so
@@ -674,7 +1486,44 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaseline(
   return detail::ReduceSequenceImpl(input, baseline_target, &preverified_baseline,
                                     std::forward<PredicateFn>(predicate),
                                     std::forward<KeyToJsonFn>(key_to_json),
-                                    std::forward<IdFn>(id_of), options);
+                                    std::forward<IdFn>(id_of), nullptr, options);
+}
+
+// Invokes `dependency_provider(input, baseline_target)` once after the baseline
+// check succeeds (when `options.strategy == kDependency` and `input.size() >= 2`)
+// to obtain strictly advisory source-index causal edges and removal priorities.
+template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
+          typename IdFn, typename DependencyFn>
+ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithDependencies(
+    const std::vector<ItemT>& input,
+    const FailureKeyT& baseline_target,
+    PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json,
+    IdFn&& id_of,
+    DependencyFn&& dependency_provider,
+    const ReduceOptions& options = DefaultDependencyReduceOptions()) {
+  return detail::ReduceSequenceImpl(
+      input, baseline_target, static_cast<const PredicateResult<FailureKeyT>*>(nullptr),
+      std::forward<PredicateFn>(predicate), std::forward<KeyToJsonFn>(key_to_json),
+      std::forward<IdFn>(id_of), std::forward<DependencyFn>(dependency_provider), options);
+}
+
+// Combines a pre-verified baseline result with an advisory dependency provider.
+template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
+          typename IdFn, typename DependencyFn>
+ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaselineAndDependencies(
+    const std::vector<ItemT>& input,
+    const FailureKeyT& baseline_target,
+    const PredicateResult<FailureKeyT>& preverified_baseline,
+    PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json,
+    IdFn&& id_of,
+    DependencyFn&& dependency_provider,
+    const ReduceOptions& options = DefaultDependencyReduceOptions()) {
+  return detail::ReduceSequenceImpl(
+      input, baseline_target, &preverified_baseline, std::forward<PredicateFn>(predicate),
+      std::forward<KeyToJsonFn>(key_to_json), std::forward<IdFn>(id_of),
+      std::forward<DependencyFn>(dependency_provider), options);
 }
 
 template <typename ItemT, typename FailureKeyT, typename KeyToJsonFn, typename IdFn>

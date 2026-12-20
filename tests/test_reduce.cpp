@@ -417,17 +417,6 @@ void TestBudgetCancellationStrategiesAndTruncation() {
   CHECK_EQ(rcm.evaluations_used, 3ULL);
   CHECK_FALSE(rcm.one_minimal_verified);
 
-  // kHierarchical and kDependency cleanly refused.
-  for (const ReductionStrategy strat : {ReductionStrategy::kHierarchical, ReductionStrategy::kDependency}) {
-    ReduceOptions unimpl;
-    unimpl.strategy = strat;
-    const auto ru = ReduceSequence(input, target, pred, KeyToJson, IdOf, unimpl);
-    CHECK_EQ(static_cast<int>(ru.outcome), static_cast<int>(ReductionOutcome::kInternalError));
-    CHECK_FALSE(ru.one_minimal_verified);
-    CHECK_EQ(ru.evaluations_used, 0ULL);
-    CHECK_EQ(ru.reduced_count, input.size());
-  }
-
   // max_trial_log_entries truncation.
   ReduceOptions trunc;
   trunc.max_trial_log_entries = 5U;
@@ -437,6 +426,502 @@ void TestBudgetCancellationStrategiesAndTruncation() {
   CHECK_TRUE(rt.trials_truncated);
   CHECK_EQ(rt.trials.size(), 5U);
   CHECK_TRUE(rt.evaluations_used > 5ULL);
+}
+
+void TestHierarchicalAndDependencyStrategies() {
+  using replayfold::DependencyHint;
+  using replayfold::ReduceSequenceWithBaselineAndDependencies;
+  using replayfold::ReduceSequenceWithDependencies;
+
+  // 1. Case A-like 512 -> 4 across kHierarchical and kDependency (no hints & truthful hints).
+  std::vector<SyntheticItem> input512;
+  input512.reserve(512U);
+  for (std::uint64_t i = 1ULL; i <= 512ULL; ++i) {
+    input512.push_back({i, 0});
+  }
+  const SyntheticKey target512{42ULL, 496ULL};
+  const std::vector<std::uint64_t> expected512 = {37ULL, 168ULL, 341ULL, 496ULL};
+  const auto pred512 = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    const bool has37 = ContainsId(cand, 37ULL);
+    const bool has168 = ContainsId(cand, 168ULL);
+    const bool has341 = ContainsId(cand, 341ULL);
+    const bool has496 = ContainsId(cand, 496ULL);
+    if (has341 && !has168) {
+      return {Verdict::kInvalidHistory, std::nullopt, 1ULL, "restart_without_checkpoint"};
+    }
+    if (has37 && has168 && has341 && has496) {
+      return {Verdict::kTargetReproduced, target512, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+
+  ReduceOptions sd_opts;
+  sd_opts.strategy = ReductionStrategy::kSingleDelete;
+  const auto sd_res = ReduceSequence(input512, target512, pred512, KeyToJson, IdOf, sd_opts);
+
+  ReduceOptions hier_opts;
+  hier_opts.strategy = ReductionStrategy::kHierarchical;
+  const auto hier_res = ReduceSequence(input512, target512, pred512, KeyToJson, IdOf, hier_opts);
+  CHECK_EQ(static_cast<int>(hier_res.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(hier_res.one_minimal_verified);
+  CHECK_FALSE(hier_res.cold_replay_verified);
+  CHECK_TRUE(ExtractIds(hier_res.reduced_items) == expected512);
+  CHECK_EQ(hier_res.single_deletion_checks.size(), 4U);
+  if (hier_res.single_deletion_checks.size() == 4U) {
+    CHECK_EQ(hier_res.single_deletion_checks[0].removal_status, Verdict::kClean);
+    CHECK_EQ(hier_res.single_deletion_checks[1].removal_status, Verdict::kInvalidHistory);
+    CHECK_EQ(hier_res.single_deletion_checks[2].removal_status, Verdict::kClean);
+    CHECK_EQ(hier_res.single_deletion_checks[3].removal_status, Verdict::kClean);
+  }
+  CHECK_TRUE(hier_res.evaluations_used < sd_res.evaluations_used);
+
+  ReduceOptions dep_no_hint_opts;
+  dep_no_hint_opts.strategy = ReductionStrategy::kDependency;
+  const auto dep_no_hint =
+      ReduceSequence(input512, target512, pred512, KeyToJson, IdOf, dep_no_hint_opts);
+  CHECK_EQ(static_cast<int>(dep_no_hint.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(dep_no_hint.one_minimal_verified);
+  CHECK_FALSE(dep_no_hint.cold_replay_verified);
+  CHECK_TRUE(ExtractIds(dep_no_hint.reduced_items) == expected512);
+  CHECK_EQ(dep_no_hint.single_deletion_checks.size(), 4U);
+  if (dep_no_hint.single_deletion_checks.size() == 4U) {
+    CHECK_EQ(dep_no_hint.single_deletion_checks[0].removal_status, Verdict::kClean);
+    CHECK_EQ(dep_no_hint.single_deletion_checks[1].removal_status, Verdict::kInvalidHistory);
+    CHECK_EQ(dep_no_hint.single_deletion_checks[2].removal_status, Verdict::kClean);
+    CHECK_EQ(dep_no_hint.single_deletion_checks[3].removal_status, Verdict::kClean);
+  }
+  CHECK_TRUE(dep_no_hint.evaluations_used < sd_res.evaluations_used);
+
+  // Truthful DependencyHint via ReduceOptions.
+  DependencyHint truthful_hint;
+  truthful_hint.removal_priority.assign(512U, 0U);
+  truthful_hint.removal_priority[495U] = 10U;  // event 496 (trigger)
+  truthful_hint.edges = {{495U, 340U}, {340U, 167U}, {167U, 36U}};
+  ReduceOptions dep_hint_opts;
+  dep_hint_opts.strategy = ReductionStrategy::kDependency;
+  dep_hint_opts.dependency_hint = truthful_hint;
+  const auto dep_hint =
+      ReduceSequence(input512, target512, pred512, KeyToJson, IdOf, dep_hint_opts);
+  CHECK_EQ(static_cast<int>(dep_hint.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(dep_hint.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(dep_hint.reduced_items) == expected512);
+  // single_deletion_checks must stay in canonical source order despite priority ordering.
+  CHECK_EQ(dep_hint.single_deletion_checks.size(), 4U);
+  if (dep_hint.single_deletion_checks.size() == 4U) {
+    CHECK_EQ(dep_hint.single_deletion_checks[0].retained_event_id, 37ULL);
+    CHECK_EQ(dep_hint.single_deletion_checks[1].retained_event_id, 168ULL);
+    CHECK_EQ(dep_hint.single_deletion_checks[2].retained_event_id, 341ULL);
+    CHECK_EQ(dep_hint.single_deletion_checks[3].retained_event_id, 496ULL);
+    CHECK_EQ(dep_hint.single_deletion_checks[1].removal_status, Verdict::kInvalidHistory);
+  }
+  CHECK_TRUE(dep_hint.evaluations_used < dep_no_hint.evaluations_used);
+
+  // Truthful dependency_provider via ReduceSequenceWithDependencies and WithBaselineAndDependencies.
+  int provider_calls = 0;
+  const auto truthful_provider =
+      [&](const std::vector<SyntheticItem>&, const SyntheticKey&) -> DependencyHint {
+    ++provider_calls;
+    return truthful_hint;
+  };
+  const auto dep_prov = ReduceSequenceWithDependencies(input512, target512, pred512, KeyToJson,
+                                                       IdOf, truthful_provider);
+  CHECK_EQ(provider_calls, 1);
+  CHECK_EQ(static_cast<int>(dep_prov.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(dep_prov.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(dep_prov.reduced_items) == expected512);
+  CHECK_EQ(dep_prov.evaluations_used, dep_hint.evaluations_used);
+
+  provider_calls = 0;
+  const PredicateResult<SyntheticKey> valid_base{Verdict::kTargetReproduced, target512, 1ULL, "hit"};
+  int pred_calls = 0;
+  const auto counted_pred512 =
+      [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    ++pred_calls;
+    return pred512(cand);
+  };
+  const auto dep_base_prov = ReduceSequenceWithBaselineAndDependencies(
+      input512, target512, valid_base, counted_pred512, KeyToJson, IdOf, truthful_provider);
+  CHECK_EQ(provider_calls, 1);
+  CHECK_EQ(static_cast<int>(dep_base_prov.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(ExtractIds(dep_base_prov.reduced_items) == expected512);
+  CHECK_EQ(dep_base_prov.evaluations_used, dep_prov.evaluations_used);
+  CHECK_EQ(static_cast<std::uint64_t>(pred_calls) + 1ULL, dep_base_prov.evaluations_used);
+
+  // Verify JSON serialization reports hierarchical and dependency strategy names.
+  const std::string hier_json = SerializeVerificationJson(hier_res, KeyToJson, IdOf);
+  const std::string dep_json = SerializeVerificationJson(dep_prov, KeyToJson, IdOf);
+  CHECK_TRUE(hier_json.find(R"("strategy":"hierarchical")") != std::string::npos);
+  CHECK_TRUE(dep_json.find(R"("strategy":"dependency")") != std::string::npos);
+
+  // 2. Adjacent setup/teardown pairs: [C1, S1, T1, S2, T2, C2].
+  // Core = {1, 6}. Pair (2, 3) and pair (4, 5) are removable only together.
+  const std::vector<SyntheticItem> adj = {{1ULL, 1}, {2ULL, 2}, {3ULL, 3},
+                                          {4ULL, 2}, {5ULL, 3}, {6ULL, 1}};
+  const SyntheticKey core_target{7ULL, 6ULL};
+  const auto adj_pred = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    const bool has_c1 = ContainsId(cand, 1ULL);
+    const bool has_s1 = ContainsId(cand, 2ULL);
+    const bool has_t1 = ContainsId(cand, 3ULL);
+    const bool has_s2 = ContainsId(cand, 4ULL);
+    const bool has_t2 = ContainsId(cand, 5ULL);
+    const bool has_c2 = ContainsId(cand, 6ULL);
+    if (has_s1 != has_t1 || has_s2 != has_t2) {
+      return {Verdict::kInvalidHistory, std::nullopt, 1ULL, "unmatched_setup_teardown"};
+    }
+    if (has_c1 && has_c2) {
+      return {Verdict::kTargetReproduced, core_target, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+
+  // Single-delete alone cannot remove either coupled pair.
+  const auto adj_sd = ReduceSequence(adj, core_target, adj_pred, KeyToJson, IdOf, sd_opts);
+  CHECK_EQ(adj_sd.reduced_count, 6U);
+
+  const auto adj_hier = ReduceSequence(adj, core_target, adj_pred, KeyToJson, IdOf, hier_opts);
+  CHECK_EQ(static_cast<int>(adj_hier.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(adj_hier.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(adj_hier.reduced_items) == (std::vector<std::uint64_t>{1ULL, 6ULL}));
+
+  const auto adj_dep_plain =
+      ReduceSequence(adj, core_target, adj_pred, KeyToJson, IdOf, dep_no_hint_opts);
+  CHECK_EQ(static_cast<int>(adj_dep_plain.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(adj_dep_plain.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(adj_dep_plain.reduced_items) == (std::vector<std::uint64_t>{1ULL, 6ULL}));
+
+  const auto adj_dep_hinted = ReduceSequenceWithDependencies(
+      adj, core_target, adj_pred, KeyToJson, IdOf,
+      [](const std::vector<SyntheticItem>&, const SyntheticKey&) -> DependencyHint {
+        DependencyHint h;
+        h.edges = {{2U, 1U}, {4U, 3U}};
+        h.removal_priority = {10U, 1U, 1U, 1U, 1U, 10U};
+        return h;
+      });
+  CHECK_EQ(static_cast<int>(adj_dep_hinted.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(adj_dep_hinted.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(adj_dep_hinted.reduced_items) == (std::vector<std::uint64_t>{1ULL, 6ULL}));
+
+  // 3. Nested setup/teardown pairs: [C1, S1, S2, T2, T1, C2].
+  // Core = {1, 6}. Inner pair (3, 4) and outer pair (2, 5) are removable only together.
+  const std::vector<SyntheticItem> nested = {{1ULL, 1}, {2ULL, 2}, {3ULL, 4},
+                                             {4ULL, 5}, {5ULL, 3}, {6ULL, 1}};
+  const auto nested_pred =
+      [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    const bool has_c1 = ContainsId(cand, 1ULL);
+    const bool has_s1 = ContainsId(cand, 2ULL);
+    const bool has_s2 = ContainsId(cand, 3ULL);
+    const bool has_t2 = ContainsId(cand, 4ULL);
+    const bool has_t1 = ContainsId(cand, 5ULL);
+    const bool has_c2 = ContainsId(cand, 6ULL);
+    if (has_s1 != has_t1 || has_s2 != has_t2) {
+      return {Verdict::kInvalidHistory, std::nullopt, 1ULL, "unmatched_nested_pair"};
+    }
+    if (has_c1 && has_c2) {
+      return {Verdict::kTargetReproduced, core_target, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+
+  const auto nest_hier =
+      ReduceSequence(nested, core_target, nested_pred, KeyToJson, IdOf, hier_opts);
+  CHECK_EQ(static_cast<int>(nest_hier.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(nest_hier.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(nest_hier.reduced_items) == (std::vector<std::uint64_t>{1ULL, 6ULL}));
+
+  const auto nest_dep_plain =
+      ReduceSequence(nested, core_target, nested_pred, KeyToJson, IdOf, dep_no_hint_opts);
+  CHECK_EQ(static_cast<int>(nest_dep_plain.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(nest_dep_plain.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(nest_dep_plain.reduced_items) == (std::vector<std::uint64_t>{1ULL, 6ULL}));
+
+  const auto nest_dep_hinted = ReduceSequenceWithDependencies(
+      nested, core_target, nested_pred, KeyToJson, IdOf,
+      [](const std::vector<SyntheticItem>&, const SyntheticKey&) -> DependencyHint {
+        DependencyHint h;
+        h.edges = {{4U, 1U}, {3U, 2U}};
+        h.removal_priority = {10U, 1U, 1U, 1U, 1U, 10U};
+        return h;
+      });
+  CHECK_EQ(static_cast<int>(nest_dep_hinted.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(nest_dep_hinted.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(nest_dep_hinted.reduced_items) ==
+             (std::vector<std::uint64_t>{1ULL, 6ULL}));
+}
+
+void TestAdversarialDependencyProvider() {
+  using replayfold::DependencyHint;
+  using replayfold::ReduceSequenceWithDependencies;
+
+  // Independently confirm 1-minimality on the exact returned sequence.
+  const auto assert_independently_one_minimal =
+      [](const ReductionResult<SyntheticItem, SyntheticKey>& res, const SyntheticKey& target,
+         const auto& pred) {
+        const auto full = pred(res.reduced_items);
+        CHECK_EQ(full.status, Verdict::kTargetReproduced);
+        CHECK_TRUE(full.failure_key.has_value() && *full.failure_key == target);
+        CHECK_EQ(res.single_deletion_checks.size(), res.reduced_items.size());
+        for (std::size_t drop = 0U; drop < res.reduced_items.size(); ++drop) {
+          std::vector<SyntheticItem> cand;
+          cand.reserve(res.reduced_items.size() - 1U);
+          for (std::size_t i = 0U; i < res.reduced_items.size(); ++i) {
+            if (i != drop) {
+              cand.push_back(res.reduced_items[i]);
+            }
+          }
+          const auto check = pred(cand);
+          const bool accepted = (check.status == Verdict::kTargetReproduced &&
+                                 check.failure_key.has_value() && *check.failure_key == target);
+          CHECK_FALSE(accepted);
+          if (drop < res.single_deletion_checks.size()) {
+            CHECK_EQ(res.single_deletion_checks[drop].retained_event_id, res.reduced_items[drop].id);
+          }
+        }
+      };
+
+  // Large trace (N = 128 > fallback threshold 16) with lying dependency provider:
+  // OOB indices, self-loops, duplicates, full cycle, and completely inverted priorities.
+  std::vector<SyntheticItem> input128;
+  input128.reserve(128U);
+  for (std::uint64_t i = 1ULL; i <= 128ULL; ++i) {
+    input128.push_back({i, 0});
+  }
+  const SyntheticKey target128{99ULL, 120ULL};
+  const std::vector<std::uint64_t> expected128 = {9ULL, 42ULL, 88ULL, 120ULL};
+  const auto pred128 = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    const bool has9 = ContainsId(cand, 9ULL);
+    const bool has42 = ContainsId(cand, 42ULL);
+    const bool has88 = ContainsId(cand, 88ULL);
+    const bool has120 = ContainsId(cand, 120ULL);
+    if (has88 && !has42) {
+      return {Verdict::kInvalidHistory, std::nullopt, 1ULL, "missing_setup"};
+    }
+    if (has9 && has42 && has88 && has120) {
+      return {Verdict::kTargetReproduced, target128, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+
+  const auto lying_provider = [](const std::vector<SyntheticItem>& items,
+                                 const SyntheticKey&) -> DependencyHint {
+    const std::size_t n = items.size();
+    DependencyHint h;
+    // OOB edges.
+    h.edges.push_back({n, 0U});
+    h.edges.push_back({0U, n + 50U});
+    h.edges.push_back({std::numeric_limits<std::size_t>::max(), 1U});
+    // Self-loops.
+    for (std::size_t i = 0U; i < n; ++i) {
+      h.edges.push_back({i, i});
+    }
+    // Full cycle + duplicates.
+    for (std::size_t i = 0U; i < n; ++i) {
+      const std::size_t next = (i + 1U) % n;
+      h.edges.push_back({i, next});
+      h.edges.push_back({i, next});
+    }
+    // Reversed priorities: mark all noise as highest priority, true core events as 0.
+    h.removal_priority.assign(n, 1000U);
+    for (const std::size_t core_idx : {8U, 41U, 87U, 119U}) {
+      if (core_idx < n) {
+        h.removal_priority[core_idx] = 0U;
+      }
+    }
+    return h;
+  };
+
+  const auto res128 = ReduceSequenceWithDependencies(input128, target128, pred128, KeyToJson, IdOf,
+                                                     lying_provider);
+  CHECK_EQ(static_cast<int>(res128.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(res128.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(res128.reduced_items) == expected128);
+  assert_independently_one_minimal(res128, target128, pred128);
+
+  // Small trace (N = 12 <= fallback threshold 16) with lying provider (short priority vector,
+  // OOB edges, self-loops, duplicates, full cycle, reversed priorities).
+  std::vector<SyntheticItem> input12;
+  for (std::uint64_t i = 1ULL; i <= 12ULL; ++i) {
+    input12.push_back({i, 0});
+  }
+  const SyntheticKey target12{55ULL, 11ULL};
+  const auto pred12 = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    if (ContainsId(cand, 3ULL) && ContainsId(cand, 7ULL) && ContainsId(cand, 11ULL)) {
+      return {Verdict::kTargetReproduced, target12, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+  const auto res12 = ReduceSequenceWithDependencies(
+      input12, target12, pred12, KeyToJson, IdOf,
+      [](const std::vector<SyntheticItem>& items, const SyntheticKey&) -> DependencyHint {
+        DependencyHint h;
+        const std::size_t n = items.size();
+        h.edges = {{99U, 0U}, {1U, 99U}, {2U, 2U}, {2U, 2U}};
+        for (std::size_t i = 0U; i < n; ++i) {
+          h.edges.push_back({i, (i + 1U) % n});
+          h.edges.push_back({i, (i + 1U) % n});
+        }
+        // Deliberately shorter priority vector (trailing entries default to 0).
+        h.removal_priority = {900U, 900U, 0U, 900U, 900U, 900U, 0U};
+        return h;
+      });
+  CHECK_EQ(static_cast<int>(res12.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(res12.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(res12.reduced_items) == (std::vector<std::uint64_t>{3ULL, 7ULL, 11ULL}));
+  assert_independently_one_minimal(res12, target12, pred12);
+}
+
+void TestHierarchicalAndDependencyBudgetCancelAndErrors() {
+  using replayfold::DependencyHint;
+  using replayfold::ReduceSequenceWithBaselineAndDependencies;
+  using replayfold::ReduceSequenceWithDependencies;
+
+  std::vector<SyntheticItem> input;
+  for (std::uint64_t i = 1ULL; i <= 24ULL; ++i) {
+    input.push_back({i, 0});
+  }
+  const SyntheticKey target{1ULL, 24ULL};
+  const auto pred = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    if (ContainsId(cand, 6ULL) && ContainsId(cand, 24ULL)) {
+      return {Verdict::kTargetReproduced, target, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+  const auto hint_fn = [](const std::vector<SyntheticItem>&, const SyntheticKey&) -> DependencyHint {
+    DependencyHint h;
+    h.removal_priority.assign(24U, 0U);
+    h.removal_priority[23U] = 10U;
+    h.edges = {{23U, 5U}};
+    return h;
+  };
+  const PredicateResult<SyntheticKey> valid_base{Verdict::kTargetReproduced, target, 1ULL, "hit"};
+
+  for (const ReductionStrategy strat :
+       {ReductionStrategy::kHierarchical, ReductionStrategy::kDependency}) {
+    // budget = 0.
+    ReduceOptions b0;
+    b0.strategy = strat;
+    b0.max_evaluations = 0ULL;
+    const auto r0 = (strat == ReductionStrategy::kDependency)
+                        ? ReduceSequenceWithDependencies(input, target, pred, KeyToJson, IdOf,
+                                                         hint_fn, b0)
+                        : ReduceSequence(input, target, pred, KeyToJson, IdOf, b0);
+    CHECK_EQ(static_cast<int>(r0.outcome), static_cast<int>(ReductionOutcome::kBudgetExhausted));
+    CHECK_EQ(r0.evaluations_used, 0ULL);
+    CHECK_FALSE(r0.one_minimal_verified);
+
+    // budget = 1 (with preverified baseline).
+    int pred_calls = 0;
+    const auto counted_pred =
+        [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+      ++pred_calls;
+      return pred(cand);
+    };
+    ReduceOptions b1;
+    b1.strategy = strat;
+    b1.max_evaluations = 1ULL;
+    const auto r1 =
+        (strat == ReductionStrategy::kDependency)
+            ? ReduceSequenceWithBaselineAndDependencies(input, target, valid_base, counted_pred,
+                                                        KeyToJson, IdOf, hint_fn, b1)
+            : replayfold::ReduceSequenceWithBaseline(input, target, valid_base, counted_pred,
+                                                     KeyToJson, IdOf, b1);
+    CHECK_EQ(static_cast<int>(r1.outcome), static_cast<int>(ReductionOutcome::kBudgetExhausted));
+    CHECK_EQ(r1.evaluations_used, 1ULL);
+    CHECK_EQ(pred_calls, 0);
+    CHECK_FALSE(r1.one_minimal_verified);
+
+    // tight budget = 2 (also tests no-hint kDependency when strat == kDependency).
+    ReduceOptions b2;
+    b2.strategy = strat;
+    b2.max_evaluations = 2ULL;
+    const auto r2 = ReduceSequence(input, target, pred, KeyToJson, IdOf, b2);
+    CHECK_EQ(static_cast<int>(r2.outcome), static_cast<int>(ReductionOutcome::kBudgetExhausted));
+    CHECK_EQ(r2.evaluations_used, 2ULL);
+    CHECK_FALSE(r2.one_minimal_verified);
+    CHECK_FALSE(r2.cold_replay_verified);
+
+    if (strat == ReductionStrategy::kDependency) {
+      const auto r2_hinted =
+          ReduceSequenceWithDependencies(input, target, pred, KeyToJson, IdOf, hint_fn, b2);
+      CHECK_EQ(static_cast<int>(r2_hinted.outcome),
+               static_cast<int>(ReductionOutcome::kBudgetExhausted));
+      CHECK_EQ(r2_hinted.evaluations_used, 2ULL);
+      CHECK_FALSE(r2_hinted.one_minimal_verified);
+    }
+
+    // Immediate cancellation.
+    ReduceOptions c0;
+    c0.strategy = strat;
+    c0.is_cancelled = []() { return true; };
+    const auto rc0 = ReduceSequence(input, target, pred, KeyToJson, IdOf, c0);
+    CHECK_EQ(static_cast<int>(rc0.outcome), static_cast<int>(ReductionOutcome::kCancelled));
+    CHECK_EQ(rc0.evaluations_used, 0ULL);
+    CHECK_FALSE(rc0.one_minimal_verified);
+
+    // Mid-search cancellation.
+    int checks = 0;
+    ReduceOptions cm;
+    cm.strategy = strat;
+    cm.is_cancelled = [&checks]() {
+      ++checks;
+      return checks > 2;
+    };
+    const auto rcm = (strat == ReductionStrategy::kDependency)
+                         ? ReduceSequenceWithDependencies(input, target, pred, KeyToJson, IdOf,
+                                                          hint_fn, cm)
+                         : ReduceSequence(input, target, pred, KeyToJson, IdOf, cm);
+    CHECK_EQ(static_cast<int>(rcm.outcome), static_cast<int>(ReductionOutcome::kCancelled));
+    CHECK_TRUE(rcm.evaluations_used <= 2ULL);
+    CHECK_FALSE(rcm.one_minimal_verified);
+
+    // kInternalError at baseline and mid-search.
+    ReduceOptions err_opts;
+    err_opts.strategy = strat;
+    const auto r_err_base = ReduceSequence(
+        input, target,
+        [](const std::vector<SyntheticItem>&) -> PredicateResult<SyntheticKey> {
+          return {Verdict::kInternalError, std::nullopt, 1ULL, "boom_base"};
+        },
+        KeyToJson, IdOf, err_opts);
+    CHECK_EQ(static_cast<int>(r_err_base.outcome),
+             static_cast<int>(ReductionOutcome::kInternalError));
+    CHECK_EQ(r_err_base.evaluations_used, 1ULL);
+    CHECK_FALSE(r_err_base.one_minimal_verified);
+
+    int err_calls = 0;
+    const auto mid_err_pred =
+        [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+      ++err_calls;
+      if (cand.size() == input.size()) {
+        return {Verdict::kTargetReproduced, target, 1ULL, "baseline_ok"};
+      }
+      return {Verdict::kInternalError, std::nullopt, 1ULL, "boom_mid"};
+    };
+    const auto r_err_mid = (strat == ReductionStrategy::kDependency)
+                               ? ReduceSequenceWithDependencies(input, target, mid_err_pred,
+                                                                KeyToJson, IdOf, hint_fn, err_opts)
+                               : ReduceSequence(input, target, mid_err_pred, KeyToJson, IdOf,
+                                                err_opts);
+    CHECK_EQ(static_cast<int>(r_err_mid.outcome),
+             static_cast<int>(ReductionOutcome::kInternalError));
+    CHECK_EQ(err_calls, 2);
+    CHECK_FALSE(r_err_mid.one_minimal_verified);
+  }
+
+  // Invalid ReductionStrategy enum value still returns kInternalError cleanly.
+  ReduceOptions bogus;
+  bogus.strategy = static_cast<ReductionStrategy>(99);
+  const auto r_bogus = ReduceSequence(input, target, pred, KeyToJson, IdOf, bogus);
+  CHECK_EQ(static_cast<int>(r_bogus.outcome), static_cast<int>(ReductionOutcome::kInternalError));
+  CHECK_EQ(r_bogus.evaluations_used, 0ULL);
+  CHECK_FALSE(r_bogus.one_minimal_verified);
+  CHECK_EQ(r_bogus.reduced_count, input.size());
 }
 
 void TestSerializeVerificationJsonLargeIds() {
@@ -587,6 +1072,10 @@ int main() {
   RunTest("rejection_and_abort_statuses", TestRejectionAndAbortStatuses);
   RunTest("budget_cancellation_strategies_and_truncation",
           TestBudgetCancellationStrategiesAndTruncation);
+  RunTest("hierarchical_and_dependency_strategies", TestHierarchicalAndDependencyStrategies);
+  RunTest("adversarial_dependency_provider", TestAdversarialDependencyProvider);
+  RunTest("hierarchical_and_dependency_budget_cancel_and_errors",
+          TestHierarchicalAndDependencyBudgetCancelAndErrors);
   RunTest("serialize_verification_json_large_ids", TestSerializeVerificationJsonLargeIds);
   RunTest("reduce_sequence_with_baseline", TestReduceSequenceWithBaseline);
   return replayfold::test::SummarizeAndExitCode("test_reduce");
