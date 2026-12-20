@@ -1,0 +1,175 @@
+# ReplayFold
+
+**0.1.0 release candidate — local repository only (no remote, tags, or public release).**
+
+ReplayFold is a standalone ISO C++20 discrete-event simulator, trace reducer, and offline comparison tool that answers four questions for a failed synthetic simulation: **what happened**, **which events are necessary to reproduce it**, **where faulty and fixed policies first differ**, and **how to export a standalone regression test**.
+
+- **Offline trace viewer:** Open [docs/index.html](docs/index.html) directly in a browser via `file://` (`346,221` bytes, LF-only, zero external requests, `tools/report.py --check-drift` passing). No screenshot PNG is checked into the repo yet, and no demo video has been captured ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
+- **Scope:** Zero third-party C++ runtime dependencies, no network calls, and synthetic data only. Every verdict is **simulation evidence** from two bounded models (`retry` and `dispatch`).
+
+---
+
+## Two Failure Case Studies
+
+### Case A (`retry`): One Command, Two Moves
+Golden trace: [examples/retry-golden.jsonl](examples/retry-golden.jsonl) (`actor = "0"`).
+
+| Event ID | Action | Faulty Position | Fixed Position | Notes |
+| ---: | --- | ---: | ---: | --- |
+| `37` | `STEP 42` | `1` | `1` | First execution of command `42` |
+| `168` | `SAVE` | `1` | `1` | Checkpoint stores `{position: 1, last_cmd_id: 42}` |
+| `341` | `RESTART` | `1` | `1` | **First divergence:** faulty clears `last_cmd_id`; fixed restores `42` |
+| `496` | `STEP 42` | `2` | `1` | **First violation:** `duplicate_command_moved` (fixed is a no-op) |
+
+Single deletions return `clean` (drop `37`, `341`, or `496`) or `invalid_history` (drop `168`). In the 512-event noise fixture ([examples/retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl)), 7 independent noise streams allow a naive `actor == "0"` filter to isolate these exact 4 events; see [Simulation Scope & Limitations](#simulation-scope--limitations) for why that fails on same-actor noise and multi-actor traces.
+
+### Case B (`dispatch`): Stale Release Conflict (Flagship)
+Golden trace: [examples/dispatch-golden.jsonl](examples/dispatch-golden.jsonl) (`bay = "X"`).
+
+| Event ID | Action | What Happens |
+| ---: | --- | --- |
+| `1` | `REQUEST A X 11` | Both policies grant bay `X` to rover `A` (reservation `11`) |
+| `2` | `RELEASE A X 11` | Both policies release `X` |
+| `3` | `REQUEST A X 12` | Both policies grant bay `X` to rover `A` (reservation `12`) |
+| `4` | `REDELIVER A causal_ref=2` | **First divergence:** faulty clears `dispatcher.X` ignoring `res_id`; fixed keeps `A/12` |
+| `5` | `REQUEST B X 21` | **First violation:** `conflicting_local_bay_claims` (`A/12` and `B/21`); fixed denies `B` |
+
+The failure identity key includes **both** sorted conflicting claims (`A/12`, `B/21`) so removing an earlier release cannot silently substitute a different bug.
+
+### Verdicts Are Not All the Same
+
+ReplayFold distinguishes `clean` (exit `0`), `target_reproduced` (exit `10`), `different_failure` (exit `11`), `invalid_history` (exit `3`), `malformed_input` (exit `2`), and `resource_exhaustion` (exit `4`). Only `target_reproduced` with an exact `failure_key` match is accepted during reduction; `invalid_history` and `different_failure` candidates are rejected (see [docs/DESIGN.md](docs/DESIGN.md)).
+
+---
+
+## Quick Start
+
+### Windows (PowerShell + VS 2022 BuildTools — Verified Locally)
+
+```powershell
+# Build and run CTest (Release)
+cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --preset win-msvc-release && cmake --build --preset win-msvc-release && ctest --preset win-msvc-release'
+
+# Run Python suites (oracle + E2E CLI + AI adapter mock)
+$env:REPLAYFOLD_BIN = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+Use `win-msvc-debug` or `win-clang-debug` for debug builds. On hosts where the WindowsApps `python` stub precedes Python 3.13 on `PATH`, pass the full interpreter path (e.g., `C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe`).
+
+### Linux (`Makefile` — CI-Configured, Unverified Locally)
+
+```bash
+make test   # builds linux-gcc-debug, runs CTest and Python unittest discovery
+make demo   # regenerates docs/index.html via tools/report.py
+```
+
+### Verification Status
+
+| Environment / Check | Status | Recorded Evidence |
+| --- | --- | --- |
+| Windows MSVC `19.44.35229` Debug & Release | **Verified locally** | 0 warnings; CTest `6/6` executables passed ([docs/STATUS.md](docs/STATUS.md)) |
+| Windows Clang `21.1.8` Debug (`win-clang-debug`) | **Verified locally** | 0 warnings; CTest `6/6` executables passed (`8.53s`) |
+| Python stdlib suite (Release CLI) | **Verified locally** | `43/43` passed in `8.326s` (`30` oracle + `10` CLI + `3` AI adapter) |
+| Offline viewer ([docs/index.html](docs/index.html)) | **Verified locally** | `report.py --check-drift` pass; headless Chrome CDP audit clean at `1440px`/`1280px`/`720px`/`375px` (0 console errors, 0 external requests) |
+| Linux GCC Debug/Release, Clang ASan+UBSan, `Makefile` | **CI-configured only** | In [.github/workflows/ci.yml](.github/workflows/ci.yml); WSL unavailable locally |
+| Docker [Containerfile](Containerfile), remote GitHub Actions | **Unverified locally** | Docker unavailable; no remote configured |
+| `win-clang-release`, `win-vs-msvc` presets | **Unverified locally** | Defined in [CMakePresets.json](CMakePresets.json) |
+
+Note: [docs/STATUS.md](docs/STATUS.md) reflects the earlier `f95a951` checkpoint (`40/40` Python tests, prior to M4/M5 completion).
+
+---
+
+## CLI Workflow (Verified)
+
+All commands below were executed against `build/win-msvc-release/replayfold.exe` in a temporary directory (`$tmp`):
+
+```powershell
+$cli = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "replayfold-quickstart"
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+# 1. Generate synthetic 512-event Case A trace (exit 0)
+& $cli generate --case retry --seed 17 --events 512 --out "$tmp\retry512.jsonl" --force
+
+# 2. Reproduce failure on faulty policy (exit 10, target_reproduced, event 496)
+& $cli replay "$tmp\retry512.jsonl" --policy faulty
+
+# 3. Reduce 512 -> 4 with exhaustive 1-minimal check + cold replay (exit 0)
+& $cli reduce "$tmp\retry512.jsonl" --strategy ddmin `
+  --out "$tmp\retry4.jsonl" --verification-out "$tmp\retry4-verif.json" --force
+
+# 4. Confirm fixed policy is clean on the reduced trace (exit 0)
+& $cli replay "$tmp\retry4.jsonl" --policy fixed
+
+# 5. Lockstep faulty-vs-fixed comparison on golden Case B (exit 10, div at 4, viol at 5)
+& $cli compare "examples\dispatch-golden.jsonl" --out "$tmp\dispatch-compare.json" --force
+
+# 6. Export standalone regression bundle (trace.jsonl, manifest.json, test_regression.py)
+& $cli export-test "$tmp\retry4.jsonl" --out "$tmp\reg-retry4" --force
+$env:REPLAYFOLD_BIN = $cli
+python "$tmp\reg-retry4\test_regression.py"
+
+# 7. Emit minimal single-trace HTML report (exit 0, 5 frames)
+& $cli report "examples\dispatch-golden.jsonl" --out "$tmp\dispatch-report.html" --force
+
+# 8. Verify checked-in rich offline viewer matches engine output (exit 0)
+python tools\report.py --cli $cli --out docs\index.html --check-drift
+
+Remove-Item -Recurse -Force $tmp
+```
+
+Observed key outputs:
+- Step 2: `verdict: "target_reproduced"`, `events_processed: "496"`, `invariant: "duplicate_command_moved"`, exit `10`.
+- Step 3: `outcome: "verified_1_minimal"`, `original_count: 512`, `reduced_count: 4`, `evaluations_used: 136`, `invalid_candidates: 38`, `retained_event_ids: ["37","168","341","496"]`, `one_minimal_verified: true`, `cold_replay_verified: true`, exit `0`.
+- Step 4: `verdict: "clean"`, `events_processed: "4"`, exit `0`.
+- Step 5: `first_divergence.event_id: "4"` (`dispatcher.X`), `first_violation.event_id: "5"` (`conflicting_local_bay_claims`), `stale_release_event_id: "2"`, exit `10`.
+- Step 6: `Ran 2 tests in 0.046s — OK`, exit `0`.
+- Step 8: `drift check passed: D:\ReplayFold\docs\index.html (346221 bytes)`, exit `0`.
+
+`replayfold reduce` accepts `--strategy single_delete|ddmin|hierarchical|dependency`, optional `--budget <u64>`, and opt-in `--checkpoint-cache`. Run `replayfold --help` for full syntax.
+
+---
+
+## Measured Benchmark Highlights
+
+Source: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) (raw data: [docs/benchmarks/raw/results.json](docs/benchmarks/raw/results.json)). Measured on Windows 11, MSVC `19.44.35229.0` Release (`/O2 /Ob2 /DNDEBUG`), `seed=17`, `n=5` (512) or `n=3` (2048 and 100k). Subprocess timings include an **~`18.21 ms` spawn floor** (`replayfold --version`).
+
+| Finding | Workload | Measured Result |
+| --- | --- | --- |
+| `hierarchical` wins on heavy coupling | `dispatch_interdep_512` (496/512 on bay `X`) | **5.01×** faster vs `ddmin` (`239.23 ms`, `1,473` evals, keeps `135` events vs `ddmin`'s `1,197.46 ms`, `15,010` evals, `217` events) |
+| `dependency` slices isolated noise | `retry_std_512` / `retry_std_2048` | **`6` evals** (`20.89 ms` / `36.54 ms`) vs `529` / `2,065` for `single_delete` |
+| `dependency` slices isolated Case B | `dispatch_std_512` / `dispatch_std_2048` | **`8` evals** (`26.97 ms` / `51.19 ms`) vs `518` / `2,054` for `single_delete` |
+| Opt-in `--checkpoint-cache` overhead | `N <= 2048` (`ddmin_cached` vs `ddmin`) | `0.80×` (`retry_std_512`), `0.83×` (`dispatch_std_512`), `1.04×` (`retry_std_2048`), `0.52×` (`dispatch_std_2048`, `25.60 MiB` vs `7.77 MiB` RSS), `0.80×` (`dispatch_interdep_512`) |
+| 100k in-memory clean replay | `retry_clean_100000` / `dispatch_clean_100000` | **`258.06 ms`** (`38.70 MiB` RSS, `387,510` ev/s) / **`351.84 ms`** (`45.71 MiB` RSS, `284,222` ev/s) |
+
+Because `--checkpoint-cache` adds linear prefix-scan and snapshot-copy overhead at `N <= 2048`, it remains **off by default**. Only Windows MSVC Release was benchmarked; Linux/Clang timings and `p95`/`p99` tails are omitted.
+
+---
+
+## Documentation Index
+
+| Category | Links |
+| --- | --- |
+| **Viewer** | [docs/index.html](docs/index.html) · [tools/report.py](tools/report.py) · [tools/view.html](tools/view.html) · [web/viewer.js](web/viewer.js) · [web/viewer.css](web/viewer.css) |
+| **Core Docs** | [DESIGN.md](docs/DESIGN.md) · [TRACE.md](docs/TRACE.md) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [ALGORITHMS.md](docs/ALGORITHMS.md) · [TESTING.md](docs/TESTING.md) · [LIMITATIONS.md](docs/LIMITATIONS.md) · [DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) · [PLAN.md](docs/PLAN.md) · [STATUS.md](docs/STATUS.md) |
+| **ADRs** | [0001: Trace Format & Strict JSON](docs/ADR/0001-trace-format-and-strict-json.md) · [0002: Oracle Separation & Failure Identity](docs/ADR/0002-oracle-separation-and-failure-identity.md) |
+| **JSON Schemas** | [trace.v1](schemas/trace.v1.schema.json) · [verification.v1](schemas/verification.v1.schema.json) · [report.v1](schemas/report.v1.schema.json) |
+| **Examples** | [retry-golden.jsonl](examples/retry-golden.jsonl) · [dispatch-golden.jsonl](examples/dispatch-golden.jsonl) · [retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl) · [dispatch-512-seed17.jsonl](examples/dispatch-512-seed17.jsonl) |
+| **Benchmarks** | [RESULTS.md](docs/benchmarks/RESULTS.md) · [raw/results.json](docs/benchmarks/raw/results.json) · [run_benchmarks.py](benchmarks/run_benchmarks.py) · [analyze_benchmarks.py](benchmarks/analyze_benchmarks.py) |
+| **Governance & Build** | [AI_USAGE.md](AI_USAGE.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [ci.yml](.github/workflows/ci.yml) · [Containerfile](Containerfile) · [Makefile](Makefile) · [CMakePresets.json](CMakePresets.json) |
+| **Optional AI Mock** | [tools/ai_adapter.py](tools/ai_adapter.py) (disabled by default; local mock only; zero network calls) |
+
+---
+
+## Simulation Scope & Limitations
+
+- **Synthetic simulation evidence only.** ReplayFold does not model physical rover kinematics, prove general distributed-system correctness, record native host threads, or ingest production logs.
+- **1-minimality, not global shortest length.** Verified reduction confirms no *single* retained event can be removed without losing `baseline_target`. Coupled traces (`retry_same_actor_512`, `dispatch_interdep_512`) yield distinct valid 1-minimal sets of different lengths (e.g., `113`–`289` events on `dispatch_interdep_512`).
+- **Easy-demo actor-filter disclosure.** On [examples/retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl), filtering `actor == "0"` already leaves the 4 golden events (`4/512`). That shortcut fails on `retry_same_actor_512` (`512/512`, 0% reduction) and on multi-actor Case B conflicts (`A` and `B` share bay `X`).
+- **In-memory only today.** Default limits cap traces at `100,000` events / `64 MiB`. The `1,000,000`-event streaming limit noted in [docs/TRACE.md](docs/TRACE.md) is **not implemented** and not benchmarked.
+- **Stop-on-first-violation default.** Replay stops at the first invariant violation unless `--validate-full-history` is passed.
+- **Pending release decisions.** No open-source license has been selected yet ([CHANGELOG.md](CHANGELOG.md)), no public security contact email has been designated yet ([SECURITY.md](SECURITY.md)), and no remote, public release, or Git tags exist.
+- **AI disclosure.** The core engine, CLI, and viewer require no AI. [tools/ai_adapter.py](tools/ai_adapter.py) is disabled by default and bundles only a deterministic local mock (`real_model = False`); development AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).
+
+See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the complete list of limits and unverified items.
