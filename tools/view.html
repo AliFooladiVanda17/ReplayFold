@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+  <title>ReplayFold — Interactive Trace Viewer</title>
+  <style>
+__REPLAYFOLD_CSS__
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to trace workbench</a>
+
+  <header class="topbar" role="banner">
+    <div class="app-shell topbar-inner">
+      <div class="brand-group">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7h10l3 5-3 5H4"/>
+            <path d="M10 12h10"/>
+            <circle cx="20" cy="12" r="2" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">ReplayFold</h1>
+          <p class="brand-subtitle">Deterministic trace debugger &amp; reduction evidence</p>
+        </div>
+      </div>
+      <div class="topbar-badges" aria-label="Evidence provenance">
+        <span class="badge badge-accent">Precomputed static view</span>
+        <span class="badge badge-ok">Offline · zero external assets</span>
+      </div>
+    </div>
+  </header>
+
+  <nav id="dataset-nav" class="nav-bar" aria-label="Trace datasets and view selection">
+    <div class="app-shell nav-bar-inner" id="dataset-nav-inner"></div>
+  </nav>
+
+  <main id="main-content" class="app-shell main-content" tabindex="-1">
+    <noscript>
+      <div class="notice notice-error" role="alert">
+        <strong>JavaScript is required</strong> to interactively step through the embedded simulation frames. The raw simulator JSON remains stored offline inside this file under <code>script#replayfold-data</code>.
+      </div>
+    </noscript>
+    <div id="app-root"></div>
+    <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="app-shell footer-inner">
+      <p>
+        <strong>Simulation evidence boundary:</strong> All verdicts, frames, and reduction trials in this viewer come strictly from a bounded, synthetic, single-process discrete-event simulator. A <em>1-minimal verified</em> result means removing any single retained event stopped reproducing the exact target failure key; global shortest length is never claimed. Zero external network requests or runtime state synthesis occur in the browser.
+      </p>
+      <p class="mono" id="footer-meta">replayfold.report v1 · offline CSP enforced</p>
+    </div>
+  </footer>
+
+  <script id="replayfold-data" type="application/json">__REPLAYFOLD_DATA__</script>
+  <script>
+__REPLAYFOLD_JS__
+  </script>
+</body>
+</html>
