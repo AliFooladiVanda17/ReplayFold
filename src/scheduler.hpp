@@ -2,7 +2,10 @@
 
 #include "replayfold/engine.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <string_view>
+#include <vector>
 
 namespace replayfold {
 
@@ -36,7 +39,25 @@ class SplitMix64 {
   std::uint64_t state_;
 };
 
+// Deterministic simulated in-flight queue limit check over delayed events
+// spanning half-open intervals [emit_tick, tick). Delivers at `tick` before
+// admitting new emissions at `emit_tick == tick`. Allocates memory strictly
+// proportional to delayed event count (never queue_limit or tick span).
+Verdict CheckSimulatedQueueLimit(const std::vector<Event>& events,
+                                 std::size_t effective_queue_limit, Diagnostic& out_diag);
+
 Trace GenerateGoldenRetryTrace();
+Trace GenerateGoldenDispatchTrace();
+
 GenerateResult GenerateRetryTrace(std::uint64_t seed, std::uint64_t event_count);
+GenerateResult GenerateDispatchTrace(std::uint64_t seed, std::uint64_t event_count,
+                                     std::size_t rover_count = 0U);
+
+// Profile-aware deterministic synthetic trace generator.
+// Supported profiles: "standard", "competing", "clean", "drop", "interrupted"
+// (retry only), and "overflow".
+GenerateResult GenerateWithProfile(Model model, std::uint64_t seed, std::uint64_t event_count,
+                                   std::size_t rover_count = 0U,
+                                   std::string_view profile = "standard");
 
 }  // namespace replayfold
