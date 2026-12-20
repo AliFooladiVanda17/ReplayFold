@@ -42,6 +42,8 @@ add_library(
   src/trace.cpp
   src/scheduler.cpp
   src/rover.cpp
+  src/dispatch.cpp
+  src/timetravel.cpp
   src/compare.cpp
   src/export_test.cpp
 )

@@ -59,6 +59,9 @@ class RetryMachine {
   // Advances one event. Returns false once the machine has halted/stopped.
   bool Step(const Event& ev, bool is_last, FramePolicySnapshot* out_snapshot);
 
+  [[nodiscard]] std::string BuildStateJson() const;
+  [[nodiscard]] RetryMachine Snapshot() const { return *this; }
+  [[nodiscard]] bool IsHalted() const noexcept { return stopped_; }
   [[nodiscard]] bool stopped() const noexcept { return stopped_; }
   [[nodiscard]] bool internal_error() const noexcept { return internal_error_; }
   [[nodiscard]] const ReplayResult& result() const noexcept { return result_; }

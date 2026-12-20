@@ -16,4 +16,8 @@ std::string DivergenceInfoToJson(const std::optional<DivergenceInfo>& info);
 // Helper to serialize a Diagnostic struct (or "null" when code is empty).
 std::string DiagnosticToJson(const Diagnostic& diag);
 
+// Helpers to serialize optional Case B diagnostic metadata (outside FailureKey).
+std::string OptionalEventIdToJson(const std::optional<EventId>& id);
+std::string OptionalClaimPairToJson(const std::optional<ClaimPair>& claim);
+
 }  // namespace replayfold

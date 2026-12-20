@@ -18,4 +18,7 @@ endfunction()
 
 replayfold_add_test_executable(test_json_trace test_json_trace.cpp)
 replayfold_add_test_executable(test_case_a test_case_a.cpp)
+replayfold_add_test_executable(test_case_b test_case_b.cpp)
 replayfold_add_test_executable(test_reduce test_reduce.cpp)
+replayfold_add_test_executable(test_faults test_faults.cpp)
+replayfold_add_test_executable(test_timetravel test_timetravel.cpp)

@@ -1,7 +1,10 @@
 #include "rover.hpp"
 
+#include "dispatch.hpp"
 #include "json_strict.hpp"
+#include "scheduler.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <set>
 
@@ -85,6 +88,10 @@ std::vector<std::string> ComputeRetryStateDiffKeys(const RetryActorMap& faulty,
 
 RetryMachine::RetryMachine(const ReplayOptions& options) : options_(options) {}
 
+std::string RetryMachine::BuildStateJson() const {
+  return SerializeRetryActorsJson(runtime_);
+}
+
 bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_snapshot) {
   if (stopped_) {
     return false;
@@ -167,7 +174,7 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
                   Diagnostic{"position_overflow", "rover position counter overflowed uint64", 0U,
                              0U, ev.event_id};
               if (out_snapshot != nullptr) {
-                snap.status = "invalid_event";
+                snap.status = "resource_exhaustion";
                 snap.outcome = "overflow";
                 snap.observer_violation = "position_overflow";
                 snap.observer_reason = result_.diagnostic.message;
@@ -217,7 +224,7 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
                 Diagnostic{"position_overflow", "rover position counter overflowed uint64", 0U, 0U,
                            ev.event_id};
             if (out_snapshot != nullptr) {
-              snap.status = "invalid_event";
+              snap.status = "resource_exhaustion";
               snap.outcome = "overflow";
               snap.observer_violation = "position_overflow";
               snap.observer_reason = result_.diagnostic.message;
@@ -337,15 +344,20 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
 
 ReplayResult ReplayTrace(const Trace& trace, const ReplayOptions& options) {
   if (trace.header.model == Model::kDispatch) {
-    ReplayResult res;
-    res.verdict = Verdict::kInternalError;
-    res.diagnostic = Diagnostic{"dispatch_not_implemented", "dispatch model scheduled for Milestone 2",
-                                0U, 0U, 0U};
-    return res;
+    return ReplayDispatchTrace(trace, options);
   }
 
   std::vector<Event> events = trace.events;
   CanonicalizeOrder(events);
+
+  const std::size_t effective_queue_limit = std::min(trace.header.queue_limit, options.queue_limit);
+  Diagnostic queue_diag;
+  if (CheckSimulatedQueueLimit(events, effective_queue_limit, queue_diag) != Verdict::kClean) {
+    ReplayResult res;
+    res.verdict = Verdict::kResourceExhaustion;
+    res.diagnostic = std::move(queue_diag);
+    return res;
+  }
 
   RetryMachine machine(options);
   if (options.record_frames) {
