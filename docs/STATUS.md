@@ -1,18 +1,17 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-19 (Milestone 1 verified & committed)
+Last updated: 2026-12-20 (Milestones 2 & 3 verified & committed)
 
 ## Current State
 
 - Branch: `main` (local repository only, no remote configured)
-- Latest M1 commit: `e7289df` (`feat(cli): add replay, reduce, compare, export-test, and HTML report`)
+- Latest M2/M3 commit: `f95a951` (`feat(cli): wire dispatch, profiles, dependency hints, and cache flag`)
 - Build status: **Green (0 warnings)** on Windows MSVC `19.44.35229` (Debug & Release) and Clang `21.1.8` (`win-clang-debug`)
 - Test status:
-  - MSVC Debug CTest: `3/3` executables (`28/28` tests, `910/910` checks) passed
-  - MSVC Release CTest: `3/3` executables passed
-  - Clang 21 Debug CTest: `3/3` executables (`100%`) passed
-  - Python suite (Release CLI): `36/36` passed (`30` blind oracle + `6` E2E CLI)
-  - Python CLI suite (Debug CLI): `6/6` passed
+  - MSVC Debug CTest: `6/6` executables (`100%`) passed
+  - MSVC Release CTest: `6/6` executables (`100%`) passed
+  - Clang 21 Debug CTest: `6/6` executables (`100%`, 8.53s) passed
+  - Python suite (Release CLI): `40/40` passed (`30` blind oracle + `10` E2E CLI, 7.24s)
 
 ## Verified Commit Log (Local)
 
@@ -24,15 +23,21 @@ Last updated: 2026-12-19 (Milestone 1 verified & committed)
 - `2491a45` — `feat(replay): reproduce Case A retries across checkpoint restarts`
 - `c408eda` — `feat(reduce): preserve first failure with ddmin and 1-minimal checks`
 - `e7289df` — `feat(cli): add replay, reduce, compare, export-test, and HTML report`
+- `9be92d2` — `docs(status): record verified Milestone 1 vertical slice`
+- `fe286de` — `feat(dispatch): reproduce stale releases across two reservations`
+- `29e5ddd` — `feat(faults): schedule deterministic outages, delays, and queue limits`
+- `a12b792` — `feat(replay): add time travel and verified prefix checkpoint cache`
+- `2a51b63` — `feat(reduce): add hierarchical and dependency-guided strategies`
+- `f95a951` — `feat(cli): wire dispatch, profiles, dependency hints, and cache flag`
 
 ## Milestone Checklist
 
-- [x] **M0. Repo, contracts, build & initial CI** (note: GitHub Actions workflow deferred to M5/CI step to verify real action SHAs): `.gitignore`/conventions, `docs/DESIGN.md`, `docs/TRACE.md`, `docs/PLAN.md`, ADRs, JSON schemas, independent Python spec oracle + 30 tests, CMake + presets + CTest + Makefile.
-- [x] **M1. Case A vertical slice**: Strict JSONL v1 parser/validator, Case A model (faulty/fixed/observer), SplitMix64 generator (512-event + golden 4-event), `single_delete` & `ddmin` reducer, CLI (`generate`, `replay`, `reduce`, `compare`, `export-test`, `report`), truthful offline HTML report, C++ & Python tests, `code-reviewer` review with all 11 findings fixed and verified.
-- [ ] **M2. Case B, cross-component checks & fault scheduling**: Two-rover loading bay model (faulty/fixed/observer), golden 5-event trace, multi-bay / delayed / reordered / 100-rover synthetic generator, deterministic fault families (restart, delay, dup, reorder, drop/outage, interrupted snapshot write, queue limit), time travel (step/back/seek/checkpoint restore), competing-failure rejection, `code-reviewer` review.
-- [ ] **M3. Advanced reducers & checkpoint reuse**: Hierarchical chunk reduction, dependency-aware candidate ordering, verified prefix checkpoint reuse, 1-minimality verification records, evaluation budgets & incomplete results, equivalence tests vs cold replay.
-- [ ] **M4. Accessible offline trace viewer**: Pinned TypeScript/React + SVG/Canvas build, self-contained offline `docs/index.html` and per-trace reports, shared faulty/fixed scrubber, schematic warehouse, reducer trial inspector, WCAG 2.2 AA verification, browser screenshot & XSS tests.
-- [ ] **M5. Benchmarks, optional AI adapter, CI hardening, docs & packaging**: Release-mode benchmark suite & raw data (`docs/benchmarks/`), 1M-event streaming replay feasibility experiment, disabled-by-default opt-in AI adapter with local mock, hardened CI + containerfile + clean checkout test, complete docs, release-candidate archive + checksums + demo script, final `code-reviewer` review.
+- [x] **M0. Repo, contracts, build & initial CI** (GitHub Actions workflow queued for M5 with verified action SHAs): `.gitignore`/conventions, `docs/DESIGN.md`, `docs/TRACE.md`, `docs/PLAN.md`, ADRs, JSON schemas, independent Python spec oracle + 30 tests, CMake + presets + CTest + Makefile.
+- [x] **M1. Case A vertical slice**: Strict JSONL v1 parser/validator, Case A model (faulty/fixed/observer), SplitMix64 generator (512-event + golden 4-event), `single_delete` & `ddmin` reducer, CLI, truthful minimal HTML report, C++ & Python tests, `code-reviewer` review (11/11 fixed).
+- [x] **M2. Case B, cross-component checks & fault scheduling**: Two-rover loading bay model (faulty/fixed/observer), golden 5-event trace, 32-subsequence parity, 100-rover warehouse generator, deterministic fault families & profiles (`standard`, `competing`, `clean`, `drop`, `interrupted`, `overflow`), time travel (`TimeTravelSession`), `code-reviewer` review (all HIGH/LOW findings fixed).
+- [x] **M3. Advanced reducers & checkpoint reuse**: `kHierarchical` chunk/pair reduction, `kDependency` advisory ordering with sanitized `DependencyHint` + model-rule `BuildDependencyHint` in CLI, opt-in `--checkpoint-cache` (`PrefixCheckpointCache` with exact full prefix equality), strict `verification.v1` stdout-vs-file parity, adversarial provider & cold-replay equivalence tests.
+- [ ] **M4. Accessible offline trace viewer**: Self-contained offline `web/`, `tools/view.html`, `tools/report.py`, generated `docs/index.html`, shared faulty/fixed scrubber, schematic warehouse, reducer trial inspector, WCAG 2.2 AA & browser checks, XSS safety.
+- [ ] **M5. Benchmarks, optional AI adapter, CI hardening, docs & packaging**: Release-mode benchmark suite & raw data (`docs/benchmarks/`), streaming replay feasibility, disabled-by-default opt-in AI adapter with local mock, hardened CI + Containerfile + clean checkout test, complete docs, RC package + checksums + demo script, final `code-reviewer` review.
 
 ## Environment Snapshot
 
