@@ -1,0 +1,5 @@
+{"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"17","event_count":4,"generator":"golden-retry-v1"}
+{"record_type":"event","event_id":"37","tick":"37","actor":"0","action":"STEP","payload":{"command_id":"42"}}
+{"record_type":"event","event_id":"168","tick":"168","actor":"0","action":"SAVE","payload":{}}
+{"record_type":"event","event_id":"341","tick":"341","actor":"0","action":"RESTART","payload":{}}
+{"record_type":"event","event_id":"496","tick":"496","actor":"0","action":"STEP","payload":{"command_id":"42"}}

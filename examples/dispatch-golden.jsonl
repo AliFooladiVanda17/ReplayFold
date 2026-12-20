@@ -1,0 +1,6 @@
+{"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"dispatch","seed":"17","event_count":5,"generator":"golden-dispatch-v1"}
+{"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"11"}}
+{"record_type":"event","event_id":"2","tick":"2","actor":"A","action":"RELEASE","payload":{"bay":"X","reservation_id":"11"}}
+{"record_type":"event","event_id":"3","tick":"3","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"12"}}
+{"record_type":"event","event_id":"4","tick":"4","emit_tick":"2","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"2"}
+{"record_type":"event","event_id":"5","tick":"5","actor":"B","action":"REQUEST","payload":{"bay":"X","reservation_id":"21"}}
