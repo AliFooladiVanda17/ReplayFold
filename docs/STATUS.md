@@ -1,20 +1,25 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-21 (`0.1.0-rc` local release candidate complete)
+Last updated: 2026-12-21 (`0.1.0-rc` publish-ready local checkpoint)
 
 ## Current State
 
 - Branch: `main` (local repository only; no remote configured, no push, no tags, no public release)
-- Latest implementation commit: `a2a4a8d` (`docs(guide): add README, technical guides, and governance files`)
-- Build status: **Green (`0` warnings)** on Windows MSVC `19.44.35229` (Debug, Release, and clean-checkout `git archive HEAD` Release) and Clang `21.1.8` (`win-clang-debug`)
-- Test status:
-  - Clean-checkout MSVC Release CTest (`git archive HEAD`): `6/6` executables (`100%`, `10.73s`) passed
-  - MSVC Debug CTest: `6/6` executables (`100%`) passed
-  - MSVC Release CTest: `6/6` executables (`100%`) passed
-  - Clang 21 Debug CTest: `6/6` executables (`100%`, `8.53s`) passed
-  - Python suite (Release CLI): `43/43` passed (`30` blind oracle + `10` E2E CLI + `3` optional AI adapter mock, `10.376s`)
-  - `node --check web/viewer.js`, `py_compile` (all 8 Python scripts), `schemas/*.json` parse, `tools/report.py --check-drift` (`346,221` bytes LF-only), `benchmarks/analyze_benchmarks.py --verify` (`25,773` chars byte-for-byte): **all passed**
-  - Local RC archive: `dist/replayfold-0.1.0-rc-windows-x64.zip` (`426,642` bytes, gitignored; SHA-256 `f91b162ccae87e65605c341f4b3d1737b23c80a01d1dc059ba87d38189c5640b`) extracted and smoke-tested (`--version`, Case A/B faulty & fixed, `--check-drift` OK)
+- Latest implementation commit: `a98ff3b` (`docs(release): add screenshots, 1M stream metrics, and sanitizer status`)
+- Build status: **Green (`0` warnings)** across:
+  - Windows MSVC `19.44.35229` Debug, Release, and clean-checkout Release (`git archive HEAD`)
+  - Windows Clang `21.1.8` Debug (`win-clang-debug`) and Release (`win-clang-release`)
+  - Windows Clang `21.1.8` ASan (`win-clang-asan-rel`) and UBSan (`win-clang-ubsan-mt`)
+- Test & static-check status:
+  - Clean-checkout MSVC Release CTest: `7/7` suites (`100%`, `9.67s`, incl. `test_fuzz_smoke` 25k mutated + 5k random)
+  - Clang 21 Debug / Release CTest: `7/7` suites (`11.58s` / `14.40s`)
+  - Clang 21 ASan / UBSan CTest: `7/7` suites (`13.69s` / `41.70s`, `0` memory bugs, `0` UB)
+  - Clean-checkout Python suite: `50/50` passed (`13.081s`: `30` blind oracle + `10` E2E CLI + `6` `test_report.py` + `4` `test_ai_adapter.py`)
+  - `clang-format --dry-run --Werror`: exit `0` across all `33` `.hpp`/`.cpp` files under `include/`, `src/`, `tests/`
+  - `clang-tidy` core library sweep: `0` `clang-analyzer-*` / `cert-*` issues (minor config & widening items fixed)
+  - Viewer offline audit: `30/30` live headless Chrome CDP checks passed (`0` console/external errors), automated WCAG 2.2 AA contrast min **`4.99:1`**, `3` real PNGs in `docs/assets/`, `tools/report.py --check-drift` passed (`348,539` bytes, LF-only)
+  - Benchmarks: `benchmarks/analyze_benchmarks.py --verify` passed byte-for-byte (`27,770` chars) including real `1,000,000`-event `--stream` generate/replay and `PrefixCheckpointCache` v2 measurements
+  - Local RC archive (gitignored): `dist/replayfold-0.1.0-rc-windows-x64.zip` (`1,054,578` bytes; SHA-256 `f20f40b79d892f320dd52a5d4d971986b337fce5f5393ee836a3c5a0625a066f`) extracted and smoke-tested (`--version`, golden `retry`/`dispatch`/`fixed`, `10k --stream` generate+replay, `--check-drift` OK)
 
 ## Verified Commit Log (Local)
 
@@ -39,32 +44,40 @@ Last updated: 2026-12-21 (`0.1.0-rc` local release candidate complete)
 - `fe7b605` — `feat(ai): add disabled-by-default explanation adapter with local mock`
 - `0064885` — `ci(build): add pinned multi-OS workflow and Linux Containerfile`
 - `a2a4a8d` — `docs(guide): add README, technical guides, and governance files`
+- `d24519a` — `docs(status): finalize 0.1.0-rc release candidate status`
+- `4ed6f01` — `style(cpp): apply clang-format and fix clang-tidy enum config`
+- `a085a04` — `feat(stream): add bounded-memory 1M-event streaming mode`
+- `7f89c71` — `perf(cache): hash-index checkpoint cache and vectorize release lookup`
+- `c41fe11` — `test(quality): add fuzz smoke, libFuzzer harness, and report.py tests`
+- `333b582` — `fix(viewer): align redeliver outcome labels and overflow notices`
+- `a70c3c7` — `perf(benchmarks): record 1M streaming and optimized cache results`
+- `0883540` — `ci(checks): run clang-format, all Python suites, and Linux drift check`
+- `a98ff3b` — `docs(release): add screenshots, 1M stream metrics, and sanitizer status`
 
 ## Milestone Checklist
 
-- [x] **M0. Repo, contracts & build**: `.gitignore`/conventions, `docs/DESIGN.md`, `docs/TRACE.md`, `docs/PLAN.md`, ADRs, JSON schemas, independent Python spec oracle + 30 tests, CMake + presets + CTest + Makefile.
-- [x] **M1. Case A vertical slice**: Strict JSONL v1 parser/validator, Case A model (faulty/fixed/observer), SplitMix64 generator, `single_delete` & `ddmin` reducer, CLI, export-test, offline HTML report, C++ & Python tests, `code-reviewer` review (11/11 findings addressed).
-- [x] **M2. Case B, cross-component checks & fault scheduling**: Two-rover loading bay model, golden 5-event trace, 32-subsequence parity, 100-rover warehouse generator, deterministic fault families & profiles, `TimeTravelSession`, `code-reviewer` review (all HIGH/LOW findings addressed).
-- [x] **M3. Advanced reducers & checkpoint reuse**: `kHierarchical` chunk/pair reduction, `kDependency` advisory ordering + model-rule `BuildDependencyHint`, opt-in `--checkpoint-cache` (`PrefixCheckpointCache` with exact full prefix equality), strict `verification.v1` stdout-vs-file parity.
-- [x] **M4. Accessible offline trace viewer**: Self-contained offline `web/`, `tools/view.html`, `tools/report.py`, generated `docs/index.html` (`346,221` bytes, LF-only, `--check-drift` pass), headless Chrome CDP audit (pre-review-patch) + final review fixes (`hasOwn`, state fidelity, `self_claim_overwritten` banner, focus restoration, hero Reduced count, overflow notice).
-- [x] **M5. Benchmarks, optional AI adapter, CI, docs & packaging**: Release-mode benchmarks (`docs/benchmarks/RESULTS.md` + `raw/results.json`), disabled-by-default AI adapter (`tools/ai_adapter.py`, local mock only), pinned GitHub Actions workflow + `Containerfile`, complete docs (`README.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TESTING.md`, `LIMITATIONS.md`, `DEMO_SCRIPT.md`, `AI_USAGE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`), clean-checkout build, local RC archive + SHA-256 checksums, final `code-reviewer` review (0 critical, 0 XSS, 1 high + 9 medium addressed).
+- [x] **M0. Repo, contracts & build**
+- [x] **M1. Case A vertical slice** (`code-reviewer` gate closed: 11/11)
+- [x] **M2. Case B, cross-component checks & fault scheduling** (`code-reviewer` gate closed)
+- [x] **M3. Advanced reducers & checkpoint reuse** (`PrefixCheckpointCache` v2 + sorted-vector `future_release_ids_`)
+- [x] **M4. Accessible offline trace viewer** (`30/30` live Chrome CDP, WCAG 2.2 AA contrast min `4.99:1`, `3` real PNGs in `docs/assets/`)
+- [x] **M5. Benchmarks, 1M streaming, fuzz/sanitizers, AI adapter, CI, docs & packaging** (final `code-reviewer` gate closed: 0 critical, 0 high, 2 medium + 5 low addressed)
 
 ## Agent Invocations (All 8 Registered Roles Exercised)
 
-| Agent | Task | Status |
-| --- | --- | --- |
-| `cpp-architect` | Initial contract, state-machine, trace format, reducer & counterexample review | Completed |
-| `verification-engineer` | Independent blind oracle, M1 & M2/M3 C++20 CTest suites, CLI parity & review regressions | Completed |
-| `algorithm-engineer` | Generic `src/reduce.hpp` (`single_delete`, `ddmin`, `hierarchical`, `dependency`) | Completed |
-| `cpp-engineer` | C++20 core, strict JSONL parser, Case A/B models, fault scheduler, time travel, CLI, review fixes | Completed |
-| `frontend-engineer` | Self-contained offline viewer (`web/`, `tools/view.html`, `tools/report.py`, `docs/index.html`) + CDP audit | Completed |
-| `performance-engineer` | Release benchmarks (`benchmarks/`, `docs/benchmarks/RESULTS.md`, `raw/results.json`) | Completed |
-| `technical-writer` | `README.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TESTING.md`, `LIMITATIONS.md`, `DEMO_SCRIPT.md`, `AI_USAGE.md` | Completed |
-| `code-reviewer` | M1, M2/M3, and M4/M5 final read-only release-gate reviews | Completed |
+| Agent | Contributions |
+| --- | --- |
+| `cpp-architect` | Initial contract, state-machine, trace format, reducer & counterexample review |
+| `verification-engineer` | Independent blind oracle, M1–M3 C++20 suites, `test_fuzz_smoke.cpp`, `fuzz_trace.cpp`, `test_report.py`, expanded `test_ai_adapter.py` |
+| `algorithm-engineer` | Generic header-only `src/reduce.hpp` (`single_delete`, `ddmin`, `hierarchical`, `dependency`) |
+| `cpp-engineer` | C++20 core, strict JSONL parser, Case A/B models, fault scheduler, time travel, `PrefixCheckpointCache` v2, 1M `--stream` mode, CLI, review fixes |
+| `frontend-engineer` | Offline viewer (`web/`, `tools/view.html`, `tools/report.py`, `docs/index.html`), live Chrome CDP audits, WCAG 2.2 AA contrast check, `docs/assets/*.png` |
+| `performance-engineer` | Release benchmarks including 1M `--stream` & cache v2 comparisons (`benchmarks/`, `docs/benchmarks/`) |
+| `technical-writer` | `README.md`, `ARCHITECTURE.md`, `ALGORITHMS.md`, `TESTING.md`, `LIMITATIONS.md`, `DEMO_SCRIPT.md`, `AI_USAGE.md` |
+| `code-reviewer` | 4 independent read-only gates (M1, M2/M3, M4/M5, and streaming/cache/fuzz final review) |
 
-## Unverified / Pending Owner Decisions
+## Remaining External / Owner Items Before Public Release
 
-- **Unverified environments:** Linux GCC/Clang builds, Linux Clang ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, `win-clang-release`, and `win-vs-msvc` presets.
-- **Manual / deferred checks:** Manual NVDA/VoiceOver screen-reader narration, automated WCAG luminance ratio sweep, re-running headless Chrome CDP screenshots specifically after the final M4/M5 review patch, `clang-format` header comment alignment warnings, and demo video capture (`docs/DEMO_SCRIPT.md`).
-- **Pending product features:** Streaming `1,000,000`-event CLI mode (currently `100,000`-event in-memory default); optional `PrefixCheckpointCache` hash-indexing optimization (currently kept opt-in because slower at `N <= 2048`).
-- **Owner decisions required before any public release:** Open-source license selection, public security contact email (`SECURITY.md`), remote repository creation, pushing, and release tagging.
+- **Owner decisions required:** choose an open-source license, designate a public security contact (`SECURITY.md`), configure a remote Git repository, push, and tag a release when ready.
+- **Unverified environments (unavailable locally):** Linux GCC/Clang builds, Linux ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, `win-vs-msvc` preset, and optional standalone `libFuzzer` compilation.
+- **Optional manual items:** NVDA/VoiceOver screen-reader narration, demo video recording (`docs/DEMO_SCRIPT.md`), and keeping `--checkpoint-cache` opt-in unless future hash-free delta snapshots make it beat `ddmin` at `N <= 2048`.
