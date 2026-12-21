@@ -40,6 +40,7 @@ add_library(
   src/types.cpp
   src/json_strict.cpp
   src/trace.cpp
+  src/stream.cpp
   src/scheduler.cpp
   src/rover.cpp
   src/dispatch.cpp

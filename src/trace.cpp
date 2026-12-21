@@ -1,6 +1,7 @@
 #include "replayfold/trace.hpp"
 
 #include "json_strict.hpp"
+#include "trace_internal.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,10 +19,10 @@
 #include <process.h>
 #include <windows.h>
 #else
-#include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cerrno>
+#include <cstring>
 #endif
 
 namespace replayfold {
@@ -105,8 +106,7 @@ ParseResult MakeError(Verdict verdict, std::string code, std::string message, st
 }
 
 bool HasOnlyAllowedKeys(const JsonValue::Object& obj,
-                        std::initializer_list<std::string_view> allowed,
-                        std::string& bad_key) {
+                        std::initializer_list<std::string_view> allowed, std::string& bad_key) {
   for (const auto& [k, v] : obj) {
     (void)v;
     bool ok = false;
@@ -180,9 +180,9 @@ bool ParseHeaderRecord(const JsonValue& root, std::size_t line_num, const Limits
 
   const JsonValue* seed_val = root.Find("seed");
   if (seed_val == nullptr || !seed_val->IsString()) {
-    out_error = MakeError(Verdict::kMalformedInput, "invalid_seed",
-                          "header \"seed\" must be a canonical uint64 decimal string", line_num,
-                          1U);
+    out_error =
+        MakeError(Verdict::kMalformedInput, "invalid_seed",
+                  "header \"seed\" must be a canonical uint64 decimal string", line_num, 1U);
     return false;
   }
   const auto seed = ParseUint64Canonical(seed_val->AsString());
@@ -195,16 +195,16 @@ bool ParseHeaderRecord(const JsonValue& root, std::size_t line_num, const Limits
   const JsonValue* count_val = root.Find("event_count");
   if (count_val == nullptr || !count_val->IsNumber() || !count_val->AsNumber().is_integer ||
       count_val->AsNumber().is_negative || !count_val->AsNumber().uint_val.has_value()) {
-    out_error = MakeError(Verdict::kMalformedInput, "invalid_event_count",
-                          "header \"event_count\" must be a non-negative JSON integer", line_num,
-                          1U);
+    out_error =
+        MakeError(Verdict::kMalformedInput, "invalid_event_count",
+                  "header \"event_count\" must be a non-negative JSON integer", line_num, 1U);
     return false;
   }
   const std::uint64_t event_count = *count_val->AsNumber().uint_val;
   if (event_count > static_cast<std::uint64_t>(limits.max_events)) {
-    out_error = MakeError(Verdict::kResourceExhaustion, "max_events_exceeded",
-                          "header \"event_count\" exceeds configured max_events limit", line_num,
-                          1U);
+    out_error =
+        MakeError(Verdict::kResourceExhaustion, "max_events_exceeded",
+                  "header \"event_count\" exceeds configured max_events limit", line_num, 1U);
     return false;
   }
 
@@ -232,9 +232,9 @@ bool ParseHeaderRecord(const JsonValue& root, std::size_t line_num, const Limits
       return false;
     }
     if (*ql->AsNumber().uint_val > static_cast<std::uint64_t>(limits.max_queue_limit)) {
-      out_error = MakeError(Verdict::kResourceExhaustion, "max_queue_limit_exceeded",
-                            "header \"queue_limit\" exceeds configured max_queue_limit", line_num,
-                            1U);
+      out_error =
+          MakeError(Verdict::kResourceExhaustion, "max_queue_limit_exceeded",
+                    "header \"queue_limit\" exceeds configured max_queue_limit", line_num, 1U);
       return false;
     }
     out_header.queue_limit = static_cast<std::size_t>(*ql->AsNumber().uint_val);
@@ -252,8 +252,13 @@ bool ParseHeaderRecord(const JsonValue& root, std::size_t line_num, const Limits
   return true;
 }
 
+bool InsertIntoUnorderedSet(void* ctx, EventId id) {
+  auto* seen_ids = static_cast<std::unordered_set<EventId>*>(ctx);
+  return seen_ids->insert(id).second;
+}
+
 bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
-                      std::unordered_set<EventId>& seen_ids, Event& out_event,
+                      EventIdInsertFn insert_id, void* insert_ctx, Event& out_event,
                       ParseResult& out_error) {
   if (!root.IsObject()) {
     out_error = MakeError(Verdict::kMalformedInput, "event_not_object",
@@ -292,10 +297,10 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
                           line_num, 1U);
     return false;
   }
-  if (!seen_ids.insert(*event_id).second) {
-    out_error = MakeError(Verdict::kMalformedInput, "duplicate_event_id",
-                          "duplicate event_id '" + id_val->AsString() + "'", line_num, 1U,
-                          *event_id);
+  if (insert_id != nullptr && !insert_id(insert_ctx, *event_id)) {
+    out_error =
+        MakeError(Verdict::kMalformedInput, "duplicate_event_id",
+                  "duplicate event_id '" + id_val->AsString() + "'", line_num, 1U, *event_id);
     return false;
   }
 
@@ -330,9 +335,9 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
       return false;
     }
     if (*emit_tick > *tick) {
-      out_error = MakeError(Verdict::kMalformedInput, "emit_tick_after_tick",
-                            "event \"emit_tick\" must satisfy emit_tick <= tick", line_num, 1U,
-                            *event_id);
+      out_error =
+          MakeError(Verdict::kMalformedInput, "emit_tick_after_tick",
+                    "event \"emit_tick\" must satisfy emit_tick <= tick", line_num, 1U, *event_id);
       return false;
     }
   }
@@ -347,16 +352,16 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
 
   const JsonValue* action_val = root.Find("action");
   if (action_val == nullptr || !action_val->IsString()) {
-    out_error = MakeError(Verdict::kMalformedInput, "invalid_action",
-                          "event \"action\" must be a valid action string", line_num, 1U,
-                          *event_id);
+    out_error =
+        MakeError(Verdict::kMalformedInput, "invalid_action",
+                  "event \"action\" must be a valid action string", line_num, 1U, *event_id);
     return false;
   }
   const auto action = ParseAction(action_val->AsString());
   if (!action.has_value()) {
-    out_error = MakeError(Verdict::kMalformedInput, "invalid_action",
-                          "unknown action '" + action_val->AsString() + "'", line_num, 1U,
-                          *event_id);
+    out_error =
+        MakeError(Verdict::kMalformedInput, "invalid_action",
+                  "unknown action '" + action_val->AsString() + "'", line_num, 1U, *event_id);
     return false;
   }
 
@@ -397,9 +402,9 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
       return false;
     }
   } else if (causal_val != nullptr) {
-    out_error = MakeError(Verdict::kMalformedInput, "forbidden_causal_ref",
-                          "\"causal_ref\" is only allowed on REDELIVER events", line_num, 1U,
-                          *event_id);
+    out_error =
+        MakeError(Verdict::kMalformedInput, "forbidden_causal_ref",
+                  "\"causal_ref\" is only allowed on REDELIVER events", line_num, 1U, *event_id);
     return false;
   }
 
@@ -413,16 +418,16 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
     }
     const auto parsed_fault = ParseFaultKind(fault_val->AsString());
     if (!parsed_fault.has_value()) {
-      out_error = MakeError(Verdict::kMalformedInput, "invalid_fault",
-                            "unknown fault '" + fault_val->AsString() + "'", line_num, 1U,
-                            *event_id);
+      out_error =
+          MakeError(Verdict::kMalformedInput, "invalid_fault",
+                    "unknown fault '" + fault_val->AsString() + "'", line_num, 1U, *event_id);
       return false;
     }
     fault = *parsed_fault;
     if (fault == FaultKind::kInterruptedWrite && *action != Action::kSave) {
-      out_error = MakeError(Verdict::kMalformedInput, "invalid_fault_for_action",
-                            "fault \"interrupted_write\" is only allowed on SAVE", line_num, 1U,
-                            *event_id);
+      out_error =
+          MakeError(Verdict::kMalformedInput, "invalid_fault_for_action",
+                    "fault \"interrupted_write\" is only allowed on SAVE", line_num, 1U, *event_id);
       return false;
     }
     if (fault == FaultKind::kDrop &&
@@ -447,9 +452,9 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
   switch (*action) {
     case Action::kStep: {
       if (!HasOnlyAllowedKeys(pobj, {"command_id"}, bad_key)) {
-        out_error = MakeError(Verdict::kMalformedInput, "unknown_payload_field",
-                              "unknown STEP payload field '" + bad_key + "'", line_num, 1U,
-                              *event_id);
+        out_error =
+            MakeError(Verdict::kMalformedInput, "unknown_payload_field",
+                      "unknown STEP payload field '" + bad_key + "'", line_num, 1U, *event_id);
         return false;
       }
       const JsonValue* cmd_val = payload->Find("command_id");
@@ -483,10 +488,10 @@ bool ParseEventRecord(const JsonValue& root, std::size_t line_num, Model model,
     case Action::kRequest:
     case Action::kRelease: {
       if (!HasOnlyAllowedKeys(pobj, {"bay", "reservation_id"}, bad_key)) {
-        out_error = MakeError(Verdict::kMalformedInput, "unknown_payload_field",
-                              "unknown " + action_val->AsString() + " payload field '" + bad_key +
-                                  "'",
-                              line_num, 1U, *event_id);
+        out_error =
+            MakeError(Verdict::kMalformedInput, "unknown_payload_field",
+                      "unknown " + action_val->AsString() + " payload field '" + bad_key + "'",
+                      line_num, 1U, *event_id);
         return false;
       }
       const JsonValue* bay_val = payload->Find("bay");
@@ -558,6 +563,141 @@ std::string_view ToString(FaultKind fault) noexcept {
   return "none";
 }
 
+Verdict NormalizeTraceLine(std::string_view& line, std::size_t line_num, Diagnostic& out_error) {
+  if (!line.empty() && line.back() == '\r') {
+    line.remove_suffix(1U);
+  }
+  if (const std::size_t cr = line.find('\r'); cr != std::string_view::npos) {
+    out_error =
+        Diagnostic{"bare_cr", "bare carriage return (\\r) is forbidden", line_num, cr + 1U, 0U};
+    return Verdict::kMalformedInput;
+  }
+  if (line.empty()) {
+    out_error =
+        Diagnostic{"blank_line", "blank lines are forbidden in JSONL traces", line_num, 1U, 0U};
+    return Verdict::kMalformedInput;
+  }
+  return Verdict::kClean;
+}
+
+bool ParseTraceHeaderLine(std::string_view raw_line, std::size_t line_num, const Limits& limits,
+                          TraceHeader& out_header, ParseResult& out_error) {
+  std::string_view line = raw_line;
+  Diagnostic norm_err;
+  const Verdict nv = NormalizeTraceLine(line, line_num, norm_err);
+  if (nv != Verdict::kClean) {
+    out_error.verdict = nv;
+    out_error.error = std::move(norm_err);
+    return false;
+  }
+
+  JsonParseResult parsed = ParseStrictJsonLine(line, line_num, limits);
+  if (parsed.verdict != Verdict::kClean || !parsed.value.has_value()) {
+    out_error.verdict = parsed.verdict;
+    out_error.error = std::move(parsed.error);
+    return false;
+  }
+
+  return ParseHeaderRecord(*parsed.value, line_num, limits, out_header, out_error);
+}
+
+bool ParseTraceEventLine(std::string_view raw_line, std::size_t line_num, Model model,
+                         const Limits& limits, EventIdInsertFn insert_id, void* insert_ctx,
+                         Event& out_event, ParseResult& out_error) {
+  std::string_view line = raw_line;
+  Diagnostic norm_err;
+  const Verdict nv = NormalizeTraceLine(line, line_num, norm_err);
+  if (nv != Verdict::kClean) {
+    out_error.verdict = nv;
+    out_error.error = std::move(norm_err);
+    return false;
+  }
+
+  JsonParseResult parsed = ParseStrictJsonLine(line, line_num, limits);
+  if (parsed.verdict != Verdict::kClean || !parsed.value.has_value()) {
+    out_error.verdict = parsed.verdict;
+    out_error.error = std::move(parsed.error);
+    return false;
+  }
+
+  return ParseEventRecord(*parsed.value, line_num, model, insert_id, insert_ctx, out_event,
+                          out_error);
+}
+
+void AppendTraceHeaderJsonl(const TraceHeader& header, std::uint64_t event_count, bool is_ordered,
+                            std::string& out) {
+  out += "{\"record_type\":\"header\",\"format\":\"replayfold.trace\",\"schema_version\":";
+  out += Uint64ToDecimal(kTraceSchemaVersion);
+  out += ",\"model\":\"";
+  out += JsonEscapeString(ToString(header.model));
+  out += "\",\"seed\":\"";
+  out += Uint64ToDecimal(header.seed);
+  out += "\",\"event_count\":";
+  out += Uint64ToDecimal(event_count);
+  if (!header.generator.empty()) {
+    out += ",\"generator\":\"";
+    out += JsonEscapeString(header.generator);
+    out.push_back('"');
+  }
+  if (header.queue_limit != Limits{}.default_queue_limit) {
+    out += ",\"queue_limit\":";
+    out += Uint64ToDecimal(static_cast<std::uint64_t>(header.queue_limit));
+  }
+  if (!is_ordered) {
+    out += ",\"ordered\":false";
+  }
+  out += "}\n";
+}
+
+void AppendTraceEventJsonl(const Event& ev, std::string& out) {
+  out += "{\"record_type\":\"event\",\"event_id\":\"";
+  out += Uint64ToDecimal(ev.event_id);
+  out += "\",\"tick\":\"";
+  out += Uint64ToDecimal(ev.tick);
+  out.push_back('"');
+  if (ev.emit_tick.has_value()) {
+    out += ",\"emit_tick\":\"";
+    out += Uint64ToDecimal(*ev.emit_tick);
+    out.push_back('"');
+  }
+  out += ",\"actor\":\"";
+  out += JsonEscapeString(ev.actor);
+  out += "\",\"action\":\"";
+  out += JsonEscapeString(ToString(ev.action));
+  out += "\",\"payload\":{";
+  switch (ev.action) {
+    case Action::kStep:
+      out += "\"command_id\":\"";
+      out += Int64ToDecimal(ev.command_id);
+      out.push_back('"');
+      break;
+    case Action::kSave:
+    case Action::kRestart:
+    case Action::kRedeliver:
+      break;
+    case Action::kRequest:
+    case Action::kRelease:
+      out += "\"bay\":\"";
+      out += JsonEscapeString(ev.bay);
+      out += "\",\"reservation_id\":\"";
+      out += Int64ToDecimal(ev.reservation_id);
+      out.push_back('"');
+      break;
+  }
+  out.push_back('}');
+  if (ev.causal_ref.has_value()) {
+    out += ",\"causal_ref\":\"";
+    out += Uint64ToDecimal(*ev.causal_ref);
+    out.push_back('"');
+  }
+  if (ev.fault != FaultKind::kNone) {
+    out += ",\"fault\":\"";
+    out += JsonEscapeString(ToString(ev.fault));
+    out.push_back('"');
+  }
+  out += "}\n";
+}
+
 ParseResult ParseTraceJsonl(std::string_view content, const Limits& limits) {
   if (content.size() > limits.max_file_bytes) {
     return MakeError(Verdict::kResourceExhaustion, "max_file_bytes_exceeded",
@@ -601,29 +741,9 @@ ParseResult ParseTraceJsonl(std::string_view content, const Limits& limits) {
     std::string_view line = content.substr(start, nl - start);
     start = nl + 1U;
 
-    if (!line.empty() && line.back() == '\r') {
-      line.remove_suffix(1U);
-    }
-    if (const std::size_t cr = line.find('\r'); cr != std::string_view::npos) {
-      return MakeError(Verdict::kMalformedInput, "bare_cr",
-                       "bare carriage return (\\r) is forbidden", line_num, cr + 1U);
-    }
-    if (line.empty()) {
-      return MakeError(Verdict::kMalformedInput, "blank_line",
-                       "blank lines are forbidden in JSONL traces", line_num, 1U);
-    }
-
-    JsonParseResult parsed = ParseStrictJsonLine(line, line_num, limits);
-    if (parsed.verdict != Verdict::kClean || !parsed.value.has_value()) {
-      ParseResult err;
-      err.verdict = parsed.verdict;
-      err.error = std::move(parsed.error);
-      return err;
-    }
-
     if (!header_parsed) {
       ParseResult err;
-      if (!ParseHeaderRecord(*parsed.value, line_num, limits, trace.header, err)) {
+      if (!ParseTraceHeaderLine(line, line_num, limits, trace.header, err)) {
         return err;
       }
       const auto initial_reserve =
@@ -638,7 +758,8 @@ ParseResult ParseTraceJsonl(std::string_view content, const Limits& limits) {
       }
       Event ev;
       ParseResult err;
-      if (!ParseEventRecord(*parsed.value, line_num, trace.header.model, seen_ids, ev, err)) {
+      if (!ParseTraceEventLine(line, line_num, trace.header.model, limits, &InsertIntoUnorderedSet,
+                               &seen_ids, ev, err)) {
         return err;
       }
       if (trace.header.ordered && has_prev_event &&
@@ -698,7 +819,7 @@ ParseResult ParseTraceFile(const std::filesystem::path& path, const Limits& limi
 
   std::string buffer;
   buffer.reserve(static_cast<std::size_t>(file_size));
-  std::vector<char> chunk(64U * 1024U);
+  std::vector<char> chunk(std::size_t{64U} * std::size_t{1024U});
   while (ifs) {
     ifs.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
     const std::streamsize got = ifs.gcount();
@@ -725,79 +846,14 @@ std::string SerializeTraceJsonl(const Trace& trace) {
   std::string out;
   out.reserve(128U + trace.events.size() * 112U);
 
-  const bool is_ordered =
-      trace.header.ordered &&
-      std::is_sorted(trace.events.begin(), trace.events.end(), EventPairLess);
+  const bool is_ordered = trace.header.ordered &&
+                          std::is_sorted(trace.events.begin(), trace.events.end(), EventPairLess);
 
-  out += "{\"record_type\":\"header\",\"format\":\"replayfold.trace\",\"schema_version\":";
-  out += Uint64ToDecimal(kTraceSchemaVersion);
-  out += ",\"model\":\"";
-  out += JsonEscapeString(ToString(trace.header.model));
-  out += "\",\"seed\":\"";
-  out += Uint64ToDecimal(trace.header.seed);
-  out += "\",\"event_count\":";
-  out += Uint64ToDecimal(static_cast<std::uint64_t>(trace.events.size()));
-  if (!trace.header.generator.empty()) {
-    out += ",\"generator\":\"";
-    out += JsonEscapeString(trace.header.generator);
-    out.push_back('"');
-  }
-  if (trace.header.queue_limit != Limits{}.default_queue_limit) {
-    out += ",\"queue_limit\":";
-    out += Uint64ToDecimal(static_cast<std::uint64_t>(trace.header.queue_limit));
-  }
-  if (!is_ordered) {
-    out += ",\"ordered\":false";
-  }
-  out += "}\n";
+  AppendTraceHeaderJsonl(trace.header, static_cast<std::uint64_t>(trace.events.size()), is_ordered,
+                         out);
 
   for (const Event& ev : trace.events) {
-    out += "{\"record_type\":\"event\",\"event_id\":\"";
-    out += Uint64ToDecimal(ev.event_id);
-    out += "\",\"tick\":\"";
-    out += Uint64ToDecimal(ev.tick);
-    out.push_back('"');
-    if (ev.emit_tick.has_value()) {
-      out += ",\"emit_tick\":\"";
-      out += Uint64ToDecimal(*ev.emit_tick);
-      out.push_back('"');
-    }
-    out += ",\"actor\":\"";
-    out += JsonEscapeString(ev.actor);
-    out += "\",\"action\":\"";
-    out += JsonEscapeString(ToString(ev.action));
-    out += "\",\"payload\":{";
-    switch (ev.action) {
-      case Action::kStep:
-        out += "\"command_id\":\"";
-        out += Int64ToDecimal(ev.command_id);
-        out.push_back('"');
-        break;
-      case Action::kSave:
-      case Action::kRestart:
-      case Action::kRedeliver:
-        break;
-      case Action::kRequest:
-      case Action::kRelease:
-        out += "\"bay\":\"";
-        out += JsonEscapeString(ev.bay);
-        out += "\",\"reservation_id\":\"";
-        out += Int64ToDecimal(ev.reservation_id);
-        out.push_back('"');
-        break;
-    }
-    out.push_back('}');
-    if (ev.causal_ref.has_value()) {
-      out += ",\"causal_ref\":\"";
-      out += Uint64ToDecimal(*ev.causal_ref);
-      out.push_back('"');
-    }
-    if (ev.fault != FaultKind::kNone) {
-      out += ",\"fault\":\"";
-      out += JsonEscapeString(ToString(ev.fault));
-      out.push_back('"');
-    }
-    out += "}\n";
+    AppendTraceEventJsonl(ev, out);
   }
 
   return out;
@@ -818,24 +874,23 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
   const auto sym_status = std::filesystem::symlink_status(path, ec);
   if (!ec && std::filesystem::exists(sym_status)) {
     if (std::filesystem::is_directory(sym_status)) {
-      error = Diagnostic{"output_is_directory",
-                         "output path is a directory: " + PathToUtf8(path), 0U, 0U, 0U};
+      error = Diagnostic{"output_is_directory", "output path is a directory: " + PathToUtf8(path),
+                         0U, 0U, 0U};
       return Verdict::kMalformedInput;
     }
     if (!force) {
-      error = Diagnostic{"output_exists",
-                         "output file already exists (use --force to overwrite): " +
-                             PathToUtf8(path),
-                         0U, 0U, 0U};
+      error = Diagnostic{
+          "output_exists",
+          "output file already exists (use --force to overwrite): " + PathToUtf8(path), 0U, 0U, 0U};
       return Verdict::kMalformedInput;
     }
     if (std::filesystem::is_symlink(sym_status)) {
       std::error_code target_ec;
       const auto target_status = std::filesystem::status(path, target_ec);
       if (!target_ec && std::filesystem::is_directory(target_status)) {
-        error = Diagnostic{"output_is_directory",
-                           "output symlink resolves to a directory: " + PathToUtf8(path), 0U, 0U,
-                           0U};
+        error =
+            Diagnostic{"output_is_directory",
+                       "output symlink resolves to a directory: " + PathToUtf8(path), 0U, 0U, 0U};
         return Verdict::kMalformedInput;
       }
     }
@@ -869,24 +924,25 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
     }
     const DWORD create_err = GetLastError();
     if (create_err != ERROR_FILE_EXISTS && create_err != ERROR_ALREADY_EXISTS) {
-      error = Diagnostic{"tmp_open_failed",
-                         "failed to create temporary file: " + PathToUtf8(tmp_path) +
-                             " (Win32 error " + Uint64ToDecimal(static_cast<std::uint64_t>(create_err)) +
-                             ")",
-                         0U, 0U, 0U};
+      error =
+          Diagnostic{"tmp_open_failed",
+                     "failed to create temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
+                         Uint64ToDecimal(static_cast<std::uint64_t>(create_err)) + ")",
+                     0U, 0U, 0U};
       return Verdict::kInternalError;
     }
   }
   if (handle == INVALID_HANDLE_VALUE) {
     error = Diagnostic{"tmp_open_failed",
-                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U,
-                       0U, 0U};
+                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U, 0U,
+                       0U};
     return Verdict::kInternalError;
   }
 
   std::size_t offset = 0U;
   while (offset < content.size()) {
-    const std::size_t chunk_sz = std::min<std::size_t>(content.size() - offset, 16ULL * 1024ULL * 1024ULL);
+    const std::size_t chunk_sz =
+        std::min<std::size_t>(content.size() - offset, 16ULL * 1024ULL * 1024ULL);
     DWORD written = 0UL;
     if (!WriteFile(handle, content.data() + offset, static_cast<DWORD>(chunk_sz), &written,
                    nullptr) ||
@@ -895,11 +951,11 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
       CloseHandle(handle);
       std::error_code rm_ec;
       std::filesystem::remove(tmp_path, rm_ec);
-      error = Diagnostic{"file_write_failed",
-                         "failed to write temporary file: " + PathToUtf8(tmp_path) +
-                             " (Win32 error " +
-                             Uint64ToDecimal(static_cast<std::uint64_t>(write_err)) + ")",
-                         0U, 0U, 0U};
+      error =
+          Diagnostic{"file_write_failed",
+                     "failed to write temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
+                         Uint64ToDecimal(static_cast<std::uint64_t>(write_err)) + ")",
+                     0U, 0U, 0U};
       return Verdict::kInternalError;
     }
     offset += static_cast<std::size_t>(written);
@@ -908,11 +964,11 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
     const DWORD close_err = GetLastError();
     std::error_code rm_ec;
     std::filesystem::remove(tmp_path, rm_ec);
-    error = Diagnostic{"file_close_failed",
-                       "failed to close temporary file: " + PathToUtf8(tmp_path) +
-                           " (Win32 error " +
-                           Uint64ToDecimal(static_cast<std::uint64_t>(close_err)) + ")",
-                       0U, 0U, 0U};
+    error =
+        Diagnostic{"file_close_failed",
+                   "failed to close temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
+                       Uint64ToDecimal(static_cast<std::uint64_t>(close_err)) + ")",
+                   0U, 0U, 0U};
     return Verdict::kInternalError;
   }
 
@@ -922,10 +978,9 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
     std::error_code rm_ec;
     std::filesystem::remove(tmp_path, rm_ec);
     if (!force && (win_err == ERROR_ALREADY_EXISTS || win_err == ERROR_FILE_EXISTS)) {
-      error = Diagnostic{"output_exists",
-                         "output file already exists (use --force to overwrite): " +
-                             PathToUtf8(path),
-                         0U, 0U, 0U};
+      error = Diagnostic{
+          "output_exists",
+          "output file already exists (use --force to overwrite): " + PathToUtf8(path), 0U, 0U, 0U};
       return Verdict::kMalformedInput;
     }
     error = Diagnostic{"atomic_rename_failed",
@@ -953,8 +1008,8 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
   }
   if (fd < 0) {
     error = Diagnostic{"tmp_open_failed",
-                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U,
-                       0U, 0U};
+                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U, 0U,
+                       0U};
     return Verdict::kInternalError;
   }
 
@@ -994,15 +1049,15 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
       std::error_code rm_ec;
       std::filesystem::remove(tmp_path, rm_ec);
       if (link_err == EEXIST) {
-        error = Diagnostic{"output_exists",
-                           "output file already exists (use --force to overwrite): " +
-                               PathToUtf8(path),
-                           0U, 0U, 0U};
+        error =
+            Diagnostic{"output_exists",
+                       "output file already exists (use --force to overwrite): " + PathToUtf8(path),
+                       0U, 0U, 0U};
         return Verdict::kMalformedInput;
       }
-      error = Diagnostic{"atomic_rename_failed",
-                         "failed to publish temporary file: " + std::string(std::strerror(link_err)),
-                         0U, 0U, 0U};
+      error = Diagnostic{
+          "atomic_rename_failed",
+          "failed to publish temporary file: " + std::string(std::strerror(link_err)), 0U, 0U, 0U};
       return Verdict::kInternalError;
     }
     ::unlink(tmp_path.c_str());
@@ -1012,8 +1067,7 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
       std::error_code rm_ec;
       std::filesystem::remove(tmp_path, rm_ec);
       error = Diagnostic{"atomic_rename_failed",
-                         "failed to rename temporary file into place: " + ec.message(), 0U, 0U,
-                         0U};
+                         "failed to rename temporary file into place: " + ec.message(), 0U, 0U, 0U};
       return Verdict::kInternalError;
     }
   }

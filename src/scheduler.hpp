@@ -12,7 +12,7 @@ namespace replayfold {
 // Deterministic SplitMix64 PRNG with unbiased bounded sampling.
 // Produces identical sequences across MSVC, Clang, and GCC on all platforms.
 class SplitMix64 {
- public:
+public:
   explicit constexpr SplitMix64(std::uint64_t seed) noexcept : state_(seed) {}
 
   constexpr std::uint64_t Next() noexcept {
@@ -35,7 +35,7 @@ class SplitMix64 {
     }
   }
 
- private:
+private:
   std::uint64_t state_;
 };
 
@@ -59,5 +59,28 @@ GenerateResult GenerateDispatchTrace(std::uint64_t seed, std::uint64_t event_cou
 GenerateResult GenerateWithProfile(Model model, std::uint64_t seed, std::uint64_t event_count,
                                    std::size_t rover_count = 0U,
                                    std::string_view profile = "standard");
+
+// Streaming event emitter callback; return false to abort generation early.
+using StreamEventSink = bool (*)(void* ctx, const Event& ev);
+
+struct StreamGenerateParams {
+  Model model = Model::kRetry;
+  std::uint64_t seed = 0;
+  std::uint64_t event_count = 0;
+  std::size_t rover_count = 0;
+  std::string_view profile = "standard";
+  std::size_t max_events = 1000000U;
+};
+
+// Validates streaming generation parameters and builds header metadata without
+// allocating a full Event vector. Supports "clean" and "standard" profiles.
+Verdict PrepareStreamTraceHeader(const StreamGenerateParams& params, TraceHeader& out_header,
+                                 Diagnostic& out_error);
+
+// Streams deterministic, strictly monotonic (tick, event_id) events directly to
+// `sink` in O(actors + bays) memory. Returns Verdict::kClean when all events
+// were emitted, or kInternalError if `sink` returned false to abort early.
+Verdict StreamGenerateEvents(const StreamGenerateParams& params, StreamEventSink sink, void* ctx,
+                             Diagnostic& out_error);
 
 }  // namespace replayfold

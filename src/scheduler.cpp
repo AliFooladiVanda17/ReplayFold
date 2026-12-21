@@ -53,8 +53,8 @@ struct PastDispatchRelease {
   ReservationId res_id = 0;
 };
 
-constexpr std::array<std::string_view, 10> kNoiseBays = {
-    "Y", "Z", "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"};
+constexpr std::array<std::string_view, 10> kNoiseBays = {"Y",  "Z",  "B0", "B1", "B2",
+                                                         "B3", "B4", "B5", "B6", "B7"};
 
 bool IsGoldenRetrySlot(std::uint64_t id) noexcept {
   return id == 37ULL || id == 168ULL || id == 341ULL || id == 496ULL;
@@ -107,8 +107,7 @@ std::vector<std::uint64_t> PickEvenlySpacedSlots(std::uint64_t event_count, std:
   for (std::size_t i = 0U; i < k; ++i) {
     const std::uint64_t ideal = (event_count * static_cast<std::uint64_t>(i + 1U)) / denom;
     const std::uint64_t min_allowed = slots.empty() ? 1ULL : (slots.back() + 1ULL);
-    const std::uint64_t max_allowed =
-        event_count - static_cast<std::uint64_t>(k - 1U - i);
+    const std::uint64_t max_allowed = event_count - static_cast<std::uint64_t>(k - 1U - i);
     const std::uint64_t chosen = std::clamp(ideal, min_allowed, max_allowed);
     slots.push_back(chosen);
   }
@@ -152,8 +151,7 @@ Event MakeRestartEvent(EventId id, VirtualTick tick, std::string actor,
 }
 
 Event MakeRequestEvent(EventId id, VirtualTick tick, std::string actor, std::string bay,
-                       ReservationId res_id,
-                       std::optional<VirtualTick> emit_tick = std::nullopt) {
+                       ReservationId res_id, std::optional<VirtualTick> emit_tick = std::nullopt) {
   Event ev;
   ev.event_id = id;
   ev.tick = tick;
@@ -259,16 +257,20 @@ Event MakeRetryNoiseEvent(std::uint64_t id, std::size_t actor_idx, NoiseActorSta
   return MakeStepEvent(id, id, std::move(actor), cmd, fault);
 }
 
-// Emits legal, conflict-free dispatch warehouse noise on bays distinct from "X".
+// Emits legal, conflict-free dispatch warehouse noise on bays distinct from "X",
+// optionally interleaving pre-sorted golden events at `reserved_slots` so output
+// is strictly monotonic in (tick, event_id).
 // Guarantees every rover in `rovers` participates when enough noise slots exist.
-void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_count,
-                               const std::vector<std::uint64_t>& reserved_slots,
-                               const std::vector<std::string>& rovers, SplitMix64& rng,
-                               ReservationId& next_res_id, bool allow_drop = true,
-                               bool allow_redeliver = true) {
+bool EmitDispatchNoiseEvents(std::uint64_t event_count,
+                             const std::vector<std::uint64_t>& reserved_slots,
+                             const std::vector<Event>& golden_events,
+                             const std::vector<std::string>& rovers, SplitMix64& rng,
+                             ReservationId& next_res_id, bool allow_drop, bool allow_redeliver,
+                             bool allow_redeliver_emit_tick, StreamEventSink sink, void* ctx) {
   std::vector<DispatchBayState> bays(kNoiseBays.size());
   std::vector<PastDispatchRelease> past_releases;
   std::size_t rr_index = 0U;
+  std::size_t golden_idx = 0U;
 
   auto bay_index_of = [](std::string_view bay_name) -> std::size_t {
     for (std::size_t i = 0U; i < kNoiseBays.size(); ++i) {
@@ -281,13 +283,19 @@ void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_c
 
   for (std::uint64_t id = 1ULL; id <= event_count; ++id) {
     if (ContainsSlot(reserved_slots, id)) {
+      if (golden_idx < golden_events.size() && golden_events[golden_idx].event_id == id) {
+        if (!sink(ctx, golden_events[golden_idx++])) {
+          return false;
+        }
+      }
       continue;
     }
 
     // Visit every rover in round-robin order first so all warehouse rovers appear.
     const std::string& chosen_actor =
-        (rr_index < rovers.size()) ? rovers[rr_index++]
-                                   : rovers[static_cast<std::size_t>(rng.NextBounded(rovers.size()))];
+        (rr_index < rovers.size())
+            ? rovers[rr_index++]
+            : rovers[static_cast<std::size_t>(rng.NextBounded(rovers.size()))];
 
     // Occasionally emit a strictly safe REDELIVER (only when the bay is free or held
     // by a different actor, so noise never causes divergence or competing conflict).
@@ -297,10 +305,15 @@ void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_c
       const PastDispatchRelease& rel = past_releases[rel_idx];
       const std::size_t b_idx = bay_index_of(rel.bay);
       if (rel.tick < id && (!bays[b_idx].occupied || bays[b_idx].owner != rel.actor)) {
-        const std::uint64_t delay = 1ULL + rng.NextBounded(4ULL);
-        const VirtualTick earliest = (id > delay) ? (id - delay) : 0ULL;
-        const VirtualTick emit_tick = std::max(rel.tick, earliest);
-        events.push_back(MakeRedeliverEvent(id, id, rel.actor, rel.event_id, emit_tick));
+        std::optional<VirtualTick> emit_tick;
+        if (allow_redeliver_emit_tick) {
+          const std::uint64_t delay = 1ULL + rng.NextBounded(4ULL);
+          const VirtualTick earliest = (id > delay) ? (id - delay) : 0ULL;
+          emit_tick = std::max(rel.tick, earliest);
+        }
+        if (!sink(ctx, MakeRedeliverEvent(id, id, rel.actor, rel.event_id, emit_tick))) {
+          return false;
+        }
         continue;
       }
     }
@@ -314,7 +327,9 @@ void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_c
       bst.owner = chosen_actor;
       bst.res_id = res_id;
       bst.occupied = true;
-      events.push_back(MakeRequestEvent(id, id, chosen_actor, bay_name, res_id));
+      if (!sink(ctx, MakeRequestEvent(id, id, chosen_actor, bay_name, res_id))) {
+        return false;
+      }
       continue;
     }
 
@@ -325,13 +340,17 @@ void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_c
     const std::uint64_t roll = rng.NextBounded(100ULL);
     if (force_rover_participation || roll < 30ULL) {
       const ReservationId res_id = next_res_id++;
-      events.push_back(MakeRequestEvent(id, id, chosen_actor, bay_name, res_id));
+      if (!sink(ctx, MakeRequestEvent(id, id, chosen_actor, bay_name, res_id))) {
+        return false;
+      }
       continue;
     }
 
     const bool dropped = allow_drop && (rng.NextBounded(20ULL) == 0ULL);
-    events.push_back(MakeReleaseEvent(id, id, bst.owner, bay_name, bst.res_id,
-                                      dropped ? FaultKind::kDrop : FaultKind::kNone));
+    if (!sink(ctx, MakeReleaseEvent(id, id, bst.owner, bay_name, bst.res_id,
+                                    dropped ? FaultKind::kDrop : FaultKind::kNone))) {
+      return false;
+    }
     if (!dropped) {
       if (past_releases.size() < 256U) {
         past_releases.push_back(PastDispatchRelease{id, id, bst.owner, bay_name, bst.res_id});
@@ -344,10 +363,28 @@ void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_c
       bst.res_id = 0;
     }
   }
+  return true;
 }
 
-Trace FinalizeTrace(Model model, std::uint64_t seed, std::string generator,
-                    std::size_t queue_limit, std::vector<Event> events) {
+bool PushBackEventSink(void* ctx, const Event& ev) {
+  auto* events = static_cast<std::vector<Event>*>(ctx);
+  events->push_back(ev);
+  return true;
+}
+
+void AppendDispatchNoiseEvents(std::vector<Event>& events, std::uint64_t event_count,
+                               const std::vector<std::uint64_t>& reserved_slots,
+                               const std::vector<std::string>& rovers, SplitMix64& rng,
+                               ReservationId& next_res_id, bool allow_drop = true,
+                               bool allow_redeliver = true) {
+  const std::vector<Event> no_golden;
+  (void)EmitDispatchNoiseEvents(event_count, reserved_slots, no_golden, rovers, rng, next_res_id,
+                                allow_drop, allow_redeliver, /*allow_redeliver_emit_tick=*/true,
+                                &PushBackEventSink, &events);
+}
+
+Trace FinalizeTrace(Model model, std::uint64_t seed, std::string generator, std::size_t queue_limit,
+                    std::vector<Event> events) {
   CanonicalizeOrder(events);
   Trace trace;
   trace.header.schema_version = kTraceSchemaVersion;
@@ -472,8 +509,8 @@ GenerateResult MakeRetryCompeting(std::uint64_t seed, std::uint64_t event_count)
 
   GenerateResult res;
   res.verdict = Verdict::kClean;
-  res.trace = FinalizeTrace(Model::kRetry, seed, "retry-competing-v1",
-                            defaults.default_queue_limit, std::move(events));
+  res.trace = FinalizeTrace(Model::kRetry, seed, "retry-competing-v1", defaults.default_queue_limit,
+                            std::move(events));
   return res;
 }
 
@@ -610,12 +647,11 @@ GenerateResult MakeInterruptedProfile(Model model, std::uint64_t seed, std::uint
     GenerateResult res;
     res.verdict = Verdict::kMalformedInput;
     res.error = Diagnostic{"profile_model_mismatch",
-                           "profile 'interrupted' is only supported for model 'retry'", 0U, 0U,
-                           0U};
+                           "profile 'interrupted' is only supported for model 'retry'", 0U, 0U, 0U};
     return res;
   }
-  GenerateResult check = ValidateEventCount(
-      event_count, 5ULL, "retry interrupted profile requires at least 5 events");
+  GenerateResult check =
+      ValidateEventCount(event_count, 5ULL, "retry interrupted profile requires at least 5 events");
   if (check.verdict != Verdict::kClean) {
     return check;
   }
@@ -704,11 +740,10 @@ Verdict CheckSimulatedQueueLimit(const std::vector<Event>& events,
     }
     ++in_flight;
     if (in_flight > effective_queue_limit) {
-      out_diag = Diagnostic{
-          "simulated_queue_overflow",
-          "simulated in-flight queue exceeded queue_limit (" +
-              std::to_string(effective_queue_limit) + ")",
-          0U, 0U, tr.event_id};
+      out_diag = Diagnostic{"simulated_queue_overflow",
+                            "simulated in-flight queue exceeded queue_limit (" +
+                                std::to_string(effective_queue_limit) + ")",
+                            0U, 0U, tr.event_id};
       return Verdict::kResourceExhaustion;
     }
   }
@@ -843,11 +878,11 @@ GenerateResult GenerateWithProfile(Model model, std::uint64_t seed, std::uint64_
 
   GenerateResult res;
   res.verdict = Verdict::kMalformedInput;
-  res.error = Diagnostic{
-      "invalid_profile",
-      "expected --profile standard|competing|clean|drop|interrupted|overflow, got: " +
-          std::string(profile),
-      0U, 0U, 0U};
+  res.error =
+      Diagnostic{"invalid_profile",
+                 "expected --profile standard|competing|clean|drop|interrupted|overflow, got: " +
+                     std::string(profile),
+                 0U, 0U, 0U};
   return res;
 }
 
@@ -863,6 +898,169 @@ Trace GenerateGoldenTrace(Model model) {
     return GenerateGoldenDispatchTrace();
   }
   return GenerateGoldenRetryTrace();
+}
+
+Verdict PrepareStreamTraceHeader(const StreamGenerateParams& params, TraceHeader& out_header,
+                                 Diagnostic& out_error) {
+  const std::string_view profile = params.profile.empty() ? "standard" : params.profile;
+  const bool is_clean = (profile == "clean");
+  const bool is_standard = (profile == "standard");
+  if (!is_clean && !is_standard) {
+    out_error = Diagnostic{
+        "unsupported_stream_profile",
+        "streaming generate supports only --profile clean|standard, got: " + std::string(profile),
+        0U, 0U, 0U};
+    return Verdict::kMalformedInput;
+  }
+
+  if (params.event_count > static_cast<std::uint64_t>(params.max_events)) {
+    out_error = Diagnostic{"max_events_exceeded",
+                           "requested event_count exceeds streaming max_events (" +
+                               std::to_string(params.max_events) + ")",
+                           0U, 0U, 0U};
+    return Verdict::kResourceExhaustion;
+  }
+
+  if (is_standard) {
+    const std::uint64_t min_events = (params.model == Model::kDispatch) ? 5ULL : 4ULL;
+    if (params.event_count < min_events) {
+      out_error = Diagnostic{"event_count_too_small",
+                             (params.model == Model::kDispatch)
+                                 ? "dispatch trace generator requires at least 5 events"
+                                 : "retry trace generator requires at least 4 events",
+                             0U, 0U, 0U};
+      return Verdict::kMalformedInput;
+    }
+  }
+
+  const Limits defaults;
+  if (params.model == Model::kDispatch) {
+    const std::size_t effective_rovers =
+        ResolveDispatchRoverCount(params.event_count, params.rover_count);
+    if (is_standard && effective_rovers < 2U) {
+      out_error = Diagnostic{"rover_count_too_small",
+                             "dispatch trace generator requires at least 2 rovers", 0U, 0U, 0U};
+      return Verdict::kMalformedInput;
+    }
+    if (effective_rovers > defaults.max_actors) {
+      out_error = Diagnostic{"max_actors_exceeded",
+                             "requested rover_count exceeds default max_actors (4096)", 0U, 0U, 0U};
+      return Verdict::kResourceExhaustion;
+    }
+  } else if (params.rover_count > defaults.max_actors) {
+    out_error = Diagnostic{"max_actors_exceeded",
+                           "requested rover_count exceeds default max_actors (4096)", 0U, 0U, 0U};
+    return Verdict::kResourceExhaustion;
+  }
+
+  out_header = TraceHeader{};
+  out_header.schema_version = kTraceSchemaVersion;
+  out_header.model = params.model;
+  out_header.seed = params.seed;
+  out_header.event_count = params.event_count;
+  out_header.queue_limit = defaults.default_queue_limit;
+  out_header.ordered = true;
+  if (params.model == Model::kRetry) {
+    out_header.generator = is_clean ? "retry-clean-v1" : "retry-noise-v1";
+  } else {
+    out_header.generator = is_clean ? "dispatch-clean-v1" : "dispatch-warehouse-v1";
+  }
+  return Verdict::kClean;
+}
+
+Verdict StreamGenerateEvents(const StreamGenerateParams& params, StreamEventSink sink, void* ctx,
+                             Diagnostic& out_error) {
+  if (sink == nullptr) {
+    out_error = Diagnostic{"null_stream_sink", "streaming event sink must not be null", 0U, 0U, 0U};
+    return Verdict::kInternalError;
+  }
+
+  TraceHeader header;
+  const Verdict hv = PrepareStreamTraceHeader(params, header, out_error);
+  if (hv != Verdict::kClean) {
+    return hv;
+  }
+
+  const std::string_view profile = params.profile.empty() ? "standard" : params.profile;
+  const bool is_clean = (profile == "clean");
+  const Limits defaults;
+  SplitMix64 rng(params.seed);
+
+  if (params.model == Model::kRetry) {
+    if (is_clean) {
+      const std::size_t actor_count =
+          (params.rover_count > 0U) ? std::min(params.rover_count, defaults.max_actors) : 8U;
+      std::vector<NoiseActorState> actors(actor_count);
+      for (NoiseActorState& st : actors) {
+        st.next_cmd_id = static_cast<CommandId>(1ULL + rng.NextBounded(1000ULL));
+      }
+      for (std::uint64_t id = 1ULL; id <= params.event_count; ++id) {
+        const auto idx = static_cast<std::size_t>(rng.NextBounded(actor_count));
+        if (!sink(ctx, MakeRetryNoiseEvent(id, idx, actors[idx], rng, 0U))) {
+          return Verdict::kInternalError;
+        }
+      }
+      return Verdict::kClean;
+    }
+
+    constexpr std::size_t kNoiseActors = 7U;
+    std::array<NoiseActorState, kNoiseActors> actors{};
+    for (NoiseActorState& st : actors) {
+      st.next_cmd_id = static_cast<CommandId>(1ULL + rng.NextBounded(1000ULL));
+    }
+    const std::vector<Event> golden = MakeGoldenRetryEvents();
+    const std::uint64_t noise_needed = params.event_count - 4ULL;
+    std::uint64_t noise_added = 0ULL;
+    std::uint64_t next_id = 1ULL;
+    std::size_t golden_idx = 0U;
+
+    while (noise_added < noise_needed || golden_idx < golden.size()) {
+      if (golden_idx < golden.size() &&
+          (noise_added >= noise_needed || next_id == golden[golden_idx].event_id)) {
+        const Event& g = golden[golden_idx];
+        if (!sink(ctx, g)) {
+          return Verdict::kInternalError;
+        }
+        if (next_id == g.event_id) {
+          ++next_id;
+        }
+        ++golden_idx;
+        continue;
+      }
+      const auto actor_idx = static_cast<std::size_t>(rng.NextBounded(kNoiseActors));
+      if (!sink(ctx, MakeRetryNoiseEvent(next_id, actor_idx, actors[actor_idx], rng, 1U))) {
+        return Verdict::kInternalError;
+      }
+      ++noise_added;
+      ++next_id;
+    }
+    return Verdict::kClean;
+  }
+
+  const std::size_t effective_rovers =
+      ResolveDispatchRoverCount(params.event_count, params.rover_count);
+  const std::vector<std::string> rovers = MakeWarehouseRovers(effective_rovers);
+  if (is_clean) {
+    const std::vector<std::uint64_t> no_slots;
+    const std::vector<Event> no_golden;
+    ReservationId next_res_id = 1LL;
+    if (!EmitDispatchNoiseEvents(params.event_count, no_slots, no_golden, rovers, rng, next_res_id,
+                                 /*allow_drop=*/true, /*allow_redeliver=*/true,
+                                 /*allow_redeliver_emit_tick=*/true, sink, ctx)) {
+      return Verdict::kInternalError;
+    }
+    return Verdict::kClean;
+  }
+
+  const std::vector<std::uint64_t> slots = PickEvenlySpacedSlots(params.event_count, 5U);
+  const std::vector<Event> golden = MakeGoldenDispatchEvents(slots);
+  ReservationId next_res_id = 1000LL;
+  if (!EmitDispatchNoiseEvents(params.event_count, slots, golden, rovers, rng, next_res_id,
+                               /*allow_drop=*/true, /*allow_redeliver=*/true,
+                               /*allow_redeliver_emit_tick=*/true, sink, ctx)) {
+    return Verdict::kInternalError;
+  }
+  return Verdict::kClean;
 }
 
 }  // namespace replayfold
