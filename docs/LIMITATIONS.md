@@ -37,38 +37,45 @@ ReplayFold does **not** provide:
   - `NonMonotonicityTracker` caps multi-element rejection history at `4096` sets / `262144` indices (no false positives, but not exhaustive past the cap).
   - `ExactSetDedup` caps closure deduplication at `256` sets / `32768` indices.
 
-## 4. `PrefixCheckpointCache` Overhead at Small `N`
+## 4. `PrefixCheckpointCache` v2 Overhead at Small `N`
 
-`PrefixCheckpointCache` ([timetravel.cpp](../src/timetravel.cpp)) scans cached entries linearly and checks exact element-by-element `Event` vector equality, storing deep `MachineVariant` snapshots (midpoint + end) up to `max_entries = 64`. On measured release benchmarks ([RESULTS.md](benchmarks/RESULTS.md)), enabling `--checkpoint-cache` **slowed down or barely matched** uncached `ddmin` while increasing peak RSS:
+`PrefixCheckpointCache` v2 ([timetravel.cpp](../src/timetravel.cpp)) indexes prefixes by `(config, len, rolling_hash)` with O(1) bucket lookup, enforces a `max_total_events = 131072` cap alongside `max_entries = 64`, and still verifies full element-by-element `Event` equality on every hit. On updated release benchmarks ([RESULTS.md](benchmarks/RESULTS.md)), v2 cut cache overhead dramatically on `dispatch_std_2048` (`147.01 -> 66.12 ms`, `25.60 -> 15.99 MiB` RSS) and `dispatch_interdep_512` (`1505.25 -> 880.76 ms`), but `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (`0.85x`) and `retry_std_2048` (`0.92x`) because snapshot copies still dominate fast small traces:
 
 | Workload | `ddmin` med ms / RSS | `ddmin_cached` med ms / RSS | Wall Ratio | Cache H/M |
 | --- | ---: | ---: | ---: | :---: |
-| `retry_std_512` | 23.45 ms / 4.96 MiB | 29.28 ms / 7.38 MiB | 0.80x | 43/92 |
-| `dispatch_std_512` | 47.90 ms / 5.16 MiB | 57.43 ms / 10.94 MiB | 0.83x | 40/121 |
-| `retry_std_2048` | 36.69 ms / 5.63 MiB | 35.43 ms / 8.82 MiB | 1.04x | 43/96 |
-| `dispatch_std_2048` | 76.11 ms / 7.77 MiB | 147.01 ms / 25.60 MiB | 0.52x | 54/151 |
-| `dispatch_interdep_512` | 1197.46 ms / 5.40 MiB | 1505.25 ms / 16.24 MiB | 0.80x | 3882/11127 |
+| `retry_std_512` | 25.34 ms / 4.96 MiB | 31.14 ms / 6.05 MiB | 0.81x | 43/92 |
+| `dispatch_std_512` | 28.90 ms / 5.16 MiB | 34.23 ms / 8.00 MiB | 0.84x | 40/121 |
+| `retry_std_2048` | 28.92 ms / 5.63 MiB | 31.28 ms / 7.26 MiB | 0.92x | 43/96 |
+| `dispatch_std_2048` | 56.27 ms / 7.77 MiB | 66.12 ms / 15.99 MiB | 0.85x | 54/151 |
+| `dispatch_interdep_512` | 883.65 ms / 5.40 MiB | 880.76 ms / 10.71 MiB | 1.00x | 3882/11127 |
 
 Therefore `--checkpoint-cache` remains **opt-in** and off by default. The CLI also prints only `hits` and `misses` on stderr; `evictions`, `stores`, `events_reused`, and `events_replayed` are not emitted by the CLI.
 
-## 5. No 1M-Event Streaming Mode
+## 5. Streaming Mode (`--stream`) Scope & Tradeoffs
 
-Although [TRACE.md](TRACE.md) reserves limits for a 1,000,000-event / 512 MiB streaming mode with `O(1)` pending-window buffering, the current CLI calls `ParseTraceFile` and loads the entire trace into memory. Measured in-memory replay stops at **100,000 events** (`retry_clean_100000`: 258.06 ms, 38.70 MiB RSS; `dispatch_clean_100000`: 351.84 ms, 45.71 MiB RSS). The 1M-event streaming workload is **not implemented, not measured, and not extrapolated**.
+Opt-in `--stream` mode ([stream.cpp](../src/stream.cpp)) supports `generate` and `replay` up to **1,000,000 events / 512 MiB** (measured in [RESULTS.md](benchmarks/RESULTS.md)):
+
+- `retry_clean_1000000_stream` (`111.22 MiB`): `1,822.54 ms`, **`29.38 MiB` peak RSS** (`548,684` records/s).
+- `dispatch_clean_1000000_stream` (`134.80 MiB`): `2,876.62 ms`, **`158.61 MiB` peak RSS** (`347,630` records/s) — higher because `DispatchMachine` retains `O(events)` release/reservation observer histories.
+- Minimization (`reduce`), `compare`, `export-test`, and `report` remain **in-memory only**.
+- Streaming requires strictly monotonic `(tick, event_id)` (`"ordered": false` is rejected).
+- The single-pass delayed-event queue-limit min-heap has **zero false positives**, but when `emit_tick` is non-monotonic across non-overlapping intervening intervals, it can miss an overflow or report a different `event_id` than the full lookahead sweep (`CheckSimulatedQueueLimit`).
+- Single-pass `dispatch` streaming cannot see future `RELEASE` IDs ahead of time, so a `REDELIVER` referencing a future release reports `missing_release_reference` (still `invalid_history`).
 
 ## 6. Benchmark Caveats
 
-- Subprocess timing includes Windows process launch, CRT startup, JSONL parsing, disk I/O, atomic writes, and cold verification (~**18.21 ms** empty spawn floor for `replayfold --version`).
-- Only Windows `MSVC 19.44.35229.0` Release was benchmarked, using `seed=17`, `n=5` (512/custom/clean) or `n=3` (2048 and 10k–100k), on an unpinned desktop without Defender exclusions. Tail percentiles (`p95`/`p99`) are intentionally omitted.
+- Subprocess timing includes Windows process launch, CRT startup, JSONL parsing, disk I/O, atomic writes, and cold verification (~**20.27 ms** empty spawn floor for `replayfold --version` in the updated run).
+- Only Windows `MSVC 19.44.35229.0` Release was benchmarked, using `seed=17`, `n=5` (512/custom/clean) or `n=3` (2048, 10k–100k, and 1M `--stream`), on an unpinned desktop without Defender exclusions. Tail percentiles (`p95`/`p99`) are intentionally omitted.
 
 ## 7. Unverified Platforms & Tooling
 
 Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [Containerfile](../Containerfile), and [.github/workflows/ci.yml](../.github/workflows/ci.yml):
 
-- **Linux GCC / Clang builds & ASan/UBSan**: configured in CI, **not executed locally** (WSL returned `E_ACCESSDENIED`).
-- **Docker container (`Containerfile`)**: **not built or run locally** (Docker unavailable).
+- **Linux GCC / Clang builds & Linux ASan/UBSan**: configured in CI, **not executed locally** (WSL returned `E_ACCESSDENIED`). (Windows Clang 21 ASan and UBSan **were** verified locally: `7/7` CTest passed.)
+- **Docker container (`Containerfile`)**: **not built or run locally** (Docker unavailable; uses unpinned `debian:bookworm-slim` tag).
 - **GNU Make (`Makefile`)**: **not tested locally** (unavailable on Windows).
 - **Remote GitHub Actions**: **never executed** (no remote configured; local Git only).
-- **Live browser / WCAG 2.2 AA viewer checks**: pending completion of Milestone 4 (`docs/index.html`).
+- **Manual screen-reader narration (NVDA/VoiceOver)**: not run. (Live headless Chrome CDP audit + automated WCAG 2.2 AA luminance checks passed with min `4.99:1` contrast.)
 - **Demo video**: not captured in this environment (see [DEMO_SCRIPT.md](DEMO_SCRIPT.md)).
 
 ## 8. Pending Governance & Security Decisions

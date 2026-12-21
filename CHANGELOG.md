@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file. The project
 - Offline self-contained HTML trace viewer (`web/`, `tools/view.html`, `tools/report.py`, `docs/index.html`) targeting WCAG 2.2 AA.
 - Reproducible release-mode benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/analyze_benchmarks.py`, `docs/benchmarks/`).
 - Independent blind Python specification oracle (`tests/spec_oracle.py`), 6 C++20 CTest suites, and end-to-end Python CLI tests.
+- Bounded-memory `--stream` mode (`src/stream.hpp/.cpp`) supporting `generate` and `replay` up to `1,000,000` ordered events / `512 MiB` (verified on 1M-event `retry` and `dispatch` benchmarks).
+- Optimized `PrefixCheckpointCache` v2 (hash-bucketed O(1) lookup with exact full-prefix verification and `max_total_events` cap) and sorted-vector `DispatchMachine::future_release_ids_`.
+- Deterministic mutation fuzz smoke suite (`tests/test_fuzz_smoke.cpp`, 25k mutated + 5k random inputs), standalone libFuzzer harness (`tests/fuzz_trace.cpp`), automated `tools/report.py` tests (`tests/test_report.py`), and `clang-format` compliance across all first-party C++ files.
+- Verified Windows Clang 21 ASan (`7/7`) and UBSan (`7/7`), `win-clang-release` (`7/7`), live headless Chrome CDP audit (`30/30`), automated WCAG 2.2 AA contrast checks (min enabled `4.99:1`), and real viewer PNG screenshots under `docs/assets/`.
 - Design documentation, ADRs, v1 JSON Schemas, GitHub Actions CI workflow (not yet executed remotely), and Debian bookworm-slim Linux `Containerfile` (unpinned tag; unverified locally).
 
 ### License Note

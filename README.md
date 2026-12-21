@@ -4,8 +4,16 @@
 
 ReplayFold is a standalone ISO C++20 discrete-event simulator, trace reducer, and offline comparison tool that answers four questions for a failed synthetic simulation: **what happened**, **which events are necessary to reproduce it**, **where faulty and fixed policies first differ**, and **how to export a standalone regression test**.
 
-- **Offline trace viewer:** Open [docs/index.html](docs/index.html) directly in a browser via `file://` (`346,221` bytes, LF-only, zero external requests, `tools/report.py --check-drift` passing). No screenshot PNG is checked into the repo yet, and no demo video has been captured ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
+- **Offline trace viewer:** Open [docs/index.html](docs/index.html) directly in a browser via `file://` (`348,539` bytes, LF-only, zero external requests, `tools/report.py --check-drift` passing). No demo video has been captured yet ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
 - **Scope:** Zero third-party C++ runtime dependencies, no network calls, and synthetic data only. Every verdict is **simulation evidence** from two bounded models (`retry` and `dispatch`).
+
+![Case B loading-bay conflict at event 426 comparing faulty dual local claims against fixed denial](docs/assets/case-b-conflict-426.png)
+
+| Case B stale release (`event_id 341`: old `11` vs active `12`) | Case A double move (`event_id 496`: `pos 2` vs `pos 1`) |
+| :---: | :---: |
+| ![Case B stale release at event 341](docs/assets/case-b-stale-release-341.png) | ![Case A double move at event 496](docs/assets/case-a-double-move-496.png) |
+
+*Real headless Chrome captures of [docs/index.html](docs/index.html) (offline `file://`, `0` console errors, `0` external requests, WCAG 2.2 AA automated contrast `>= 4.99:1`).*
 
 ---
 
@@ -68,15 +76,14 @@ make demo   # regenerates docs/index.html via tools/report.py
 
 | Environment / Check | Status | Recorded Evidence |
 | --- | --- | --- |
-| Windows MSVC `19.44.35229` Debug & Release | **Verified locally** | 0 warnings; CTest `6/6` executables passed ([docs/STATUS.md](docs/STATUS.md)) |
-| Windows Clang `21.1.8` Debug (`win-clang-debug`) | **Verified locally** | 0 warnings; CTest `6/6` executables passed (`8.53s`) |
-| Python stdlib suite (Release CLI) | **Verified locally** | `43/43` passed in `8.326s` (`30` oracle + `10` CLI + `3` AI adapter) |
-| Offline viewer ([docs/index.html](docs/index.html)) | **Verified locally** | `report.py --check-drift` pass; headless Chrome CDP audit clean at `1440px`/`1280px`/`720px`/`375px` (0 console errors, 0 external requests) |
-| Linux GCC Debug/Release, Clang ASan+UBSan, `Makefile` | **CI-configured only** | In [.github/workflows/ci.yml](.github/workflows/ci.yml); WSL unavailable locally |
-| Docker [Containerfile](Containerfile), remote GitHub Actions | **Unverified locally** | Docker unavailable; no remote configured |
-| `win-clang-release`, `win-vs-msvc` presets | **Unverified locally** | Defined in [CMakePresets.json](CMakePresets.json) |
-
-Note: [docs/STATUS.md](docs/STATUS.md) reflects the earlier `f95a951` checkpoint (`40/40` Python tests, prior to M4/M5 completion).
+| Windows MSVC `19.44.35229` Debug & Release | **Verified locally** | 0 warnings; CTest `7/7` suites passed (incl. `test_fuzz_smoke`) |
+| Windows Clang `21.1.8` Debug & Release (`win-clang-debug`, `win-clang-release`) | **Verified locally** | 0 warnings; CTest `7/7` suites passed (`11.03s` / `14.40s`) |
+| Windows Clang `21.1.8` ASan & UBSan | **Verified locally** | `7/7` suites passed on ASan (`13.69s`) & UBSan (`41.70s`), 0 bugs/UB |
+| Formatting (`clang-format --dry-run --Werror`) | **Verified locally** | Exit `0` across `include/`, `src/`, and `tests/*.{hpp,cpp}` |
+| Python stdlib suite (Release CLI) | **Verified locally** | `50/50` passed (`14.968s`: `30` oracle + `10` CLI + `6` `report.py` + `4` AI adapter) |
+| Offline viewer ([docs/index.html](docs/index.html)) | **Verified locally** | `30/30` live Chrome CDP checks, `0` console/external errors, WCAG 2.2 AA contrast min `4.99:1`, `3` real PNGs under `docs/assets/` |
+| Linux GCC Debug/Release, Linux Clang ASan+UBSan, `Makefile` | **CI-configured only** | In [.github/workflows/ci.yml](.github/workflows/ci.yml); WSL unavailable locally |
+| Docker [Containerfile](Containerfile), remote GitHub Actions, `win-vs-msvc` | **Unverified locally** | Docker unavailable; no remote configured |
 
 ---
 
@@ -125,7 +132,7 @@ Observed key outputs:
 - Step 4: `verdict: "clean"`, `events_processed: "4"`, exit `0`.
 - Step 5: `first_divergence.event_id: "4"` (`dispatcher.X`), `first_violation.event_id: "5"` (`conflicting_local_bay_claims`), `stale_release_event_id: "2"`, exit `10`.
 - Step 6: `Ran 2 tests in 0.046s — OK`, exit `0`.
-- Step 8: `drift check passed: D:\ReplayFold\docs\index.html (346221 bytes)`, exit `0`.
+- Step 8: `drift check passed: D:\ReplayFold\docs\index.html (348539 bytes)`, exit `0`.
 
 `replayfold reduce` accepts `--strategy single_delete|ddmin|hierarchical|dependency`, optional `--budget <u64>`, and opt-in `--checkpoint-cache`. Run `replayfold --help` for full syntax.
 
@@ -133,17 +140,19 @@ Observed key outputs:
 
 ## Measured Benchmark Highlights
 
-Source: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) (raw data: [docs/benchmarks/raw/results.json](docs/benchmarks/raw/results.json)). Measured on Windows 11, MSVC `19.44.35229.0` Release (`/O2 /Ob2 /DNDEBUG`), `seed=17`, `n=5` (512) or `n=3` (2048 and 100k). Subprocess timings include an **~`18.21 ms` spawn floor** (`replayfold --version`).
+Source: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) (raw data: [docs/benchmarks/raw/results.json](docs/benchmarks/raw/results.json)). Measured on Windows 11, MSVC `19.44.35229.0` Release (`/O2 /Ob2 /DNDEBUG`), `seed=17`, `n=5` (512) or `n=3` (2048, 100k, and 1M `--stream`). Subprocess timings include an **~`20.27 ms` spawn floor** (`replayfold --version`).
 
 | Finding | Workload | Measured Result |
 | --- | --- | --- |
-| `hierarchical` wins on heavy coupling | `dispatch_interdep_512` (496/512 on bay `X`) | **5.01×** faster vs `ddmin` (`239.23 ms`, `1,473` evals, keeps `135` events vs `ddmin`'s `1,197.46 ms`, `15,010` evals, `217` events) |
-| `dependency` slices isolated noise | `retry_std_512` / `retry_std_2048` | **`6` evals** (`20.89 ms` / `36.54 ms`) vs `529` / `2,065` for `single_delete` |
-| `dependency` slices isolated Case B | `dispatch_std_512` / `dispatch_std_2048` | **`8` evals** (`26.97 ms` / `51.19 ms`) vs `518` / `2,054` for `single_delete` |
-| Opt-in `--checkpoint-cache` overhead | `N <= 2048` (`ddmin_cached` vs `ddmin`) | `0.80×` (`retry_std_512`), `0.83×` (`dispatch_std_512`), `1.04×` (`retry_std_2048`), `0.52×` (`dispatch_std_2048`, `25.60 MiB` vs `7.77 MiB` RSS), `0.80×` (`dispatch_interdep_512`) |
-| 100k in-memory clean replay | `retry_clean_100000` / `dispatch_clean_100000` | **`258.06 ms`** (`38.70 MiB` RSS, `387,510` ev/s) / **`351.84 ms`** (`45.71 MiB` RSS, `284,222` ev/s) |
+| `hierarchical` wins on heavy coupling | `dispatch_interdep_512` (496/512 on bay `X`) | **`176.91 ms`**, `1,473` evals, `135` kept vs `ddmin`'s `883.65 ms`, `15,010` evals, `217` kept (**`5.00×`**) |
+| `dependency` slices isolated noise | `retry_std_512` / `retry_std_2048` | **`6` evals** (`23.86 ms` / `26.65 ms`) vs `529` / `2,065` for `single_delete` |
+| `dependency` slices isolated Case B | `dispatch_std_512` / `dispatch_std_2048` | **`8` evals** (`25.58 ms` / `31.90 ms`) vs `518` / `2,054` for `single_delete` |
+| Opt-in `--checkpoint-cache` v2 | `dispatch_std_2048` / `dispatch_interdep_512` | `66.12 ms` (`0.85×` vs `ddmin`, `15.99 MiB`, down from `147.01 ms`) / `880.76 ms` (`1.00×`, `10.71 MiB`) |
+| 100k in-memory clean replay | `retry_clean_100000` / `dispatch_clean_100000` | **`226.09 ms`** (`38.70 MiB` RSS) / **`300.75 ms`** (`45.80 MiB` RSS) |
+| **1M `--stream` clean replay** | `retry_clean_1000000_stream` (`111.22 MiB`) | **`1,822.54 ms`** (`548,684` rec/s, `61.02 MiB/s`, **`29.38 MiB` RSS**; gen `183.20 ms` / `4.82 MiB`) |
+| **1M `--stream` clean replay** | `dispatch_clean_1000000_stream` (`134.80 MiB`) | **`2,876.62 ms`** (`347,630` rec/s, `46.86 MiB/s`, **`158.61 MiB` RSS**; gen `205.77 ms` / `4.79 MiB`) |
 
-Because `--checkpoint-cache` adds linear prefix-scan and snapshot-copy overhead at `N <= 2048`, it remains **off by default**. Only Windows MSVC Release was benchmarked; Linux/Clang timings and `p95`/`p99` tails are omitted.
+Because `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (`0.85×`) and `retry_std_2048` (`0.92×`), it remains **opt-in**. Only Windows MSVC Release was benchmarked; Linux/Clang timings and `p95`/`p99` tails are omitted.
 
 ---
 
@@ -167,7 +176,7 @@ Because `--checkpoint-cache` adds linear prefix-scan and snapshot-copy overhead 
 - **Synthetic simulation evidence only.** ReplayFold does not model physical rover kinematics, prove general distributed-system correctness, record native host threads, or ingest production logs.
 - **1-minimality, not global shortest length.** Verified reduction confirms no *single* retained event can be removed without losing `baseline_target`. Coupled traces (`retry_same_actor_512`, `dispatch_interdep_512`) yield distinct valid 1-minimal sets of different lengths (e.g., `113`–`289` events on `dispatch_interdep_512`).
 - **Easy-demo actor-filter disclosure.** On [examples/retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl), filtering `actor == "0"` already leaves the 4 golden events (`4/512`). That shortcut fails on `retry_same_actor_512` (`512/512`, 0% reduction) and on multi-actor Case B conflicts (`A` and `B` share bay `X`).
-- **In-memory only today.** Default limits cap traces at `100,000` events / `64 MiB`. The `1,000,000`-event streaming limit noted in [docs/TRACE.md](docs/TRACE.md) is **not implemented** and not benchmarked.
+- **Streaming vs in-memory.** Default in-memory commands cap traces at `100,000` events / `64 MiB`. Opt-in `--stream` supports `generate` and `replay` up to `1,000,000` ordered events / `512 MiB` (`retry`: `29.38 MiB` RSS; `dispatch`: `158.61 MiB` RSS due to release/reservation history). Minimization (`reduce`) remains in-memory only, and streaming queue-limit checks have a non-monotonic `emit_tick` caveat (zero false positives; documented in [docs/TRACE.md](docs/TRACE.md)).
 - **Stop-on-first-violation default.** Replay stops at the first invariant violation unless `--validate-full-history` is passed.
 - **Pending release decisions.** No open-source license has been selected yet ([CHANGELOG.md](CHANGELOG.md)), no public security contact email has been designated yet ([SECURITY.md](SECURITY.md)), and no remote, public release, or Git tags exist.
 - **AI disclosure.** The core engine, CLI, and viewer require no AI. [tools/ai_adapter.py](tools/ai_adapter.py) is disabled by default and bundles only a deterministic local mock (`real_model = False`); development AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).

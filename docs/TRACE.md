@@ -87,4 +87,4 @@ To keep 64-bit integers exact across C++, Python, and JavaScript (`Number.MAX_SA
 | Max distinct actors / bays | 4,096 | 4,096 | `resource_exhaustion` (`4`) |
 | Simulated queue limit | 4,096 | 4,096 | `resource_exhaustion` (`4`) |
 
-Streaming mode enforces monotonic `(tick, event_id)` ordering and O(1) pending-window buffering.
+Streaming mode (`--stream`) enforces strict monotonic `(tick, event_id)` ordering (`"ordered": false` is rejected), uses a compact open-addressed `event_id` uniqueness table (`16 MiB` at `1,000,000` events) plus an `O(queue_limit)` delayed-event min-heap. Zero false positives hold for simulated queue limits; when `emit_tick` is non-monotonic across non-overlapping intervening intervals, the single-pass heap can miss an overflow or report a different `event_id` than the full lookahead sweep (`CheckSimulatedQueueLimit`). Note also that `dispatch` retains `O(events)` release/reservation observer history (`~159 MiB` peak RSS at `1,000,000` events vs `~29 MiB` for `retry`).
