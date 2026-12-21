@@ -1501,15 +1501,13 @@
         asStr(inFlight.matched_active_res_id) !== asStr(inFlight.reservation_id);
       const outcomeStr = asStr(snap.outcome);
       let outcomeLine = "outcome: " + outcomeStr;
-      if (outcomeStr === "redeliver_cleared_stale") {
+      if (outcomeStr === "redeliver_stale_cleared") {
         outcomeLine = "Faulty compares (actor, bay) only → CLEARED bay!";
-      } else if (outcomeStr === "redeliver_mismatch_ignored") {
+      } else if (outcomeStr === "redeliver_stale_ignored") {
         outcomeLine = "Fixed compares (actor, bay, res_id) → IGNORED (mismatch)";
-      } else if (outcomeStr === "redeliver_free_bay_noop") {
-        outcomeLine = "Bay already free → NO-OP";
-      } else if (outcomeStr === "redeliver_other_actor_noop") {
-        outcomeLine = "Held by different actor → NO-OP";
-      } else if (outcomeStr === "redeliver_cleared_same_id") {
+      } else if (outcomeStr === "redeliver_noop") {
+        outcomeLine = "Bay free or held by another actor → NO-OP";
+      } else if (outcomeStr === "redeliver_matched_cleared") {
         outcomeLine = "Matched active reservation → CLEARED";
       }
       svg.appendChild(svgEl("text", {
@@ -1523,7 +1521,7 @@
       svg.appendChild(svgEl("text", {
         x: "162",
         y: "172",
-        fill: outcomeStr === "redeliver_cleared_stale" ? "#8a3a08" : (policyName === "Fixed" ? "#0f5249" : "#334155"),
+        fill: outcomeStr === "redeliver_stale_cleared" ? "#8a3a08" : (policyName === "Fixed" ? "#0f5249" : "#334155"),
         "font-size": "11",
         "font-weight": "700",
       }, outcomeLine));
@@ -2134,7 +2132,15 @@
     clearNode(refs.currentEventBar);
     if (frames.length === 0) {
       refs.currentEventBar.className = "current-event-bar";
-      refs.currentEventBar.appendChild(el("span", "", "Empty trace — 0 events recorded."));
+      const origCount = report.metadata && report.metadata.original_event_count ? report.metadata.original_event_count : 0;
+      const fV = report.verdict ? asStr(report.verdict.faulty_verdict) : "clean";
+      if (origCount > 0 && fV === "resource_exhaustion") {
+        refs.currentEventBar.appendChild(el("span", "", "Resource exhaustion (" + origCount + " events in trace) — halted before emitting frames."));
+      } else if (origCount > 0) {
+        refs.currentEventBar.appendChild(el("span", "", "No frames emitted (" + origCount + " events in trace; verdict: " + fV + ")."));
+      } else {
+        refs.currentEventBar.appendChild(el("span", "", "Empty trace — 0 events recorded."));
+      }
       return;
     }
     const fr = frames[state.frameIdx];
@@ -2779,9 +2785,22 @@
     const redIndexMap = getReducedDisplayIndexMap(reduction);
 
     if (filtered.length === 0) {
-      refs.tableCaption.textContent = totalFrames === 0 ? "Empty trace (0 events)." : "0 matching events (of " + totalFrames + " loaded frames).";
+      const origCount = report.metadata && report.metadata.original_event_count ? report.metadata.original_event_count : 0;
+      const fV = report.verdict ? asStr(report.verdict.faulty_verdict) : "clean";
+      if (totalFrames === 0 && origCount > 0 && fV === "resource_exhaustion") {
+        refs.tableCaption.textContent = "Resource exhaustion (" + origCount + " events in trace; no frames emitted).";
+      } else if (totalFrames === 0 && origCount > 0) {
+        refs.tableCaption.textContent = "No frames emitted (" + origCount + " events in trace; verdict: " + fV + ").";
+      } else {
+        refs.tableCaption.textContent = totalFrames === 0 ? "Empty trace (0 events)." : "0 matching events (of " + totalFrames + " loaded frames).";
+      }
       const tr = el("tr");
-      const td = el("td", "", totalFrames === 0 ? "No events in this trace." : "No events match the active search or filter.");
+      const msg = totalFrames === 0
+        ? (origCount > 0 && fV === "resource_exhaustion"
+          ? "Replay halted on resource limit before emitting frames."
+          : (origCount > 0 ? "No frames emitted for this trace (verdict: " + fV + ")." : "No events in this trace."))
+        : "No events match the active search or filter.";
+      const td = el("td", "", msg);
       td.colSpan = 9;
       tr.appendChild(td);
       refs.tableBody.appendChild(tr);
@@ -3021,9 +3040,17 @@
     const frames = getFrames(report);
     const options = opts || {};
 
+    const origCountZero = report.metadata && report.metadata.original_event_count ? report.metadata.original_event_count : 0;
+    const fVerdictZero = report.verdict ? asStr(report.verdict.faulty_verdict) : "clean";
     if (refs.heroTick) {
       if (frames.length === 0) {
-        refs.heroTick.textContent = "empty (0 events)";
+        if (origCountZero > 0 && fVerdictZero === "resource_exhaustion") {
+          refs.heroTick.textContent = "halted (" + origCountZero + " events · resource_exhaustion)";
+        } else if (origCountZero > 0) {
+          refs.heroTick.textContent = "no frames (" + origCountZero + " events · " + fVerdictZero + ")";
+        } else {
+          refs.heroTick.textContent = "empty (0 events)";
+        }
       } else {
         const fr = frames[state.frameIdx];
         refs.heroTick.textContent = "#" + getDisplayNumber(fr, state.frameIdx) + " · event_id " + asStr(fr.event_id) + " · tick " + asStr(fr.tick);
@@ -3052,7 +3079,13 @@
             ", " + asStr(fr.actor) + " " + asStr(fr.action)
         );
       } else {
-        refs.scrubber.setAttribute("aria-valuetext", "Empty trace, 0 events");
+        if (origCountZero > 0 && fVerdictZero === "resource_exhaustion") {
+          refs.scrubber.setAttribute("aria-valuetext", "Resource exhaustion, " + origCountZero + " events, no frames emitted");
+        } else if (origCountZero > 0) {
+          refs.scrubber.setAttribute("aria-valuetext", "No frames emitted, " + origCountZero + " events, verdict " + fVerdictZero);
+        } else {
+          refs.scrubber.setAttribute("aria-valuetext", "Empty trace, 0 events");
+        }
       }
     }
     if (refs.scrubMeta) {
