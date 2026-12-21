@@ -95,7 +95,7 @@ struct DispatchObserverState {
 //     clears iff res_id == r.
 //   * Post-check: rt.local_claims[b].size() >= 2 -> conflicting_local_bay_claims.
 class DispatchMachine {
- public:
+public:
   explicit DispatchMachine(const ReplayOptions& options);
 
   // Registers canonical trace events starting at `start_index` solely to
@@ -110,19 +110,35 @@ class DispatchMachine {
   [[nodiscard]] std::string BuildStateJson(
       const std::optional<InFlightReleaseInfo>& in_flight = std::nullopt) const;
 
-  [[nodiscard]] DispatchMachine Snapshot() const { return *this; }
-  [[nodiscard]] bool IsHalted() const noexcept { return stopped_; }
-  [[nodiscard]] bool stopped() const noexcept { return stopped_; }
-  [[nodiscard]] bool internal_error() const noexcept { return internal_error_; }
-  [[nodiscard]] const ReplayResult& result() const noexcept { return result_; }
-  [[nodiscard]] ReplayResult& mutable_result() noexcept { return result_; }
-  [[nodiscard]] const DispatchRuntimeState& runtime() const noexcept { return runtime_; }
-  [[nodiscard]] const DispatchObserverState& observer() const noexcept { return observer_; }
+  [[nodiscard]] DispatchMachine Snapshot() const {
+    return *this;
+  }
+  [[nodiscard]] bool IsHalted() const noexcept {
+    return stopped_;
+  }
+  [[nodiscard]] bool stopped() const noexcept {
+    return stopped_;
+  }
+  [[nodiscard]] bool internal_error() const noexcept {
+    return internal_error_;
+  }
+  [[nodiscard]] const ReplayResult& result() const noexcept {
+    return result_;
+  }
+  [[nodiscard]] ReplayResult& mutable_result() noexcept {
+    return result_;
+  }
+  [[nodiscard]] const DispatchRuntimeState& runtime() const noexcept {
+    return runtime_;
+  }
+  [[nodiscard]] const DispatchObserverState& observer() const noexcept {
+    return observer_;
+  }
   [[nodiscard]] const std::optional<InFlightReleaseInfo>& last_in_flight_release() const noexcept {
     return last_in_flight_release_;
   }
 
- private:
+private:
   void CheckConflictOnBay(const Event& ev, const std::string& bay, FramePolicySnapshot* out_snap,
                           bool& halt_now);
   void SetInvalid(const Event& ev, const std::string& code, const std::string& message,
@@ -131,7 +147,7 @@ class DispatchMachine {
   ReplayOptions options_;
   DispatchRuntimeState runtime_;
   DispatchObserverState observer_;
-  std::set<EventId> future_release_ids_;
+  std::vector<EventId> future_release_ids_;
   std::optional<InFlightReleaseInfo> last_in_flight_release_;
   ReplayResult result_;
   bool first_violation_seen_ = false;

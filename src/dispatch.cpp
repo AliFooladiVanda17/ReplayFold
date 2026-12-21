@@ -186,12 +186,31 @@ DispatchMachine::DispatchMachine(const ReplayOptions& options) : options_(option
 void DispatchMachine::SetKnownTraceEvents(const std::vector<Event>& sorted_events,
                                           std::size_t start_index) {
   future_release_ids_.clear();
+  if (start_index >= sorted_events.size()) {
+    return;
+  }
+
+  // future_release_ids_ is only consulted when handling REDELIVER.
+  bool has_redeliver = false;
+  for (std::size_t i = start_index; i < sorted_events.size(); ++i) {
+    if (sorted_events[i].action == Action::kRedeliver) {
+      has_redeliver = true;
+      break;
+    }
+  }
+  if (!has_redeliver) {
+    return;
+  }
+
   for (std::size_t i = start_index; i < sorted_events.size(); ++i) {
     const Event& ev = sorted_events[i];
     if (ev.action == Action::kRelease && !observer_.seen_event_ids.contains(ev.event_id)) {
-      future_release_ids_.insert(ev.event_id);
+      future_release_ids_.push_back(ev.event_id);
     }
   }
+  std::sort(future_release_ids_.begin(), future_release_ids_.end());
+  future_release_ids_.erase(std::unique(future_release_ids_.begin(), future_release_ids_.end()),
+                            future_release_ids_.end());
 }
 
 std::string DispatchMachine::BuildStateJson(
@@ -282,9 +301,8 @@ bool DispatchMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* o
   if (!observer_.known_actors.contains(ev.actor)) {
     if (observer_.known_actors.size() >= options_.max_actors) {
       result_.verdict = Verdict::kResourceExhaustion;
-      result_.diagnostic = Diagnostic{"max_actors_exceeded",
-                                      "trace exceeds configured max_actors limit", 0U, 0U,
-                                      ev.event_id};
+      result_.diagnostic = Diagnostic{
+          "max_actors_exceeded", "trace exceeds configured max_actors limit", 0U, 0U, ev.event_id};
       stopped_ = true;
       return false;
     }
@@ -295,9 +313,8 @@ bool DispatchMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* o
     if (!observer_.known_bays.contains(ev.bay)) {
       if (observer_.known_bays.size() >= options_.max_bays) {
         result_.verdict = Verdict::kResourceExhaustion;
-        result_.diagnostic = Diagnostic{"max_bays_exceeded",
-                                        "trace exceeds configured max_bays limit", 0U, 0U,
-                                        ev.event_id};
+        result_.diagnostic = Diagnostic{
+            "max_bays_exceeded", "trace exceeds configured max_bays limit", 0U, 0U, ev.event_id};
         stopped_ = true;
         return false;
       }
@@ -373,7 +390,9 @@ bool DispatchMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* o
       break;
     }
     case Action::kRelease: {
-      future_release_ids_.erase(ev.event_id);
+      // Processed RELEASE events always land in dropped_release_ids or
+      // delivered_releases (or halt on invalid), both checked before
+      // future_release_ids_ during REDELIVER, so no vector erase is needed.
       if (ev.fault == FaultKind::kDrop) {
         observer_.dropped_release_ids.insert(ev.event_id);
         if (out_snapshot != nullptr) {
@@ -456,7 +475,8 @@ bool DispatchMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* o
         } else if (observer_.non_release_ids.contains(ref_id)) {
           SetInvalid(ev, "non_release_reference", "REDELIVER references a non-RELEASE event",
                      out_snapshot != nullptr ? &snap : nullptr);
-        } else if (future_release_ids_.contains(ref_id)) {
+        } else if (std::binary_search(future_release_ids_.begin(), future_release_ids_.end(),
+                                      ref_id)) {
           SetInvalid(ev, "future_release_reference",
                      "REDELIVER references a RELEASE event not yet delivered",
                      out_snapshot != nullptr ? &snap : nullptr);
@@ -525,9 +545,9 @@ bool DispatchMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* o
     case Action::kSave:
     case Action::kRestart: {
       result_.verdict = Verdict::kInternalError;
-      result_.diagnostic = Diagnostic{"action_model_mismatch",
-                                      "retry action received in dispatch simulator", 0U, 0U,
-                                      ev.event_id};
+      result_.diagnostic =
+          Diagnostic{"action_model_mismatch", "retry action received in dispatch simulator", 0U, 0U,
+                     ev.event_id};
       internal_error_ = true;
       stopped_ = true;
       return false;

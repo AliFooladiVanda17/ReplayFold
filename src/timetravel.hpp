@@ -6,8 +6,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <list>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -28,7 +31,7 @@ using MachineVariant = std::variant<RetryMachine, DispatchMachine>;
 // pending-delivery queue state. Any trace edit via UpdateTrace invalidates all
 // cached checkpoints immediately.
 class TimeTravelSession {
- public:
+public:
   TimeTravelSession(const Trace& trace, Policy policy, std::size_t checkpoint_interval = 16U,
                     bool validate_full_history = false);
 
@@ -38,16 +41,22 @@ class TimeTravelSession {
   void Reset();
   void UpdateTrace(const Trace& new_trace);
 
-  [[nodiscard]] std::size_t CurrentIndex() const noexcept { return current_index_; }
-  [[nodiscard]] std::size_t TotalEvents() const noexcept { return events_.size(); }
-  [[nodiscard]] std::size_t CheckpointCount() const noexcept { return checkpoints_.size(); }
+  [[nodiscard]] std::size_t CurrentIndex() const noexcept {
+    return current_index_;
+  }
+  [[nodiscard]] std::size_t TotalEvents() const noexcept {
+    return events_.size();
+  }
+  [[nodiscard]] std::size_t CheckpointCount() const noexcept {
+    return checkpoints_.size();
+  }
   [[nodiscard]] const ReplayResult& CurrentResult() const noexcept;
   [[nodiscard]] std::string CurrentStateJson() const;
   [[nodiscard]] const std::vector<PendingDelivery>& CurrentPendingQueue() const noexcept {
     return pending_queue_;
   }
 
- private:
+private:
   struct Checkpoint {
     std::size_t index = 0;
     MachineVariant machine;
@@ -101,26 +110,60 @@ struct CacheStats {
 };
 
 // Bounded LRU cache of clean, non-halted replay prefixes (runtime + observer
-// state). Lookups require exact configuration match AND full element-by-element
-// Event vector equality (never a bare hash).
+// state). Indexed by (config, prefix_len, rolling 64-bit prefix hash) for O(1)
+// bucket lookup, while ALWAYS verifying exact element-by-element Event equality
+// before reusing any cached snapshot. Enforces both entry count and total
+// stored-events memory caps.
 class PrefixCheckpointCache {
- public:
-  explicit PrefixCheckpointCache(std::size_t max_entries = 64U);
+public:
+  explicit PrefixCheckpointCache(std::size_t max_entries = 64U,
+                                 std::size_t max_total_events = 131072U);
 
-  [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
-  [[nodiscard]] std::size_t capacity() const noexcept { return max_entries_; }
+  [[nodiscard]] std::size_t size() const noexcept {
+    return entries_.size();
+  }
+  [[nodiscard]] std::size_t capacity() const noexcept {
+    return max_entries_;
+  }
+  [[nodiscard]] std::size_t total_events() const noexcept {
+    return total_stored_events_;
+  }
+  [[nodiscard]] std::size_t max_total_events() const noexcept {
+    return max_total_events_;
+  }
   void Clear() noexcept;
 
- private:
+private:
   struct Entry {
     PrefixCacheKey config;
+    std::size_t prefix_len = 0;
+    std::uint64_t prefix_hash = 0;
     std::vector<Event> prefix_events;
     MachineVariant machine;
-    std::uint64_t last_used_seq = 0;
+  };
+
+  using EntryList = std::list<Entry>;
+  using EntryIter = EntryList::iterator;
+
+  struct LookupKey {
+    PrefixCacheKey config;
+    std::size_t prefix_len = 0;
+    std::uint64_t prefix_hash = 0;
+
+    bool operator==(const LookupKey&) const = default;
+  };
+
+  struct LookupKeyHash {
+    std::size_t operator()(const LookupKey& key) const noexcept;
   };
 
   friend ReplayResult ReplayWithCheckpointCache(const Trace& trace, const ReplayOptions& options,
                                                 PrefixCheckpointCache& cache, CacheStats* stats);
+
+  void IncrementLengthCount(std::size_t len);
+  void DecrementLengthCount(std::size_t len) noexcept;
+  void RemoveFromIndex(const Entry& entry, EntryIter it) noexcept;
+  void EvictLru(CacheStats* stats) noexcept;
 
   std::optional<MachineVariant> FindLongestMatch(const PrefixCacheKey& config,
                                                  const std::vector<Event>& sorted_events,
@@ -129,15 +172,18 @@ class PrefixCheckpointCache {
                         std::size_t prefix_len, const MachineVariant& snapshot, CacheStats* stats);
 
   std::size_t max_entries_ = 64U;
-  std::uint64_t access_seq_ = 0;
-  std::vector<Entry> entries_;
+  std::size_t max_total_events_ = 131072U;
+  std::size_t total_stored_events_ = 0U;
+  EntryList entries_;  // MRU at front, LRU at back.
+  std::unordered_map<LookupKey, std::vector<EntryIter>, LookupKeyHash> index_;
+  // Distinct cached prefix lengths sorted ascending: (length, entry_count).
+  std::vector<std::pair<std::size_t, std::size_t>> length_counts_;
 };
 
 // Replays `trace` while reusing the longest verified clean prefix in `cache`.
 // Produces results identical to cold ReplayTrace (bypasses reuse when
 // options.record_frames == true so frames are fully populated).
 ReplayResult ReplayWithCheckpointCache(const Trace& trace, const ReplayOptions& options,
-                                       PrefixCheckpointCache& cache,
-                                       CacheStats* stats = nullptr);
+                                       PrefixCheckpointCache& cache, CacheStats* stats = nullptr);
 
 }  // namespace replayfold

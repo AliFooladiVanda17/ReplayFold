@@ -7,6 +7,48 @@
 namespace replayfold {
 namespace {
 
+constexpr std::uint64_t kPrefixHashInit = 0xCBF29CE484222325ULL;
+
+std::uint64_t Mix64(std::uint64_t h, std::uint64_t x) noexcept {
+  std::uint64_t z = h ^ (x + 0x9E3779B97F4A7C15ULL + (h << 6U) + (h >> 2U));
+  z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31U);
+}
+
+std::uint64_t HashString(std::uint64_t h, std::string_view text) noexcept {
+  std::uint64_t sh = 14695981039346656037ULL;
+  for (const char ch : text) {
+    sh ^= static_cast<std::uint64_t>(static_cast<unsigned char>(ch));
+    sh *= 1099511628211ULL;
+  }
+  return Mix64(Mix64(h, static_cast<std::uint64_t>(text.size())), sh);
+}
+
+std::uint64_t HashEvent(std::uint64_t h, const Event& ev) noexcept {
+  h = Mix64(h, ev.event_id);
+  h = Mix64(h, ev.tick);
+  h = Mix64(h, ev.emit_tick.has_value() ? 1ULL : 0ULL);
+  h = Mix64(h, ev.emit_tick.value_or(0ULL));
+  h = HashString(h, ev.actor);
+  h = Mix64(h, static_cast<std::uint64_t>(ev.action));
+  h = Mix64(h, static_cast<std::uint64_t>(ev.command_id));
+  h = HashString(h, ev.bay);
+  h = Mix64(h, static_cast<std::uint64_t>(ev.reservation_id));
+  h = Mix64(h, ev.causal_ref.has_value() ? 1ULL : 0ULL);
+  h = Mix64(h, ev.causal_ref.value_or(0ULL));
+  h = Mix64(h, static_cast<std::uint64_t>(ev.fault));
+  return h;
+}
+
+std::uint64_t ComputePrefixHash(const std::vector<Event>& events, std::size_t prefix_len) noexcept {
+  std::uint64_t h = kPrefixHashInit;
+  for (std::size_t i = 0U; i < prefix_len; ++i) {
+    h = HashEvent(h, events[i]);
+  }
+  return h;
+}
+
 bool MachineIsHalted(const MachineVariant& machine) noexcept {
   return std::visit([](const auto& m) noexcept { return m.IsHalted(); }, machine);
 }
@@ -21,8 +63,7 @@ const ReplayResult& MachineResult(const MachineVariant& machine) noexcept {
 }
 
 ReplayResult& MachineMutableResult(MachineVariant& machine) noexcept {
-  return std::visit([](auto& m) noexcept -> ReplayResult& { return m.mutable_result(); },
-                    machine);
+  return std::visit([](auto& m) noexcept -> ReplayResult& { return m.mutable_result(); }, machine);
 }
 
 bool MachineStep(MachineVariant& machine, const Event& ev, bool is_last,
@@ -129,9 +170,9 @@ void TimeTravelSession::AdvancePendingQueue(VirtualTick tick) {
 }
 
 void TimeTravelSession::SaveCheckpointAtCurrent() {
-  const auto it = std::lower_bound(
-      checkpoints_.begin(), checkpoints_.end(), current_index_,
-      [](const Checkpoint& ckpt, std::size_t idx) { return ckpt.index < idx; });
+  const auto it =
+      std::lower_bound(checkpoints_.begin(), checkpoints_.end(), current_index_,
+                       [](const Checkpoint& ckpt, std::size_t idx) { return ckpt.index < idx; });
   if (it != checkpoints_.end() && it->index == current_index_) {
     return;
   }
@@ -176,9 +217,9 @@ void TimeTravelSession::Seek(std::size_t target_index) {
   const std::size_t clamped = std::min(target_index, events_.size());
 
   // Find the nearest checkpoint with index <= clamped.
-  const auto ub = std::upper_bound(
-      checkpoints_.begin(), checkpoints_.end(), clamped,
-      [](std::size_t idx, const Checkpoint& ckpt) { return idx < ckpt.index; });
+  const auto ub =
+      std::upper_bound(checkpoints_.begin(), checkpoints_.end(), clamped,
+                       [](std::size_t idx, const Checkpoint& ckpt) { return idx < ckpt.index; });
   if (ub != checkpoints_.begin()) {
     const Checkpoint& best = *std::prev(ub);
     if (clamped < current_index_ || best.index > current_index_) {
@@ -229,45 +270,140 @@ std::string TimeTravelSession::CurrentStateJson() const {
   return MachineStateJson(current_machine_);
 }
 
-PrefixCheckpointCache::PrefixCheckpointCache(std::size_t max_entries) : max_entries_(max_entries) {}
+std::size_t PrefixCheckpointCache::LookupKeyHash::operator()(const LookupKey& key) const noexcept {
+  std::uint64_t h = kPrefixHashInit;
+  h = Mix64(h, static_cast<std::uint64_t>(key.config.model));
+  h = Mix64(h, static_cast<std::uint64_t>(key.config.policy));
+  h = Mix64(h, static_cast<std::uint64_t>(key.config.queue_limit));
+  h = Mix64(h, key.config.validate_full_history ? 1ULL : 0ULL);
+  h = Mix64(h, static_cast<std::uint64_t>(key.config.max_actors));
+  h = Mix64(h, static_cast<std::uint64_t>(key.config.max_bays));
+  h = Mix64(h, static_cast<std::uint64_t>(key.prefix_len));
+  h = Mix64(h, key.prefix_hash);
+  return static_cast<std::size_t>(h);
+}
+
+PrefixCheckpointCache::PrefixCheckpointCache(std::size_t max_entries, std::size_t max_total_events)
+    : max_entries_(max_entries), max_total_events_(max_total_events) {}
 
 void PrefixCheckpointCache::Clear() noexcept {
   entries_.clear();
-  access_seq_ = 0U;
+  index_.clear();
+  length_counts_.clear();
+  total_stored_events_ = 0U;
+}
+
+void PrefixCheckpointCache::IncrementLengthCount(std::size_t len) {
+  auto it = std::lower_bound(length_counts_.begin(), length_counts_.end(), len,
+                             [](const std::pair<std::size_t, std::size_t>& item,
+                                std::size_t target) { return item.first < target; });
+  if (it != length_counts_.end() && it->first == len) {
+    it->second += 1U;
+  } else {
+    length_counts_.insert(it, {len, 1U});
+  }
+}
+
+void PrefixCheckpointCache::DecrementLengthCount(std::size_t len) noexcept {
+  auto it = std::lower_bound(length_counts_.begin(), length_counts_.end(), len,
+                             [](const std::pair<std::size_t, std::size_t>& item,
+                                std::size_t target) { return item.first < target; });
+  if (it != length_counts_.end() && it->first == len) {
+    if (it->second <= 1U) {
+      length_counts_.erase(it);
+    } else {
+      it->second -= 1U;
+    }
+  }
+}
+
+void PrefixCheckpointCache::RemoveFromIndex(const Entry& entry, EntryIter it) noexcept {
+  const LookupKey key{entry.config, entry.prefix_len, entry.prefix_hash};
+  const auto map_it = index_.find(key);
+  if (map_it == index_.end()) {
+    return;
+  }
+  auto& bucket = map_it->second;
+  for (std::size_t i = 0U; i < bucket.size(); ++i) {
+    if (bucket[i] == it) {
+      bucket[i] = bucket.back();
+      bucket.pop_back();
+      break;
+    }
+  }
+  if (bucket.empty()) {
+    index_.erase(map_it);
+  }
+}
+
+void PrefixCheckpointCache::EvictLru(CacheStats* stats) noexcept {
+  if (entries_.empty()) {
+    return;
+  }
+  const EntryIter victim = std::prev(entries_.end());
+  RemoveFromIndex(*victim, victim);
+  DecrementLengthCount(victim->prefix_len);
+  total_stored_events_ -= victim->prefix_len;
+  entries_.pop_back();
+  if (stats != nullptr) {
+    stats->evictions += 1ULL;
+  }
 }
 
 std::optional<MachineVariant> PrefixCheckpointCache::FindLongestMatch(
     const PrefixCacheKey& config, const std::vector<Event>& sorted_events,
     std::size_t& out_matched_len) {
   out_matched_len = 0U;
-  std::size_t best_idx = entries_.size();
-
-  for (std::size_t i = 0U; i < entries_.size(); ++i) {
-    const Entry& entry = entries_[i];
-    const std::size_t plen = entry.prefix_events.size();
-    if (entry.config != config || plen == 0U || plen <= out_matched_len ||
-        plen > sorted_events.size()) {
-      continue;
-    }
-    // Always verify exact full Event vector equality (never trust a hash alone).
-    if (std::equal(entry.prefix_events.begin(), entry.prefix_events.end(), sorted_events.begin())) {
-      out_matched_len = plen;
-      best_idx = i;
-    }
-  }
-
-  if (best_idx == entries_.size()) {
+  if (entries_.empty() || sorted_events.empty() || length_counts_.empty()) {
     return std::nullopt;
   }
-  entries_[best_idx].last_used_seq = ++access_seq_;
-  return entries_[best_idx].machine;
+
+  // Compute rolling prefix hashes in one pass up to the longest eligible cached length.
+  std::vector<std::pair<std::size_t, std::uint64_t>> candidates;
+  candidates.reserve(length_counts_.size());
+  std::uint64_t h = kPrefixHashInit;
+  std::size_t hashed_len = 0U;
+  for (const auto& [len, count] : length_counts_) {
+    (void)count;
+    if (len == 0U || len > sorted_events.size()) {
+      if (len > sorted_events.size()) {
+        break;
+      }
+      continue;
+    }
+    while (hashed_len < len) {
+      h = HashEvent(h, sorted_events[hashed_len]);
+      ++hashed_len;
+    }
+    candidates.emplace_back(len, h);
+  }
+
+  // Probe buckets longest-first in O(1); verify full element-by-element equality on hit.
+  for (auto cit = candidates.rbegin(); cit != candidates.rend(); ++cit) {
+    const LookupKey key{config, cit->first, cit->second};
+    const auto map_it = index_.find(key);
+    if (map_it == index_.end()) {
+      continue;
+    }
+    for (EntryIter entry_it : map_it->second) {
+      if (std::equal(entry_it->prefix_events.begin(), entry_it->prefix_events.end(),
+                     sorted_events.begin())) {
+        entries_.splice(entries_.begin(), entries_, entry_it);
+        out_matched_len = cit->first;
+        return entry_it->machine;
+      }
+    }
+  }
+
+  return std::nullopt;
 }
 
 void PrefixCheckpointCache::StoreCleanPrefix(const PrefixCacheKey& config,
                                              const std::vector<Event>& sorted_events,
                                              std::size_t prefix_len, const MachineVariant& snapshot,
                                              CacheStats* stats) {
-  if (max_entries_ == 0U || prefix_len == 0U || prefix_len > sorted_events.size()) {
+  if (max_entries_ == 0U || max_total_events_ == 0U || prefix_len == 0U ||
+      prefix_len > sorted_events.size() || prefix_len > max_total_events_) {
     return;
   }
   if (MachineIsHalted(snapshot) || MachineHasInternalError(snapshot) ||
@@ -275,33 +411,50 @@ void PrefixCheckpointCache::StoreCleanPrefix(const PrefixCacheKey& config,
     return;
   }
 
-  // Refresh LRU order if this exact (config, prefix) is already cached.
-  for (Entry& entry : entries_) {
-    if (entry.config == config && entry.prefix_events.size() == prefix_len &&
-        std::equal(entry.prefix_events.begin(), entry.prefix_events.end(), sorted_events.begin())) {
-      entry.last_used_seq = ++access_seq_;
-      return;
+  const std::uint64_t prefix_hash = ComputePrefixHash(sorted_events, prefix_len);
+  const LookupKey key{config, prefix_len, prefix_hash};
+
+  // O(1) duplicate check; refresh LRU order if this exact (config, prefix) is already cached.
+  if (const auto map_it = index_.find(key); map_it != index_.end()) {
+    for (EntryIter entry_it : map_it->second) {
+      if (std::equal(entry_it->prefix_events.begin(), entry_it->prefix_events.end(),
+                     sorted_events.begin())) {
+        entries_.splice(entries_.begin(), entries_, entry_it);
+        return;
+      }
     }
   }
 
-  Entry new_entry{config,
-                  std::vector<Event>(
-                      sorted_events.begin(),
-                      sorted_events.begin() + static_cast<std::ptrdiff_t>(prefix_len)),
-                  snapshot, ++access_seq_};
-
-  if (entries_.size() >= max_entries_) {
-    auto lru_it = std::min_element(entries_.begin(), entries_.end(),
-                                   [](const Entry& a, const Entry& b) {
-                                     return a.last_used_seq < b.last_used_seq;
-                                   });
-    *lru_it = std::move(new_entry);
-    if (stats != nullptr) {
-      stats->evictions += 1ULL;
-    }
-  } else {
-    entries_.push_back(std::move(new_entry));
+  while (!entries_.empty() && (entries_.size() >= max_entries_ ||
+                               prefix_len > max_total_events_ - total_stored_events_)) {
+    EvictLru(stats);
   }
+
+  Entry new_entry{
+      config,
+      prefix_len,
+      prefix_hash,
+      std::vector<Event>(sorted_events.begin(),
+                         sorted_events.begin() + static_cast<std::ptrdiff_t>(prefix_len)),
+      snapshot,
+  };
+
+  entries_.push_front(std::move(new_entry));
+  const EntryIter inserted_it = entries_.begin();
+  bool indexed = false;
+  try {
+    auto& bucket = index_[key];
+    bucket.push_back(inserted_it);
+    indexed = true;
+    IncrementLengthCount(prefix_len);
+  } catch (...) {
+    if (indexed) {
+      RemoveFromIndex(*inserted_it, inserted_it);
+    }
+    entries_.pop_front();
+    throw;
+  }
+  total_stored_events_ += prefix_len;
 
   if (stats != nullptr) {
     stats->stores += 1ULL;
@@ -340,20 +493,19 @@ ReplayResult ReplayWithCheckpointCache(const Trace& trace, const ReplayOptions& 
   ReplayOptions eff_opts = options;
   eff_opts.queue_limit = effective_queue_limit;
 
-  const PrefixCacheKey cfg{trace.header.model,
-                           eff_opts.policy,
-                           eff_opts.queue_limit,
-                           eff_opts.validate_full_history,
-                           eff_opts.max_actors,
-                           eff_opts.max_bays};
+  const PrefixCacheKey cfg{trace.header.model,   eff_opts.policy,
+                           eff_opts.queue_limit, eff_opts.validate_full_history,
+                           eff_opts.max_actors,  eff_opts.max_bays};
 
   std::size_t start_idx = 0U;
   std::optional<MachineVariant> matched = cache.FindLongestMatch(cfg, sorted_events, start_idx);
   std::optional<MachineVariant> machine_opt;
   if (matched.has_value()) {
     machine_opt.emplace(std::move(*matched));
-    if (auto* dm = std::get_if<DispatchMachine>(&*machine_opt)) {
-      dm->SetKnownTraceEvents(sorted_events, start_idx);
+    if (start_idx < sorted_events.size()) {
+      if (auto* dm = std::get_if<DispatchMachine>(&*machine_opt)) {
+        dm->SetKnownTraceEvents(sorted_events, start_idx);
+      }
     }
     if (stats != nullptr) {
       stats->hits += 1ULL;
