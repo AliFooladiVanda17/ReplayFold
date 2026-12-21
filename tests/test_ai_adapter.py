@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -207,6 +208,90 @@ class TestAiAdapter(unittest.TestCase):
             )
             self.assertFalse(missing.validated_by_simulator)
             self.assertEqual(missing.parser_verdict, "internal_error")
+
+    def test_external_configured_blocked_fixed_internal_error_and_timeout(self) -> None:
+        empty_trace = (
+            '{"record_type":"header","format":"replayfold.trace",'
+            '"schema_version":1,"model":"retry","seed":"0","event_count":0}\n'
+        )
+        with tempfile.TemporaryDirectory(prefix="replayfold_ai_") as tmp_str:
+            work = Path(tmp_str)
+            comp, _ = self._build_case(work, "retry")
+
+            # --provider external --allow-external with REPLAYFOLD_AI_ENDPOINT set must still block offline.
+            env = os.environ.copy()
+            env["REPLAYFOLD_AI_ENDPOINT"] = "https://example.invalid/v1"
+            proc_ext = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "tools" / "ai_adapter.py"),
+                    "--enable-ai",
+                    "--provider",
+                    "external",
+                    "--allow-external",
+                    "--cli",
+                    str(self.cli),
+                    "--report",
+                    str(comp),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(proc_ext.returncode, 2)
+            self.assertIn("No data was transmitted", proc_ext.stderr)
+
+            # Stub CLI succeeds on faulty policy but returns internal_error on fixed policy.
+            if os.name == "nt":
+                stub = work / "fixed_err_cli.cmd"
+                stub.write_text(
+                    "@echo off\r\n"
+                    'echo %* | findstr /C:"--policy fixed" >nul\r\n'
+                    "if %errorlevel%==0 (\r\n"
+                    '  echo {"verdict":"internal_error"}\r\n'
+                    ") else (\r\n"
+                    '  echo {"verdict":"target_reproduced"}\r\n'
+                    ")\r\n",
+                    encoding="utf-8",
+                )
+            else:
+                stub = work / "fixed_err_cli.sh"
+                stub.write_text(
+                    "#!/bin/sh\n"
+                    'case "$*" in\n'
+                    '  *"--policy fixed"*) echo \'{"verdict":"internal_error"}\' ;;\n'
+                    '  *) echo \'{"verdict":"target_reproduced"}\' ;;\n'
+                    "esac\n",
+                    encoding="utf-8",
+                )
+                stub.chmod(0o755)
+
+            fixed_fail = ai_adapter._validate_candidate_trace(
+                stub,
+                "fixed policy internal_error",
+                empty_trace,
+            )
+            self.assertFalse(fixed_fail.validated_by_simulator)
+            self.assertEqual(fixed_fail.faulty_verdict, "target_reproduced")
+            self.assertEqual(fixed_fail.fixed_verdict, "internal_error")
+            self.assertEqual(fixed_fail.parser_verdict, "internal_error")
+
+            # subprocess.TimeoutExpired must be converted into a clean unvalidated timeout result.
+            with mock.patch.object(
+                ai_adapter.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(cmd=str(self.cli), timeout=30),
+            ):
+                timed_out = ai_adapter._validate_candidate_trace(
+                    self.cli,
+                    "timeout cli",
+                    empty_trace,
+                )
+            self.assertFalse(timed_out.validated_by_simulator)
+            self.assertEqual(timed_out.parser_verdict, "timeout")
+            self.assertEqual(timed_out.faulty_verdict, "timeout")
+            self.assertEqual(timed_out.fixed_verdict, "not_run")
 
 
 if __name__ == "__main__":
