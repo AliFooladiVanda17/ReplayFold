@@ -166,7 +166,7 @@ Because `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (
 | **JSON Schemas** | [trace.v1](schemas/trace.v1.schema.json) · [verification.v1](schemas/verification.v1.schema.json) · [report.v1](schemas/report.v1.schema.json) |
 | **Examples** | [retry-golden.jsonl](examples/retry-golden.jsonl) · [dispatch-golden.jsonl](examples/dispatch-golden.jsonl) · [retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl) · [dispatch-512-seed17.jsonl](examples/dispatch-512-seed17.jsonl) |
 | **Benchmarks** | [RESULTS.md](docs/benchmarks/RESULTS.md) · [raw/results.json](docs/benchmarks/raw/results.json) · [run_benchmarks.py](benchmarks/run_benchmarks.py) · [analyze_benchmarks.py](benchmarks/analyze_benchmarks.py) |
-| **Governance & Build** | [AI_USAGE.md](AI_USAGE.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [ci.yml](.github/workflows/ci.yml) · [Containerfile](Containerfile) · [Makefile](Makefile) · [CMakePresets.json](CMakePresets.json) |
+| **Governance & Build** | [LICENSE](LICENSE) · [AI_USAGE.md](AI_USAGE.md) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [ci.yml](.github/workflows/ci.yml) · [Containerfile](Containerfile) · [Makefile](Makefile) · [CMakePresets.json](CMakePresets.json) |
 | **Optional AI Mock** | [tools/ai_adapter.py](tools/ai_adapter.py) (disabled by default; local mock only; zero network calls) |
 
 ---
@@ -178,7 +178,7 @@ Because `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (
 - **Easy-demo actor-filter disclosure.** On [examples/retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl), filtering `actor == "0"` already leaves the 4 golden events (`4/512`). That shortcut fails on `retry_same_actor_512` (`512/512`, 0% reduction) and on multi-actor Case B conflicts (`A` and `B` share bay `X`).
 - **Streaming vs in-memory.** Default in-memory commands cap traces at `100,000` events / `64 MiB`. Opt-in `--stream` supports `generate` and `replay` up to `1,000,000` ordered events / `512 MiB` (`retry`: `29.38 MiB` RSS; `dispatch`: `158.61 MiB` RSS due to release/reservation history). Minimization (`reduce`) remains in-memory only, and streaming queue-limit checks have a non-monotonic `emit_tick` caveat (zero false positives; documented in [docs/TRACE.md](docs/TRACE.md)).
 - **Stop-on-first-violation default.** Replay stops at the first invariant violation unless `--validate-full-history` is passed.
-- **Pending release decisions.** No open-source license has been selected yet ([CHANGELOG.md](CHANGELOG.md)), no public security contact email has been designated yet ([SECURITY.md](SECURITY.md)), and no remote, public release, or Git tags exist.
+- **License & release status.** Licensed under the [MIT License](LICENSE). No public security contact email has been designated yet ([SECURITY.md](SECURITY.md)), and no push or Git release tags have been created yet.
 - **AI disclosure.** The core engine, CLI, and viewer require no AI. [tools/ai_adapter.py](tools/ai_adapter.py) is disabled by default and bundles only a deterministic local mock (`real_model = False`); development AI assistance is recorded in [AI_USAGE.md](AI_USAGE.md).
 
 See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) for the complete list of limits and unverified items.

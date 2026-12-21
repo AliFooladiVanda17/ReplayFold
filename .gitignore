@@ -1,5 +1,7 @@
-# Master brief and local agent configuration (kept out of Git history)
+# Master brief, prompt markdown, and local agent configuration (kept out of Git history)
 ReplayFold-Production-Prompt.md
+*-Prompt.md
+*.prompt.md
 .agents/
 
 # Local build trees and user CMake presets

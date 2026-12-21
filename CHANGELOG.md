@@ -21,5 +21,5 @@ All notable changes to this project will be documented in this file. The project
 - Verified Windows Clang 21 ASan (`7/7`) and UBSan (`7/7`), `win-clang-release` (`7/7`), live headless Chrome CDP audit (`30/30`), automated WCAG 2.2 AA contrast checks (min enabled `4.99:1`), and real viewer PNG screenshots under `docs/assets/`.
 - Design documentation, ADRs, v1 JSON Schemas, GitHub Actions CI workflow (not yet executed remotely), and Debian bookworm-slim Linux `Containerfile` (unpinned tag; unverified locally).
 
-### License Note
-- No final open-source license has been selected yet; licensing and any public release remain pending owner decision.
+### License
+- Licensed under the MIT License ([LICENSE](LICENSE)).

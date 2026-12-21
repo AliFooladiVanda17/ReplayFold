@@ -81,12 +81,12 @@ Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [Containerfile](../Contain
 ## 8. Pending Governance & Security Decisions
 
 - **Security contact**: [SECURITY.md](../SECURITY.md) has no designated public contact email yet; the repository owner must publish a monitored contact or enable GitHub Private Vulnerability Reporting before any public release.
-- **Open-source license**: No license has been selected yet ([CHANGELOG.md](../CHANGELOG.md)).
-- **Publication / tags**: Local repository only; no remote, public release, or Git tags exist.
+- **Open-source license**: Licensed under the [MIT License](../LICENSE).
+- **Publication / tags**: Local commits only; not pushed, and no Git release tags exist yet.
 - **AI adapter**: [tools/ai_adapter.py](../tools/ai_adapter.py) bundles no HTTP client and has no exercised external LLM integration; only the offline deterministic mock exists.
 
 ## 9. Remaining Technical Risks
 
-- Custom zero-dependency JSON parser (`src/json_strict.cpp`) has strong unit tests but has not run continuous fuzzing or ASan/UBSan in this environment.
+- Custom zero-dependency JSON parser (`src/json_strict.cpp`) has strong unit tests, deterministic mutation fuzz smoke coverage (`tests/test_fuzz_smoke.cpp`: `25k` mutated + `5k` random inputs), and passed Windows Clang 21 ASan/UBSan (`7/7`), but has not run a continuous standalone `libFuzzer` campaign.
 - Heavily coupled histories (`dispatch_interdep_512`) still cause high evaluation counts under `ddmin` (`15,010`) and `dependency` (`6,116`) when hints cannot disconnect events.
 - `replayfold` has not been audited or certified for safety-critical or hostile multi-tenant environments.

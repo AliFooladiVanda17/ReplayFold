@@ -78,6 +78,6 @@ Last updated: 2026-12-21 (`0.1.0-rc` publish-ready local checkpoint)
 
 ## Remaining External / Owner Items Before Public Release
 
-- **Owner decisions required:** choose an open-source license, designate a public security contact (`SECURITY.md`), configure a remote Git repository, push, and tag a release when ready.
+- **Owner decisions required:** designate a public security contact (`SECURITY.md`), push `main` to `origin` when ready, and create a release tag if desired. (MIT `LICENSE` added.)
 - **Unverified environments (unavailable locally):** Linux GCC/Clang builds, Linux ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, `win-vs-msvc` preset, and optional standalone `libFuzzer` compilation.
 - **Optional manual items:** NVDA/VoiceOver screen-reader narration, demo video recording (`docs/DEMO_SCRIPT.md`), and keeping `--checkpoint-cache` opt-in unless future hash-free delta snapshots make it beat `ddmin` at `N <= 2048`.
