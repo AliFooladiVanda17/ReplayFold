@@ -194,12 +194,9 @@ void VerifyFullTraversalForTrace(const Trace& trace, Policy policy, std::size_t 
 
   // Seek forward, backward, past end (clamped at expected_stop), exact checkpoints, and Reset.
   const std::vector<std::size_t> targets = {
-      sorted.size() + 100U,
-      0U,
-      expected_stop / 2U,
-      sorted.size(),
-      expected_stop > 2U ? 1U : 0U,
-      expected_stop > ckpt_interval ? ckpt_interval : expected_stop,
+      sorted.size() + 100U,         0U,
+      expected_stop / 2U,           sorted.size(),
+      expected_stop > 2U ? 1U : 0U, expected_stop > ckpt_interval ? ckpt_interval : expected_stop,
   };
   for (const std::size_t raw_target : targets) {
     session.Seek(raw_target);

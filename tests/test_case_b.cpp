@@ -103,10 +103,8 @@ Trace MakeDispatchTrace(std::vector<Event> events, std::uint64_t seed = 17ULL) {
 
 std::vector<Event> GoldenEvents() {
   return {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL, 2ULL),
+      MakeRequest(1ULL, 1ULL, "A", "X", 11LL), MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+      MakeRequest(3ULL, 3ULL, "A", "X", 12LL), MakeRedeliver(4ULL, 4ULL, "A", 2ULL, 2ULL),
       MakeRequest(5ULL, 5ULL, "B", "X", 21LL),
   };
 }
@@ -300,11 +298,8 @@ void TestSingleDeletionsAll32SubsequencesAndEmpty() {
 
   const std::vector<Event> golden = GoldenEvents();
   const std::array<Verdict, 5> expected_del = {
-      Verdict::kInvalidHistory,
-      Verdict::kInvalidHistory,
-      Verdict::kClean,
-      Verdict::kClean,
-      Verdict::kClean,
+      Verdict::kInvalidHistory, Verdict::kInvalidHistory, Verdict::kClean,
+      Verdict::kClean,          Verdict::kClean,
   };
 
   for (std::size_t drop = 0U; drop < golden.size(); ++drop) {
@@ -374,65 +369,61 @@ void TestInvalidReferencesActorMismatchAndReleaseLegality() {
   CHECK_EQ(null_ref.diagnostic.code, std::string("missing_release_reference"));
 
   // future_release_reference.
-  const ReplayResult future_ref = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRedeliver(2ULL, 2ULL, "A", 3ULL),
-          MakeRelease(3ULL, 3ULL, "A", "X", 11LL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult future_ref = RunPolicy(MakeDispatchTrace({
+                                                MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                MakeRedeliver(2ULL, 2ULL, "A", 3ULL),
+                                                MakeRelease(3ULL, 3ULL, "A", "X", 11LL),
+                                            }),
+                                            Policy::kFaulty);
   CHECK_EQ(future_ref.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(future_ref.diagnostic.code, std::string("future_release_reference"));
 
   // non_release_reference (referencing REQUEST, and referencing REDELIVER).
-  const ReplayResult non_rel_req = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRedeliver(2ULL, 2ULL, "A", 1ULL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult non_rel_req = RunPolicy(MakeDispatchTrace({
+                                                 MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                 MakeRedeliver(2ULL, 2ULL, "A", 1ULL),
+                                             }),
+                                             Policy::kFaulty);
   CHECK_EQ(non_rel_req.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(non_rel_req.diagnostic.code, std::string("non_release_reference"));
 
-  const ReplayResult non_rel_self = RunPolicy(
-      MakeDispatchTrace({
-          MakeRedeliver(1ULL, 1ULL, "A", 1ULL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult non_rel_self = RunPolicy(MakeDispatchTrace({
+                                                  MakeRedeliver(1ULL, 1ULL, "A", 1ULL),
+                                              }),
+                                              Policy::kFaulty);
   CHECK_EQ(non_rel_self.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(non_rel_self.diagnostic.code, std::string("non_release_reference"));
 
   // dropped_release_reference.
-  const ReplayResult dropped_ref = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRelease(2ULL, 2ULL, "A", "X", 11LL, FaultKind::kDrop),
-          MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult dropped_ref =
+      RunPolicy(MakeDispatchTrace({
+                    MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                    MakeRelease(2ULL, 2ULL, "A", "X", 11LL, FaultKind::kDrop),
+                    MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
+                }),
+                Policy::kFaulty);
   CHECK_EQ(dropped_ref.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(dropped_ref.diagnostic.code, std::string("dropped_release_reference"));
 
   // redeliver_actor_mismatch.
-  const ReplayResult actor_mismatch = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-          MakeRedeliver(3ULL, 3ULL, "B", 2ULL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult actor_mismatch = RunPolicy(MakeDispatchTrace({
+                                                    MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                    MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                                    MakeRedeliver(3ULL, 3ULL, "B", 2ULL),
+                                                }),
+                                                Policy::kFaulty);
   CHECK_EQ(actor_mismatch.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(actor_mismatch.diagnostic.code, std::string("redeliver_actor_mismatch"));
 
   // Direct RELEASE without matching reservation (free bay, wrong actor, wrong bay, wrong res_id).
   const std::array<Trace, 4> bad_releases = {
       MakeDispatchTrace({MakeRelease(1ULL, 1ULL, "A", "X", 11LL)}),
-      MakeDispatchTrace({MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-                         MakeRelease(2ULL, 2ULL, "B", "X", 11LL)}),
-      MakeDispatchTrace({MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-                         MakeRelease(2ULL, 2ULL, "A", "Y", 11LL)}),
-      MakeDispatchTrace({MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-                         MakeRelease(2ULL, 2ULL, "A", "X", 12LL)}),
+      MakeDispatchTrace(
+          {MakeRequest(1ULL, 1ULL, "A", "X", 11LL), MakeRelease(2ULL, 2ULL, "B", "X", 11LL)}),
+      MakeDispatchTrace(
+          {MakeRequest(1ULL, 1ULL, "A", "X", 11LL), MakeRelease(2ULL, 2ULL, "A", "Y", 11LL)}),
+      MakeDispatchTrace(
+          {MakeRequest(1ULL, 1ULL, "A", "X", 11LL), MakeRelease(2ULL, 2ULL, "A", "X", 12LL)}),
   };
   for (const Trace& t : bad_releases) {
     const ReplayResult r = RunPolicy(t, Policy::kFaulty);
@@ -442,17 +433,16 @@ void TestInvalidReferencesActorMismatchAndReleaseLegality() {
 
   // Legal RELEASE after faulty stale REDELIVER (checked against independent observer!).
   const std::vector<Event> release_after_stale = {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL, 2ULL),
+      MakeRequest(1ULL, 1ULL, "A", "X", 11LL), MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+      MakeRequest(3ULL, 3ULL, "A", "X", 12LL), MakeRedeliver(4ULL, 4ULL, "A", 2ULL, 2ULL),
       MakeRelease(5ULL, 5ULL, "A", "X", 12LL),
   };
   IndependentBayObserver obs;
   for (const Event& ev : release_after_stale) {
     CHECK_EQ(obs.Apply(ev), Verdict::kClean);
   }
-  const ComparisonResult cmp_rel = CompareTrace(MakeDispatchTrace(release_after_stale), true, false);
+  const ComparisonResult cmp_rel =
+      CompareTrace(MakeDispatchTrace(release_after_stale), true, false);
   CHECK_EQ(cmp_rel.faulty_verdict, Verdict::kClean);
   CHECK_EQ(cmp_rel.fixed_verdict, Verdict::kClean);
   CHECK_TRUE(cmp_rel.first_divergence.has_value() && cmp_rel.first_divergence->event_id == 4ULL);
@@ -521,7 +511,7 @@ void TestSelfOverwriteMultiBayLargeIdsAndInvalidIds() {
       MakeRequest(2ULL, 2ULL, "A", "Y", 12LL),
       MakeRelease(3ULL, 3ULL, "A", "X", 11LL),
       MakeRequest(4ULL, 4ULL, "A", "X", 13LL),
-      MakeRedeliver(5ULL, 5ULL, "A", 3ULL),  // clears X only, never Y
+      MakeRedeliver(5ULL, 5ULL, "A", 3ULL),     // clears X only, never Y
       MakeRequest(6ULL, 6ULL, "B", "Y", 21LL),  // Y still occupied by A -> denied
       MakeRequest(7ULL, 7ULL, "B", "X", 22LL),  // X wrongly freed -> conflict on X
   });
@@ -571,23 +561,22 @@ void TestSelfOverwriteMultiBayLargeIdsAndInvalidIds() {
   }
 
   // duplicate_reservation_id even after denial (and after release).
-  const ReplayResult dup_after_deny = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRequest(2ULL, 2ULL, "B", "X", 12LL),  // denied, still retires 12
-          MakeRequest(3ULL, 3ULL, "B", "Y", 12LL),  // reused 12 -> invalid
-      }),
-      Policy::kFaulty);
+  const ReplayResult dup_after_deny =
+      RunPolicy(MakeDispatchTrace({
+                    MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                    MakeRequest(2ULL, 2ULL, "B", "X", 12LL),  // denied, still retires 12
+                    MakeRequest(3ULL, 3ULL, "B", "Y", 12LL),  // reused 12 -> invalid
+                }),
+                Policy::kFaulty);
   CHECK_EQ(dup_after_deny.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(dup_after_deny.diagnostic.code, std::string("duplicate_reservation_id"));
 
-  const ReplayResult dup_after_release = RunPolicy(
-      MakeDispatchTrace({
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-          MakeRequest(3ULL, 3ULL, "A", "X", 11LL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult dup_after_release = RunPolicy(MakeDispatchTrace({
+                                                       MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                       MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                                       MakeRequest(3ULL, 3ULL, "A", "X", 11LL),
+                                                   }),
+                                                   Policy::kFaulty);
   CHECK_EQ(dup_after_release.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(dup_after_release.diagnostic.code, std::string("duplicate_reservation_id"));
 }
@@ -652,7 +641,8 @@ void TestSingleRoverFilterAndCompetingCounterexample2() {
             return {rr.verdict, rr.failure_key, 1ULL, rr.diagnostic.code};
           },
           FailureKeyToJson, [](const Event& e) noexcept { return e.event_id; }, sd);
-      CHECK_EQ(static_cast<int>(red.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+      CHECK_EQ(static_cast<int>(red.outcome),
+               static_cast<int>(ReductionOutcome::kVerified1Minimal));
       bool saw_different_failure = false;
       for (const auto& check : red.single_deletion_checks) {
         if (check.retained_event_id == full.events[3].event_id) {
@@ -701,7 +691,8 @@ void TestWarehouse100RoversReductionLimitsAndValidateFullHistory() {
 
       ReduceOptions dd_opts;
       dd_opts.strategy = ReductionStrategy::kDdmin;
-      const auto dd = ReduceSequence(g1.trace->events, target, pred, FailureKeyToJson, id_of, dd_opts);
+      const auto dd =
+          ReduceSequence(g1.trace->events, target, pred, FailureKeyToJson, id_of, dd_opts);
 
       ReduceOptions hier_opts;
       hier_opts.strategy = ReductionStrategy::kHierarchical;

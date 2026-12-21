@@ -27,7 +27,8 @@ using replayfold::Verdict;
 using replayfold::WriteFileAtomic;
 
 std::string RetryHeader(std::uint64_t count, std::string_view extra = {}) {
-  std::string line = R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"17","event_count":)";
+  std::string line =
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"17","event_count":)";
   line += std::to_string(count);
   line += extra;
   line += "}\n";
@@ -35,7 +36,8 @@ std::string RetryHeader(std::uint64_t count, std::string_view extra = {}) {
 }
 
 std::string DispatchHeader(std::uint64_t count, std::string_view extra = {}) {
-  std::string line = R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"dispatch","seed":"7","event_count":)";
+  std::string line =
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"dispatch","seed":"7","event_count":)";
   line += std::to_string(count);
   line += extra;
   line += "}\n";
@@ -81,7 +83,8 @@ void CheckMalformed(std::string_view content, std::string_view label, bool expec
   }
 }
 
-void CheckResourceExhausted(std::string_view content, const Limits& limits, std::string_view label) {
+void CheckResourceExhausted(std::string_view content, const Limits& limits,
+                            std::string_view label) {
   const ParseResult res = ParseTraceJsonl(content, limits);
   CHECK_EQ(res.verdict, Verdict::kResourceExhaustion);
   CHECK_FALSE(res.trace.has_value());
@@ -95,10 +98,14 @@ void CheckResourceExhausted(std::string_view content, const Limits& limits, std:
 void TestValidGoldenAndDispatchTraces() {
   const std::string golden_a =
       RetryHeader(4, R"(,"generator":"golden-retry-v1")") +
-      R"({"record_type":"event","event_id":"37","tick":"37","actor":"0","action":"STEP","payload":{"command_id":"42"}})" "\n"
-      R"({"record_type":"event","event_id":"168","tick":"168","actor":"0","action":"SAVE","payload":{}})" "\n"
-      R"({"record_type":"event","event_id":"341","tick":"341","actor":"0","action":"RESTART","payload":{}})" "\n"
-      R"({"record_type":"event","event_id":"496","tick":"496","actor":"0","action":"STEP","payload":{"command_id":"42"}})" "\n";
+      R"({"record_type":"event","event_id":"37","tick":"37","actor":"0","action":"STEP","payload":{"command_id":"42"}})"
+      "\n"
+      R"({"record_type":"event","event_id":"168","tick":"168","actor":"0","action":"SAVE","payload":{}})"
+      "\n"
+      R"({"record_type":"event","event_id":"341","tick":"341","actor":"0","action":"RESTART","payload":{}})"
+      "\n"
+      R"({"record_type":"event","event_id":"496","tick":"496","actor":"0","action":"STEP","payload":{"command_id":"42"}})"
+      "\n";
 
   const ParseResult pa = ParseTraceJsonl(golden_a);
   CHECK_EQ(pa.verdict, Verdict::kClean);
@@ -122,11 +129,16 @@ void TestValidGoldenAndDispatchTraces() {
 
   const std::string golden_b =
       DispatchHeader(5, R"(,"queue_limit":128,"ordered":false)") +
-      R"({"record_type":"event","event_id":"1","tick":"10","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"11"}})" "\n"
-      R"({"record_type":"event","event_id":"2","tick":"20","actor":"A","action":"RELEASE","payload":{"bay":"X","reservation_id":"11"}})" "\n"
-      R"({"record_type":"event","event_id":"3","tick":"30","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"12"}})" "\n"
-      R"({"record_type":"event","event_id":"4","tick":"40","emit_tick":"20","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"2"})" "\n"
-      R"({"record_type":"event","event_id":"5","tick":"50","actor":"B","action":"REQUEST","payload":{"bay":"X","reservation_id":"21"}})" "\n";
+      R"({"record_type":"event","event_id":"1","tick":"10","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"11"}})"
+      "\n"
+      R"({"record_type":"event","event_id":"2","tick":"20","actor":"A","action":"RELEASE","payload":{"bay":"X","reservation_id":"11"}})"
+      "\n"
+      R"({"record_type":"event","event_id":"3","tick":"30","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"12"}})"
+      "\n"
+      R"({"record_type":"event","event_id":"4","tick":"40","emit_tick":"20","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"2"})"
+      "\n"
+      R"({"record_type":"event","event_id":"5","tick":"50","actor":"B","action":"REQUEST","payload":{"bay":"X","reservation_id":"21"}})"
+      "\n";
 
   const ParseResult pb = ParseTraceJsonl(golden_b);
   CHECK_EQ(pb.verdict, Verdict::kClean);
@@ -154,11 +166,13 @@ void TestEmptyTraceAndOptionalFaults() {
   }
 
   const std::string faults =
-      RetryHeader(4) +
-      StepLine("1", "10", "0", "1", R"(,"emit_tick":"10","fault":"drop")") +
-      R"({"record_type":"event","event_id":"2","tick":"20","emit_tick":"5","actor":"0","action":"SAVE","payload":{},"fault":"interrupted_write"})" "\n"
-      R"({"record_type":"event","event_id":"3","tick":"30","actor":"0","action":"SAVE","payload":{},"fault":"drop"})" "\n"
-      R"({"record_type":"event","event_id":"4","tick":"40","actor":"0","action":"RESTART","payload":{},"fault":"drop"})" "\n";
+      RetryHeader(4) + StepLine("1", "10", "0", "1", R"(,"emit_tick":"10","fault":"drop")") +
+      R"({"record_type":"event","event_id":"2","tick":"20","emit_tick":"5","actor":"0","action":"SAVE","payload":{},"fault":"interrupted_write"})"
+      "\n"
+      R"({"record_type":"event","event_id":"3","tick":"30","actor":"0","action":"SAVE","payload":{},"fault":"drop"})"
+      "\n"
+      R"({"record_type":"event","event_id":"4","tick":"40","actor":"0","action":"RESTART","payload":{},"fault":"drop"})"
+      "\n";
   const ParseResult pf = ParseTraceJsonl(faults);
   CHECK_EQ(pf.verdict, Verdict::kClean);
   CHECK_TRUE(pf.trace.has_value());
@@ -172,17 +186,15 @@ void TestEmptyTraceAndOptionalFaults() {
 
 void TestUtf8BomOverlongAndSurrogates() {
   // Valid multibyte UTF-8: 2-byte é, 3-byte 中, 4-byte rocket.
-  const std::string valid_utf8 =
-      RetryHeader(1, R"(,"generator":"café-中文-🚀")") +
-      StepLine("1", "1", "r\xC3\xA9-\xE4\xB8\xAD-\xF0\x9F\x9A\x80", "1");
+  const std::string valid_utf8 = RetryHeader(1, R"(,"generator":"café-中文-🚀")") +
+                                 StepLine("1", "1", "r\xC3\xA9-\xE4\xB8\xAD-\xF0\x9F\x9A\x80", "1");
   const ParseResult ok = ParseTraceJsonl(valid_utf8);
   CHECK_EQ(ok.verdict, Verdict::kClean);
   CHECK_TRUE(ok.trace.has_value());
 
   // Valid surrogate pair \uD83D\uDE80 decodes to U+1F680 (UTF-8 F0 9F 9A 80).
-  const std::string valid_pair =
-      RetryHeader(1, R"(,"generator":"rocket-\uD83D\uDE80")") +
-      StepLine("1", "1", R"(\uD83D\uDE80)", "1");
+  const std::string valid_pair = RetryHeader(1, R"(,"generator":"rocket-\uD83D\uDE80")") +
+                                 StepLine("1", "1", R"(\uD83D\uDE80)", "1");
   const ParseResult ok_pair = ParseTraceJsonl(valid_pair);
   CHECK_EQ(ok_pair.verdict, Verdict::kClean);
   CHECK_TRUE(ok_pair.trace.has_value());
@@ -205,7 +217,8 @@ void TestUtf8BomOverlongAndSurrogates() {
                  "overlong_4byte");
 
   // Truncated, invalid continuation, > U+10FFFF, raw encoded surrogate.
-  CheckMalformed(RetryHeader(1) + StepLine("1", "1", std::string("\xC3", 1), "1"), "truncated_2byte");
+  CheckMalformed(RetryHeader(1) + StepLine("1", "1", std::string("\xC3", 1), "1"),
+                 "truncated_2byte");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", std::string("\xE4\xB8", 2), "1"),
                  "truncated_3byte");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", std::string("\xC3\x28", 2), "1"),
@@ -221,7 +234,8 @@ void TestUtf8BomOverlongAndSurrogates() {
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uDFFF)", "1"), "lone_low_dfff");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uD83Dx)", "1"), "high_then_ascii");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uD83D\u0041)", "1"), "high_then_bmp");
-  CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uD83D\uD83D)", "1"), "two_high_surrogates");
+  CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uD83D\uD83D)", "1"),
+                 "two_high_surrogates");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(\uDE80\uD83D)", "1"), "reversed_pair");
 
   // NUL (\u0000 and raw byte 0x00) and control characters / DEL.
@@ -233,86 +247,112 @@ void TestUtf8BomOverlongAndSurrogates() {
   CheckMalformed(raw_nul, "raw_nul_byte");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", "a\tb", "1"), "unescaped_tab");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", R"(a\u0001b)", "1"), "ctrl_in_actor");
-  CheckMalformed(RetryHeader(1) + StepLine("1", "1", std::string("a\x7F" "b", 3), "1"), "del_in_actor");
+  CheckMalformed(RetryHeader(1) + StepLine("1", "1",
+                                           std::string("a\x7F"
+                                                       "b",
+                                                       3),
+                                           "1"),
+                 "del_in_actor");
 }
 
 void TestDuplicateKeysAndStrictRfc8259() {
   // Escaped duplicate key: "actor" and "\u0061ctor".
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","\u0061ctor":"1","action":"STEP","payload":{"command_id":"1"}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","\u0061ctor":"1","action":"STEP","payload":{"command_id":"1"}})"
+          "\n",
       "escaped_dup_actor");
 
   // Escaped duplicate key in header.
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","\u006dodel":"retry","seed":"1","event_count":0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","\u006dodel":"retry","seed":"1","event_count":0})"
+      "\n",
       "escaped_dup_header_model");
 
   // Escaped duplicate key inside nested payload.
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1","\u0063ommand_id":"2"}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1","\u0063ommand_id":"2"}})"
+          "\n",
       "escaped_dup_payload_cmd_id");
 
   // Literal duplicate key.
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","actor":"0","action":"STEP","payload":{"command_id":"1"}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","actor":"0","action":"STEP","payload":{"command_id":"1"}})"
+          "\n",
       "literal_dup_actor");
 
   // Trailing commas, comments, NaN, Infinity, garbage.
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,})"
+      "\n",
       "trailing_comma_header");
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{,}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{,}})"
+          "\n",
       "trailing_comma_payload");
   CheckMalformed("// comment\n" + RetryHeader(0), "line_comment");
   CheckMalformed("/* comment */" + RetryHeader(0), "block_comment");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":NaN})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":NaN})"
+      "\n",
       "json_nan");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":Infinity})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":Infinity})"
+      "\n",
       "json_infinity");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":-Infinity})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":-Infinity})"
+      "\n",
       "json_neg_infinity");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0} trailing)" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0} trailing)"
+      "\n",
       "trailing_garbage");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0}{})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0}{})"
+      "\n",
       "two_objects_one_line");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":01})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":01})"
+      "\n",
       "json_number_leading_zero");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":+0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":+0})"
+      "\n",
       "json_number_plus");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":-1})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":-1})"
+      "\n",
       "negative_event_count");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0.0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0.0})"
+      "\n",
       "float_event_count");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":2,"model":"retry","seed":"1","event_count":0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":2,"model":"retry","seed":"1","event_count":0})"
+      "\n",
       "wrong_schema_version");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,"queue_limit":0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,"queue_limit":0})"
+      "\n",
       "zero_queue_limit");
   CheckMalformed(
-      R"({"record_type":"header","format":"other.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})" "\n",
+      R"({"record_type":"header","format":"other.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})"
+      "\n",
       "wrong_format");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})" "\n"
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})"
+      "\n"
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0})"
+      "\n",
       "duplicate_header");
   CheckMalformed(StepLine("1", "1", "0", "1"), "missing_header");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":99999999999999999999999999})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":99999999999999999999999999})"
+      "\n",
       "json_int_overflow");
 }
 
@@ -333,11 +373,13 @@ void TestCanonical64BitDecimalStrings() {
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", "0", "1e2"), "cmd_exponent");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", "0", ""), "cmd_empty");
   CheckMalformed(
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"01","event_count":0})" "\n",
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"01","event_count":0})"
+      "\n",
       "seed_leading_zero");
   CheckMalformed(
       DispatchHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"0"})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"0"})"
+          "\n",
       "causal_ref_zero");
 
   // Overflows.
@@ -357,7 +399,8 @@ void TestCanonical64BitDecimalStrings() {
   constexpr std::int64_t kI64Max = std::numeric_limits<std::int64_t>::max();
 
   const std::string extreme =
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"18446744073709551615","event_count":3,"ordered":false})" "\n" +
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"18446744073709551615","event_count":3,"ordered":false})"
+      "\n" +
       StepLine("9007199254740993", "9007199254740993", "0", "9007199254740993") +
       StepLine("18446744073709551615", "18446744073709551615", "0", "-9223372036854775808",
                R"(,"emit_tick":"9007199254740993")") +
@@ -423,8 +466,10 @@ void TestLineEndingsDuplicatesCountAndEmitTick() {
 
   // CRLF accepted.
   const std::string crlf =
-      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"17","event_count":1})" "\r\n"
-      R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1"}})" "\r\n";
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"17","event_count":1})"
+      "\r\n"
+      R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1"}})"
+      "\r\n";
   const ParseResult crlf_res = ParseTraceJsonl(crlf);
   CHECK_EQ(crlf_res.verdict, Verdict::kClean);
   CHECK_TRUE(crlf_res.trace.has_value());
@@ -445,11 +490,13 @@ void TestUnknownFieldsCausalRefFaultAndModelChecks() {
                  "unknown_event_field");
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1","x":2}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"STEP","payload":{"command_id":"1","x":2}})"
+          "\n",
       "unknown_step_payload_field");
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{"x":1}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{"x":1}})"
+          "\n",
       "unknown_save_payload_field");
 
   // causal_ref forbidden on STEP, SAVE, RESTART, REQUEST, RELEASE; required on REDELIVER.
@@ -457,26 +504,32 @@ void TestUnknownFieldsCausalRefFaultAndModelChecks() {
                  "causal_ref_on_step");
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{},"causal_ref":"1"})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"0","action":"SAVE","payload":{},"causal_ref":"1"})"
+          "\n",
       "causal_ref_on_save");
   CheckMalformed(
       DispatchHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"},"causal_ref":"1"})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"},"causal_ref":"1"})"
+          "\n",
       "causal_ref_on_request");
   CheckMalformed(
       DispatchHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REDELIVER","payload":{}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REDELIVER","payload":{}})"
+          "\n",
       "missing_causal_ref_on_redeliver");
 
   // fault forbidden on REQUEST, REDELIVER; interrupted_write forbidden on STEP/RESTART/RELEASE.
   CheckMalformed(
       DispatchHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"},"fault":"drop"})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"},"fault":"drop"})"
+          "\n",
       "fault_on_request");
   CheckMalformed(
       DispatchHeader(2) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"RELEASE","payload":{"bay":"X","reservation_id":"1"}})" "\n"
-          R"({"record_type":"event","event_id":"2","tick":"2","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"1","fault":"drop"})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"RELEASE","payload":{"bay":"X","reservation_id":"1"}})"
+          "\n"
+          R"({"record_type":"event","event_id":"2","tick":"2","actor":"A","action":"REDELIVER","payload":{},"causal_ref":"1","fault":"drop"})"
+          "\n",
       "fault_on_redeliver");
   CheckMalformed(RetryHeader(1) + StepLine("1", "1", "0", "1", R"(,"fault":"interrupted_write")"),
                  "interrupted_write_on_step");
@@ -486,7 +539,8 @@ void TestUnknownFieldsCausalRefFaultAndModelChecks() {
   // Cross-model action mismatch.
   CheckMalformed(
       RetryHeader(1) +
-          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"}})" "\n",
+          R"({"record_type":"event","event_id":"1","tick":"1","actor":"A","action":"REQUEST","payload":{"bay":"X","reservation_id":"1"}})"
+          "\n",
       "request_in_retry");
   CheckMalformed(DispatchHeader(1) + StepLine("1", "1", "A", "1"), "step_in_dispatch");
 
@@ -502,7 +556,8 @@ void TestResourceLimits() {
   std::string deep = RetryHeader(0, R"(,"extra":)");
   deep.pop_back();  // remove '\n'
   // Replace header properly to construct 17 nested arrays inside an unknown field or payload.
-  std::string nested = R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,"x":)";
+  std::string nested =
+      R"({"record_type":"header","format":"replayfold.trace","schema_version":1,"model":"retry","seed":"1","event_count":0,"x":)";
   nested.append(18U, '[');
   nested.append(18U, ']');
   nested += "}\n";
@@ -531,8 +586,9 @@ void TestResourceLimits() {
   // Custom tight event count limit.
   Limits ev_lim;
   ev_lim.max_events = 1U;
-  CheckResourceExhausted(RetryHeader(2) + StepLine("1", "1", "0", "1") + StepLine("2", "2", "0", "2"),
-                         ev_lim, "max_events_exceeded");
+  CheckResourceExhausted(
+      RetryHeader(2) + StepLine("1", "1", "0", "1") + StepLine("2", "2", "0", "2"), ev_lim,
+      "max_events_exceeded");
 }
 
 void TestOrderedEnforcementAndQueueLimitBounds() {
@@ -547,8 +603,7 @@ void TestOrderedEnforcementAndQueueLimitBounds() {
 
   // Explicit ordered:false: parses cleanly, CanonicalizeOrder sorts by (tick, event_id).
   const std::string unordered_ok = RetryHeader(3, R"(,"ordered":false)") +
-                                   StepLine("10", "20", "0", "3") +
-                                   StepLine("5", "10", "0", "2") +
+                                   StepLine("10", "20", "0", "3") + StepLine("5", "10", "0", "2") +
                                    StepLine("2", "10", "0", "1");
   const ParseResult parsed = ParseTraceJsonl(unordered_ok);
   CHECK_EQ(parsed.verdict, Verdict::kClean);
@@ -620,10 +675,22 @@ void TestWriteFileAtomicAndParseTraceFile() {
 void TestCanonicalizeNumericOrder() {
   constexpr std::uint64_t kU64Max = std::numeric_limits<std::uint64_t>::max();
   std::vector<Event> events;
-  events.push_back(Event{10ULL, 10ULL, std::nullopt, "0", Action::kStep, 1, {}, 0, std::nullopt, FaultKind::kNone});
-  events.push_back(Event{kU64Max, kU64Max, std::nullopt, "0", Action::kStep, 2, {}, 0, std::nullopt, FaultKind::kNone});
-  events.push_back(Event{10ULL, 9ULL, std::nullopt, "0", Action::kStep, 3, {}, 0, std::nullopt, FaultKind::kNone});
-  events.push_back(Event{2ULL, 10ULL, std::nullopt, "0", Action::kStep, 4, {}, 0, std::nullopt, FaultKind::kNone});
+  events.push_back(Event{
+      10ULL, 10ULL, std::nullopt, "0", Action::kStep, 1, {}, 0, std::nullopt, FaultKind::kNone});
+  events.push_back(Event{kU64Max,
+                         kU64Max,
+                         std::nullopt,
+                         "0",
+                         Action::kStep,
+                         2,
+                         {},
+                         0,
+                         std::nullopt,
+                         FaultKind::kNone});
+  events.push_back(Event{
+      10ULL, 9ULL, std::nullopt, "0", Action::kStep, 3, {}, 0, std::nullopt, FaultKind::kNone});
+  events.push_back(Event{
+      2ULL, 10ULL, std::nullopt, "0", Action::kStep, 4, {}, 0, std::nullopt, FaultKind::kNone});
 
   replayfold::CanonicalizeOrder(events);
   CHECK_EQ(events[0].event_id, 10ULL);
@@ -643,10 +710,26 @@ void TestSerializeRoundTripWithEscaping() {
   trace.header.generator = "quote\"slash\\ctrl";
   trace.header.queue_limit = 64U;
   trace.header.ordered = false;
-  trace.events.push_back(
-      Event{37ULL, 37ULL, 12ULL, "actor\"\\0", Action::kStep, 42LL, {}, 0, std::nullopt, FaultKind::kDrop});
-  trace.events.push_back(
-      Event{168ULL, 168ULL, std::nullopt, "actor\"\\0", Action::kSave, 0, {}, 0, std::nullopt, FaultKind::kInterruptedWrite});
+  trace.events.push_back(Event{37ULL,
+                               37ULL,
+                               12ULL,
+                               "actor\"\\0",
+                               Action::kStep,
+                               42LL,
+                               {},
+                               0,
+                               std::nullopt,
+                               FaultKind::kDrop});
+  trace.events.push_back(Event{168ULL,
+                               168ULL,
+                               std::nullopt,
+                               "actor\"\\0",
+                               Action::kSave,
+                               0,
+                               {},
+                               0,
+                               std::nullopt,
+                               FaultKind::kInterruptedWrite});
   trace.header.event_count = trace.events.size();
 
   const std::string text = SerializeTraceJsonl(trace);
@@ -677,7 +760,8 @@ int main() {
   RunTest("duplicate_keys_and_strict_rfc8259", TestDuplicateKeysAndStrictRfc8259);
   RunTest("canonical_64bit_decimal_strings", TestCanonical64BitDecimalStrings);
   RunTest("line_endings_duplicates_count_and_emit_tick", TestLineEndingsDuplicatesCountAndEmitTick);
-  RunTest("unknown_fields_causal_ref_fault_and_model_checks", TestUnknownFieldsCausalRefFaultAndModelChecks);
+  RunTest("unknown_fields_causal_ref_fault_and_model_checks",
+          TestUnknownFieldsCausalRefFaultAndModelChecks);
   RunTest("resource_limits", TestResourceLimits);
   RunTest("ordered_enforcement_and_queue_limit_bounds", TestOrderedEnforcementAndQueueLimitBounds);
   RunTest("write_file_atomic_and_parse_trace_file", TestWriteFileAtomicAndParseTraceFile);

@@ -56,10 +56,10 @@ struct FailureKey {
   Model model = Model::kRetry;
   std::string invariant;
   EventId trigger_event_id = 0;
-  std::string actor;               // Case A (retry)
-  CommandId command_id = 0;        // Case A (retry)
-  std::string bay;                 // Case B (dispatch)
-  std::vector<ClaimPair> claims;   // Case B (dispatch), canonically sorted
+  std::string actor;              // Case A (retry)
+  CommandId command_id = 0;       // Case A (retry)
+  std::string bay;                // Case B (dispatch)
+  std::vector<ClaimPair> claims;  // Case B (dispatch), canonically sorted
 
   bool operator==(const FailureKey&) const = default;
 };

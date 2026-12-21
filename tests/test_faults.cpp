@@ -133,20 +133,20 @@ ReplayResult Run(const Trace& trace, Policy policy, std::size_t queue_limit = 40
 void TestRestartFaultFamily() {
   // Positive: faulty RESTART drops last_cmd_id -> retry moves again.
   const Trace with_restart = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeRestart(3ULL, 30ULL, "0"),
-      MakeStep(4ULL, 40ULL, "0", 42LL),
-  });
+                                                          MakeStep(1ULL, 10ULL, "0", 42LL),
+                                                          MakeSave(2ULL, 20ULL, "0"),
+                                                          MakeRestart(3ULL, 30ULL, "0"),
+                                                          MakeStep(4ULL, 40ULL, "0", 42LL),
+                                                      });
   CHECK_EQ(Run(with_restart, Policy::kFaulty).verdict, Verdict::kTargetReproduced);
   CHECK_EQ(Run(with_restart, Policy::kFixed).verdict, Verdict::kClean);
 
   // Clean no-fault control: no RESTART.
   const Trace no_restart = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeStep(4ULL, 40ULL, "0", 42LL),
-  });
+                                                        MakeStep(1ULL, 10ULL, "0", 42LL),
+                                                        MakeSave(2ULL, 20ULL, "0"),
+                                                        MakeStep(4ULL, 40ULL, "0", 42LL),
+                                                    });
   CHECK_EQ(Run(no_restart, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(no_restart, Policy::kFixed).verdict, Verdict::kClean);
   CHECK_FALSE(CompareTrace(no_restart, true, false).first_divergence.has_value());
@@ -172,13 +172,16 @@ void TestRestartFaultFamily() {
 
 void TestDelayFaultFamily() {
   // Positive: delayed REDELIVER (emit_tick=2 < tick=4) delivers stale release after reacquire.
-  const Trace delayed_stale = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL, /*emit_tick=*/2ULL),
-      MakeRequest(5ULL, 5ULL, "B", "X", 21LL),
-  }, /*queue_limit=*/1U, /*ordered=*/true);
+  const Trace delayed_stale =
+      MakeTrace(Model::kDispatch,
+                {
+                    MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                    MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                    MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
+                    MakeRedeliver(4ULL, 4ULL, "A", 2ULL, /*emit_tick=*/2ULL),
+                    MakeRequest(5ULL, 5ULL, "B", "X", 21LL),
+                },
+                /*queue_limit=*/1U, /*ordered=*/true);
 
   const std::string jsonl = SerializeTraceJsonl(delayed_stale);
   CHECK_TRUE(jsonl.find(R"("emit_tick":"2")") != std::string::npos);
@@ -191,33 +194,39 @@ void TestDelayFaultFamily() {
   }
 
   // Clean control: delayed safe REDELIVER to free bay causes no divergence or violation.
-  const Trace delayed_safe = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRedeliver(3ULL, 10ULL, "A", 2ULL, /*emit_tick=*/2ULL),
-  }, /*queue_limit=*/1U, /*ordered=*/true);
+  const Trace delayed_safe =
+      MakeTrace(Model::kDispatch,
+                {
+                    MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                    MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                    MakeRedeliver(3ULL, 10ULL, "A", 2ULL, /*emit_tick=*/2ULL),
+                },
+                /*queue_limit=*/1U, /*ordered=*/true);
   CHECK_EQ(Run(delayed_safe, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(delayed_safe, Policy::kFixed).verdict, Verdict::kClean);
   CHECK_FALSE(CompareTrace(delayed_safe, true, false).first_divergence.has_value());
 
   // Clean control: emit_tick == tick (zero delay) on retry trace.
-  const Trace zero_delay = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 5ULL, "0", 1LL, FaultKind::kNone, 5ULL),
-      MakeStep(2ULL, 6ULL, "0", 2LL, FaultKind::kNone, 6ULL),
-  }, /*queue_limit=*/1U, /*ordered=*/true);
+  const Trace zero_delay = MakeTrace(Model::kRetry,
+                                     {
+                                         MakeStep(1ULL, 5ULL, "0", 1LL, FaultKind::kNone, 5ULL),
+                                         MakeStep(2ULL, 6ULL, "0", 2LL, FaultKind::kNone, 6ULL),
+                                     },
+                                     /*queue_limit=*/1U, /*ordered=*/true);
   CHECK_EQ(Run(zero_delay, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(zero_delay, Policy::kFixed).verdict, Verdict::kClean);
 }
 
 void TestDuplicationFaultFamily() {
   // Duplicate STEP (distinct event_id) after RESTART: positive under faulty, negative under fixed.
-  const Trace dup_step_faulty = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeRestart(3ULL, 30ULL, "0"),
-      MakeStep(4ULL, 40ULL, "0", 42LL),
-      MakeStep(5ULL, 50ULL, "0", 42LL),  // second duplicate record
-  });
+  const Trace dup_step_faulty =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0"),
+                                   MakeRestart(3ULL, 30ULL, "0"),
+                                   MakeStep(4ULL, 40ULL, "0", 42LL),
+                                   MakeStep(5ULL, 50ULL, "0", 42LL),  // second duplicate record
+                               });
   const ReplayResult r_df = Run(dup_step_faulty, Policy::kFaulty);
   CHECK_EQ(r_df.verdict, Verdict::kTargetReproduced);
   CHECK_TRUE(r_df.failure_key.has_value() && r_df.failure_key->trigger_event_id == 4ULL);
@@ -225,29 +234,30 @@ void TestDuplicationFaultFamily() {
 
   // Clean control: duplicate STEP without restart is idempotent under both policies.
   const Trace dup_step_clean = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeStep(2ULL, 20ULL, "0", 42LL),
-      MakeStep(3ULL, 30ULL, "0", 42LL),
-  });
+                                                            MakeStep(1ULL, 10ULL, "0", 42LL),
+                                                            MakeStep(2ULL, 20ULL, "0", 42LL),
+                                                            MakeStep(3ULL, 30ULL, "0", 42LL),
+                                                        });
   CHECK_EQ(Run(dup_step_clean, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(dup_step_clean, Policy::kFixed).verdict, Verdict::kClean);
 
   // Duplicate REDELIVER (two distinct event_ids referencing same release 2).
-  const Trace single_redel = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
-      MakeRequest(6ULL, 6ULL, "B", "X", 21LL),
-  });
+  const Trace single_redel =
+      MakeTrace(Model::kDispatch, {
+                                      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
+                                      MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
+                                      MakeRequest(6ULL, 6ULL, "B", "X", 21LL),
+                                  });
   const Trace dup_redel = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
-      MakeRedeliver(5ULL, 5ULL, "A", 2ULL),
-      MakeRequest(6ULL, 6ULL, "B", "X", 21LL),
-  });
+                                                          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                          MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                                          MakeRequest(3ULL, 3ULL, "A", "X", 12LL),
+                                                          MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
+                                                          MakeRedeliver(5ULL, 5ULL, "A", 2ULL),
+                                                          MakeRequest(6ULL, 6ULL, "B", "X", 21LL),
+                                                      });
   const ReplayResult r_single = Run(single_redel, Policy::kFaulty);
   const ReplayResult r_dup = Run(dup_redel, Policy::kFaulty);
   CHECK_EQ(r_single.verdict, Verdict::kTargetReproduced);
@@ -256,12 +266,13 @@ void TestDuplicationFaultFamily() {
   CHECK_EQ(Run(dup_redel, Policy::kFixed).verdict, Verdict::kClean);
 
   // Clean control: duplicate REDELIVER when bay is free.
-  const Trace dup_redel_clean = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
-      MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
-  });
+  const Trace dup_redel_clean =
+      MakeTrace(Model::kDispatch, {
+                                      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                      MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
+                                      MakeRedeliver(4ULL, 4ULL, "A", 2ULL),
+                                  });
   CHECK_EQ(Run(dup_redel_clean, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(dup_redel_clean, Policy::kFixed).verdict, Verdict::kClean);
 }
@@ -292,9 +303,9 @@ void TestOutOfOrderAndEqualTickNumericOrdering() {
 
   // Negative order trap: id=2 RESTART before id=10 SAVE at same tick -> invalid_history.
   const Trace retry_bad_tie = MakeTrace(Model::kRetry, {
-      MakeSave(10ULL, 100ULL, "0"),
-      MakeRestart(2ULL, 100ULL, "0"),
-  });
+                                                           MakeSave(10ULL, 100ULL, "0"),
+                                                           MakeRestart(2ULL, 100ULL, "0"),
+                                                       });
   const ReplayResult r_tie = Run(retry_bad_tie, Policy::kFaulty);
   CHECK_EQ(r_tie.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(r_tie.diagnostic.code, std::string("restart_without_checkpoint"));
@@ -326,9 +337,9 @@ void TestOutOfOrderAndEqualTickNumericOrdering() {
 
   // Clean control: equal-tick contending requests, lower numeric ID wins, higher denied.
   const Trace tie_clean = MakeTrace(Model::kDispatch, {
-      MakeRequest(10ULL, 50ULL, "B", "X", 2LL),
-      MakeRequest(2ULL, 50ULL, "A", "X", 1LL),
-  });
+                                                          MakeRequest(10ULL, 50ULL, "B", "X", 2LL),
+                                                          MakeRequest(2ULL, 50ULL, "A", "X", 1LL),
+                                                      });
   const ComparisonResult cmp_tc = CompareTrace(tie_clean, true, false);
   CHECK_EQ(cmp_tc.faulty_verdict, Verdict::kClean);
   CHECK_EQ(cmp_tc.fixed_verdict, Verdict::kClean);
@@ -352,43 +363,46 @@ void TestDropAndOutageFaultFamily() {
   }
 
   // Clean control: dropped retry STEP prevents violation even under faulty.
-  const Trace drop_retry = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeRestart(3ULL, 30ULL, "0"),
-      MakeStep(4ULL, 40ULL, "0", 42LL, FaultKind::kDrop),
-  });
+  const Trace drop_retry =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0"),
+                                   MakeRestart(3ULL, 30ULL, "0"),
+                                   MakeStep(4ULL, 40ULL, "0", 42LL, FaultKind::kDrop),
+                               });
   CHECK_EQ(Run(drop_retry, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(drop_retry, Policy::kFixed).verdict, Verdict::kClean);
 
   // SAVE drop: negative (no checkpoint created -> restart_without_checkpoint) + clean control.
-  const ReplayResult drop_save_inv = Run(
-      MakeTrace(Model::kRetry, {
-          MakeStep(1ULL, 10ULL, "0", 42LL),
-          MakeSave(2ULL, 20ULL, "0", FaultKind::kDrop),
-          MakeRestart(3ULL, 30ULL, "0"),
-      }),
-      Policy::kFaulty);
+  const ReplayResult drop_save_inv = Run(MakeTrace(Model::kRetry,
+                                                   {
+                                                       MakeStep(1ULL, 10ULL, "0", 42LL),
+                                                       MakeSave(2ULL, 20ULL, "0", FaultKind::kDrop),
+                                                       MakeRestart(3ULL, 30ULL, "0"),
+                                                   }),
+                                         Policy::kFaulty);
   CHECK_EQ(drop_save_inv.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(drop_save_inv.diagnostic.code, std::string("restart_without_checkpoint"));
 
-  const Trace drop_save_preserves = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeSave(3ULL, 30ULL, "0", FaultKind::kDrop),
-      MakeRestart(4ULL, 40ULL, "0"),
-      MakeStep(5ULL, 50ULL, "0", 42LL),
-  });
+  const Trace drop_save_preserves =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0"),
+                                   MakeSave(3ULL, 30ULL, "0", FaultKind::kDrop),
+                                   MakeRestart(4ULL, 40ULL, "0"),
+                                   MakeStep(5ULL, 50ULL, "0", 42LL),
+                               });
   CHECK_EQ(Run(drop_save_preserves, Policy::kFaulty).verdict, Verdict::kTargetReproduced);
   CHECK_EQ(Run(drop_save_preserves, Policy::kFixed).verdict, Verdict::kClean);
 
   // RESTART drop: clean control (dropped RESTART avoids losing last_cmd_id).
-  const Trace drop_restart = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeRestart(3ULL, 30ULL, "0", FaultKind::kDrop),
-      MakeStep(4ULL, 40ULL, "0", 42LL),
-  });
+  const Trace drop_restart =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0"),
+                                   MakeRestart(3ULL, 30ULL, "0", FaultKind::kDrop),
+                                   MakeStep(4ULL, 40ULL, "0", 42LL),
+                               });
   CHECK_EQ(Run(drop_restart, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(drop_restart, Policy::kFixed).verdict, Verdict::kClean);
 
@@ -401,34 +415,36 @@ void TestDropAndOutageFaultFamily() {
     CHECK_EQ(Run(*gd_drop.trace, Policy::kFixed).verdict, Verdict::kClean);
   }
 
-  const ReplayResult redeliver_dropped = Run(
-      MakeTrace(Model::kDispatch, {
-          MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-          MakeRelease(2ULL, 2ULL, "A", "X", 11LL, FaultKind::kDrop),
-          MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
-      }),
-      Policy::kFaulty);
+  const ReplayResult redeliver_dropped =
+      Run(MakeTrace(Model::kDispatch,
+                    {
+                        MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                        MakeRelease(2ULL, 2ULL, "A", "X", 11LL, FaultKind::kDrop),
+                        MakeRedeliver(3ULL, 3ULL, "A", 2ULL),
+                    }),
+          Policy::kFaulty);
   CHECK_EQ(redeliver_dropped.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(redeliver_dropped.diagnostic.code, std::string("dropped_release_reference"));
 
   // Contrast: same Case B trace without drop grants B cleanly.
   const Trace rel_ok = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
-      MakeRequest(3ULL, 3ULL, "B", "X", 21LL),
-  });
+                                                       MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
+                                                       MakeRelease(2ULL, 2ULL, "A", "X", 11LL),
+                                                       MakeRequest(3ULL, 3ULL, "B", "X", 21LL),
+                                                   });
   const ComparisonResult cmp_ok = CompareTrace(rel_ok, true, false);
   CHECK_EQ(cmp_ok.faulty_verdict, Verdict::kClean);
   CHECK_EQ(cmp_ok.frames[2].faulty.outcome, std::string("granted"));
 
   // Bounded outage (multiple consecutive drops) followed by legal recovery.
-  const Trace outage = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 1LL),
-      MakeStep(2ULL, 20ULL, "0", 2LL, FaultKind::kDrop),
-      MakeSave(3ULL, 30ULL, "0", FaultKind::kDrop),
-      MakeRestart(4ULL, 40ULL, "0", FaultKind::kDrop),
-      MakeStep(5ULL, 50ULL, "0", 3LL),
-  });
+  const Trace outage =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 1LL),
+                                   MakeStep(2ULL, 20ULL, "0", 2LL, FaultKind::kDrop),
+                                   MakeSave(3ULL, 30ULL, "0", FaultKind::kDrop),
+                                   MakeRestart(4ULL, 40ULL, "0", FaultKind::kDrop),
+                                   MakeStep(5ULL, 50ULL, "0", 3LL),
+                               });
   CHECK_EQ(Run(outage, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(outage, Policy::kFixed).verdict, Verdict::kClean);
 }
@@ -450,77 +466,90 @@ void TestInterruptedSnapshotWriteFaultFamily() {
   CHECK_EQ(gi_disp.error.code, std::string("profile_model_mismatch"));
 
   // Prior complete checkpoint remains usable after interrupted_write.
-  const Trace iw_ok = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0"),
-      MakeSave(3ULL, 30ULL, "0", FaultKind::kInterruptedWrite),
-      MakeRestart(4ULL, 40ULL, "0"),
-      MakeStep(5ULL, 50ULL, "0", 42LL),
-  });
+  const Trace iw_ok =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0"),
+                                   MakeSave(3ULL, 30ULL, "0", FaultKind::kInterruptedWrite),
+                                   MakeRestart(4ULL, 40ULL, "0"),
+                                   MakeStep(5ULL, 50ULL, "0", 42LL),
+                               });
   CHECK_EQ(Run(iw_ok, Policy::kFaulty).verdict, Verdict::kTargetReproduced);
   CHECK_EQ(Run(iw_ok, Policy::kFixed).verdict, Verdict::kClean);
 
   // Clean control: interrupted_write without RESTART, or followed by strictly higher command.
-  const Trace iw_no_restart = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 42LL),
-      MakeSave(2ULL, 20ULL, "0", FaultKind::kInterruptedWrite),
-      MakeStep(3ULL, 30ULL, "0", 43LL),
-  });
+  const Trace iw_no_restart =
+      MakeTrace(Model::kRetry, {
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),
+                                   MakeSave(2ULL, 20ULL, "0", FaultKind::kInterruptedWrite),
+                                   MakeStep(3ULL, 30ULL, "0", 43LL),
+                               });
   CHECK_EQ(Run(iw_no_restart, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(iw_no_restart, Policy::kFixed).verdict, Verdict::kClean);
 
   // Negative controls: no prior checkpoint; prior stale checkpoint stays stale.
-  const ReplayResult iw_none = Run(
-      MakeTrace(Model::kRetry, {
-          MakeSave(1ULL, 10ULL, "0", FaultKind::kInterruptedWrite),
-          MakeRestart(2ULL, 20ULL, "0"),
-      }),
-      Policy::kFaulty);
+  const ReplayResult iw_none =
+      Run(MakeTrace(Model::kRetry,
+                    {
+                        MakeSave(1ULL, 10ULL, "0", FaultKind::kInterruptedWrite),
+                        MakeRestart(2ULL, 20ULL, "0"),
+                    }),
+          Policy::kFaulty);
   CHECK_EQ(iw_none.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(iw_none.diagnostic.code, std::string("restart_without_checkpoint"));
 
-  const ReplayResult iw_stale = Run(
-      MakeTrace(Model::kRetry, {
-          MakeStep(1ULL, 10ULL, "0", 10LL),
-          MakeSave(2ULL, 20ULL, "0"),
-          MakeStep(3ULL, 30ULL, "0", 11LL),
-          MakeSave(4ULL, 40ULL, "0", FaultKind::kInterruptedWrite),
-          MakeRestart(5ULL, 50ULL, "0"),
-      }),
-      Policy::kFixed);
+  const ReplayResult iw_stale =
+      Run(MakeTrace(Model::kRetry,
+                    {
+                        MakeStep(1ULL, 10ULL, "0", 10LL),
+                        MakeSave(2ULL, 20ULL, "0"),
+                        MakeStep(3ULL, 30ULL, "0", 11LL),
+                        MakeSave(4ULL, 40ULL, "0", FaultKind::kInterruptedWrite),
+                        MakeRestart(5ULL, 50ULL, "0"),
+                    }),
+          Policy::kFixed);
   CHECK_EQ(iw_stale.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(iw_stale.diagnostic.code, std::string("stale_checkpoint"));
 }
 
 void TestSimulatedQueueLimitOverflow() {
   // Exact boundary: in_flight == 2 with queue_limit == 2 -> clean (retry & dispatch).
-  const Trace retry_at_limit = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 1LL, FaultKind::kNone, 1ULL),
-      MakeStep(2ULL, 11ULL, "0", 2LL, FaultKind::kNone, 1ULL),
-  }, /*queue_limit=*/2U, /*ordered=*/true);
+  const Trace retry_at_limit =
+      MakeTrace(Model::kRetry,
+                {
+                    MakeStep(1ULL, 10ULL, "0", 1LL, FaultKind::kNone, 1ULL),
+                    MakeStep(2ULL, 11ULL, "0", 2LL, FaultKind::kNone, 1ULL),
+                },
+                /*queue_limit=*/2U, /*ordered=*/true);
   CHECK_EQ(Run(retry_at_limit, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(retry_at_limit, Policy::kFixed).verdict, Verdict::kClean);
 
-  const Trace disp_at_limit = MakeTrace(Model::kDispatch, {
-      MakeRequest(1ULL, 10ULL, "A", "X", 1LL, 1ULL),
-      MakeRequest(2ULL, 11ULL, "A", "Y", 2LL, 1ULL),
-  }, /*queue_limit=*/2U, /*ordered=*/true);
+  const Trace disp_at_limit = MakeTrace(Model::kDispatch,
+                                        {
+                                            MakeRequest(1ULL, 10ULL, "A", "X", 1LL, 1ULL),
+                                            MakeRequest(2ULL, 11ULL, "A", "Y", 2LL, 1ULL),
+                                        },
+                                        /*queue_limit=*/2U, /*ordered=*/true);
   CHECK_EQ(Run(disp_at_limit, Policy::kFaulty).verdict, Verdict::kClean);
   CHECK_EQ(Run(disp_at_limit, Policy::kFixed).verdict, Verdict::kClean);
 
   // Half-open interval [1, 5) and [5, 10) with queue_limit == 1 -> clean (deliver before admit).
-  const Trace half_open = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 5ULL, "0", 1LL, FaultKind::kNone, 1ULL),
-      MakeStep(2ULL, 10ULL, "0", 2LL, FaultKind::kNone, 5ULL),
-  }, /*queue_limit=*/1U, /*ordered=*/true);
+  const Trace half_open = MakeTrace(Model::kRetry,
+                                    {
+                                        MakeStep(1ULL, 5ULL, "0", 1LL, FaultKind::kNone, 1ULL),
+                                        MakeStep(2ULL, 10ULL, "0", 2LL, FaultKind::kNone, 5ULL),
+                                    },
+                                    /*queue_limit=*/1U, /*ordered=*/true);
   CHECK_EQ(Run(half_open, Policy::kFaulty).verdict, Verdict::kClean);
 
   // Overflow by 1: in_flight == 3 with queue_limit == 2 -> kResourceExhaustion.
-  const Trace retry_over = MakeTrace(Model::kRetry, {
-      MakeStep(1ULL, 10ULL, "0", 1LL, FaultKind::kNone, 1ULL),
-      MakeStep(2ULL, 11ULL, "0", 2LL, FaultKind::kNone, 1ULL),
-      MakeStep(3ULL, 12ULL, "0", 3LL, FaultKind::kNone, 1ULL),
-  }, /*queue_limit=*/2U, /*ordered=*/true);
+  const Trace retry_over = MakeTrace(Model::kRetry,
+                                     {
+                                         MakeStep(1ULL, 10ULL, "0", 1LL, FaultKind::kNone, 1ULL),
+                                         MakeStep(2ULL, 11ULL, "0", 2LL, FaultKind::kNone, 1ULL),
+                                         MakeStep(3ULL, 12ULL, "0", 3LL, FaultKind::kNone, 1ULL),
+                                     },
+                                     /*queue_limit=*/2U, /*ordered=*/true);
   const ReplayResult ro_f = Run(retry_over, Policy::kFaulty);
   CHECK_EQ(ro_f.verdict, Verdict::kResourceExhaustion);
   CHECK_EQ(ro_f.diagnostic.code, std::string("simulated_queue_overflow"));

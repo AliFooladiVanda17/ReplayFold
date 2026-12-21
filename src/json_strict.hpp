@@ -31,19 +31,37 @@ struct JsonValue {
   [[nodiscard]] bool IsNull() const noexcept {
     return std::holds_alternative<std::monostate>(data);
   }
-  [[nodiscard]] bool IsBool() const noexcept { return std::holds_alternative<bool>(data); }
-  [[nodiscard]] bool IsNumber() const noexcept { return std::holds_alternative<JsonNumber>(data); }
+  [[nodiscard]] bool IsBool() const noexcept {
+    return std::holds_alternative<bool>(data);
+  }
+  [[nodiscard]] bool IsNumber() const noexcept {
+    return std::holds_alternative<JsonNumber>(data);
+  }
   [[nodiscard]] bool IsString() const noexcept {
     return std::holds_alternative<std::string>(data);
   }
-  [[nodiscard]] bool IsArray() const noexcept { return std::holds_alternative<Array>(data); }
-  [[nodiscard]] bool IsObject() const noexcept { return std::holds_alternative<Object>(data); }
+  [[nodiscard]] bool IsArray() const noexcept {
+    return std::holds_alternative<Array>(data);
+  }
+  [[nodiscard]] bool IsObject() const noexcept {
+    return std::holds_alternative<Object>(data);
+  }
 
-  [[nodiscard]] bool AsBool() const { return std::get<bool>(data); }
-  [[nodiscard]] const JsonNumber& AsNumber() const { return std::get<JsonNumber>(data); }
-  [[nodiscard]] const std::string& AsString() const { return std::get<std::string>(data); }
-  [[nodiscard]] const Array& AsArray() const { return std::get<Array>(data); }
-  [[nodiscard]] const Object& AsObject() const { return std::get<Object>(data); }
+  [[nodiscard]] bool AsBool() const {
+    return std::get<bool>(data);
+  }
+  [[nodiscard]] const JsonNumber& AsNumber() const {
+    return std::get<JsonNumber>(data);
+  }
+  [[nodiscard]] const std::string& AsString() const {
+    return std::get<std::string>(data);
+  }
+  [[nodiscard]] const Array& AsArray() const {
+    return std::get<Array>(data);
+  }
+  [[nodiscard]] const Object& AsObject() const {
+    return std::get<Object>(data);
+  }
 
   [[nodiscard]] const JsonValue* Find(std::string_view key) const noexcept;
 };

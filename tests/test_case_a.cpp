@@ -110,7 +110,8 @@ ReplayResult RunPolicy(const Trace& trace, Policy policy, bool full = false) {
 
 void TestGoldenSequenceAndPositions() {
   const Trace trace = MakeRetryTrace(GoldenEvents());
-  const ComparisonResult cmp = CompareTrace(trace, /*record_frames=*/true, /*validate_full_history=*/false);
+  const ComparisonResult cmp =
+      CompareTrace(trace, /*record_frames=*/true, /*validate_full_history=*/false);
 
   CHECK_EQ(cmp.faulty_verdict, Verdict::kTargetReproduced);
   CHECK_EQ(cmp.fixed_verdict, Verdict::kClean);
@@ -180,8 +181,8 @@ void TestGoldenSequenceAndPositions() {
 
 void TestSingleDeletionsAndAll16Subsequences() {
   const std::vector<Event> golden = GoldenEvents();
-  const std::array<Verdict, 4> expected_del = {
-      Verdict::kClean, Verdict::kInvalidHistory, Verdict::kClean, Verdict::kClean};
+  const std::array<Verdict, 4> expected_del = {Verdict::kClean, Verdict::kInvalidHistory,
+                                               Verdict::kClean, Verdict::kClean};
 
   for (std::size_t drop = 0; drop < golden.size(); ++drop) {
     std::vector<Event> cand;
@@ -256,17 +257,17 @@ void TestRepeatedSaveSaveBeforeStepAndReusableCheckpoint() {
   // SAVE before any STEP is valid; RESTART after it is valid; subsequent new STEP stales it.
   CHECK_EQ(RunPolicy(MakeRetryTrace({MakeSave(1, 10, "0")}), Policy::kFaulty).verdict,
            Verdict::kClean);
-  CHECK_EQ(RunPolicy(MakeRetryTrace({MakeSave(1, 10, "0"), MakeRestart(2, 20, "0")}),
+  CHECK_EQ(
+      RunPolicy(MakeRetryTrace({MakeSave(1, 10, "0"), MakeRestart(2, 20, "0")}), Policy::kFaulty)
+          .verdict,
+      Verdict::kClean);
+  CHECK_EQ(RunPolicy(MakeRetryTrace(
+                         {MakeSave(1, 10, "0"), MakeRestart(2, 20, "0"), MakeStep(3, 30, "0", 1)}),
                      Policy::kFaulty)
                .verdict,
            Verdict::kClean);
-  CHECK_EQ(RunPolicy(MakeRetryTrace({MakeSave(1, 10, "0"), MakeRestart(2, 20, "0"),
-                                     MakeStep(3, 30, "0", 1)}),
-                     Policy::kFaulty)
-               .verdict,
-           Verdict::kClean);
-  CHECK_EQ(RunPolicy(MakeRetryTrace({MakeSave(1, 10, "0"), MakeStep(2, 20, "0", 1),
-                                     MakeRestart(3, 30, "0")}),
+  CHECK_EQ(RunPolicy(MakeRetryTrace(
+                         {MakeSave(1, 10, "0"), MakeStep(2, 20, "0", 1), MakeRestart(3, 30, "0")}),
                      Policy::kFaulty)
                .verdict,
            Verdict::kInvalidHistory);
@@ -299,24 +300,24 @@ void TestInvalidCommandAndCheckpointHistories() {
   }
 
   // Lower command_id invalid normally and after faulty RESTART cleared runtime last_cmd_id.
-  const ReplayResult lower =
-      RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 10), MakeStep(2, 20, "0", 9)}), Policy::kFaulty);
+  const ReplayResult lower = RunPolicy(
+      MakeRetryTrace({MakeStep(1, 10, "0", 10), MakeStep(2, 20, "0", 9)}), Policy::kFaulty);
   CHECK_EQ(lower.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(lower.diagnostic.code, std::string("lower_command_id"));
 
-  const ReplayResult lower_after_restart = RunPolicy(
-      MakeRetryTrace({MakeStep(1, 10, "0", 42), MakeSave(2, 20, "0"), MakeRestart(3, 30, "0"),
-                      MakeStep(4, 40, "0", 41)}),
-      Policy::kFaulty);
+  const ReplayResult lower_after_restart =
+      RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 42), MakeSave(2, 20, "0"),
+                                MakeRestart(3, 30, "0"), MakeStep(4, 40, "0", 41)}),
+                Policy::kFaulty);
   CHECK_EQ(lower_after_restart.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(lower_after_restart.diagnostic.code, std::string("lower_command_id"));
   CHECK_EQ(lower_after_restart.diagnostic.event_id, 4ULL);
 
   // Stale checkpoint invalid.
-  const ReplayResult stale = RunPolicy(
-      MakeRetryTrace({MakeStep(1, 10, "0", 10), MakeSave(2, 20, "0"), MakeStep(3, 30, "0", 11),
-                      MakeRestart(4, 40, "0")}),
-      Policy::kFixed);
+  const ReplayResult stale =
+      RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 10), MakeSave(2, 20, "0"),
+                                MakeStep(3, 30, "0", 11), MakeRestart(4, 40, "0")}),
+                Policy::kFixed);
   CHECK_EQ(stale.verdict, Verdict::kInvalidHistory);
   CHECK_EQ(stale.diagnostic.code, std::string("stale_checkpoint"));
 
@@ -376,12 +377,12 @@ void TestInterruptedWriteAndDropFaults() {
   CHECK_EQ(RunPolicy(drop_retry, Policy::kFaulty).verdict, Verdict::kClean);
 
   // Dropped SAVE leaves no checkpoint; dropped RESTART avoids dropping last_cmd_id.
-  CHECK_EQ(RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 42),
-                                     MakeSave(2, 20, "0", FaultKind::kDrop),
-                                     MakeRestart(3, 30, "0")}),
-                     Policy::kFaulty)
-               .verdict,
-           Verdict::kInvalidHistory);
+  CHECK_EQ(
+      RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 42), MakeSave(2, 20, "0", FaultKind::kDrop),
+                                MakeRestart(3, 30, "0")}),
+                Policy::kFaulty)
+          .verdict,
+      Verdict::kInvalidHistory);
   CHECK_EQ(RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", 42), MakeSave(2, 20, "0"),
                                      MakeRestart(3, 30, "0", FaultKind::kDrop),
                                      MakeStep(4, 40, "0", 42)}),
@@ -474,7 +475,8 @@ void TestShiftedIdsNoiseCompetingFailureAndEqualTick() {
   const ComparisonResult cmp_tied = CompareTrace(tied_valid, true, false);
   CHECK_EQ(cmp_tied.faulty_verdict, Verdict::kTargetReproduced);
   CHECK_EQ(cmp_tied.fixed_verdict, Verdict::kClean);
-  CHECK_TRUE(cmp_tied.first_divergence.has_value() && cmp_tied.first_divergence->event_id == 341ULL);
+  CHECK_TRUE(cmp_tied.first_divergence.has_value() &&
+             cmp_tied.first_divergence->event_id == 341ULL);
 
   const Trace tied_invalid = MakeRetryTrace({
       MakeStep(10, 100, "0", 42),
@@ -495,7 +497,8 @@ void TestCleanDivergenceGenerateDeterminismRoundTripAndLimits() {
   const ComparisonResult cmp_resync = CompareTrace(resync, true, false);
   CHECK_EQ(cmp_resync.faulty_verdict, Verdict::kClean);
   CHECK_EQ(cmp_resync.fixed_verdict, Verdict::kClean);
-  CHECK_TRUE(cmp_resync.first_divergence.has_value() && cmp_resync.first_divergence->event_id == 341ULL);
+  CHECK_TRUE(cmp_resync.first_divergence.has_value() &&
+             cmp_resync.first_divergence->event_id == 341ULL);
   CHECK_FALSE(cmp_resync.first_violation.has_value());
 
   // GenerateTrace determinism across calls.

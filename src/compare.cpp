@@ -86,8 +86,7 @@ void RunLockstepCompare(ComparisonResult& comp, const std::vector<Event>& sorted
     FramePolicySnapshot fixed_snap;
     const bool faulty_ran =
         faulty_machine.Step(ev, is_last, record_frames ? &faulty_snap : nullptr);
-    const bool fixed_ran =
-        fixed_machine.Step(ev, is_last, record_frames ? &fixed_snap : nullptr);
+    const bool fixed_ran = fixed_machine.Step(ev, is_last, record_frames ? &fixed_snap : nullptr);
 
     if (!faulty_ran && !fixed_ran) {
       break;
@@ -101,9 +100,9 @@ void RunLockstepCompare(ComparisonResult& comp, const std::vector<Event>& sorted
       if (!diff_keys.empty()) {
         is_div = true;
         if (!comp.first_divergence.has_value()) {
-          comp.first_divergence = DivergenceInfo{
-              ev.event_id, ev.tick, i,
-              "runtime state diverged on: " + JoinStrings(diff_keys, ", ")};
+          comp.first_divergence =
+              DivergenceInfo{ev.event_id, ev.tick, i,
+                             "runtime state diverged on: " + JoinStrings(diff_keys, ", ")};
         }
       }
     }
@@ -150,9 +149,8 @@ void RunLockstepCompare(ComparisonResult& comp, const std::vector<Event>& sorted
   comp.stale_release_event_id = faulty_machine.result().stale_release_event_id;
   comp.incumbent = faulty_machine.result().incumbent;
   comp.challenger = faulty_machine.result().challenger;
-  if (comp.faulty_verdict == Verdict::kInternalError) {
-    comp.diagnostic = faulty_machine.result().diagnostic;
-  } else if (comp.fixed_verdict == Verdict::kInternalError) {
+  if (comp.faulty_verdict != Verdict::kInternalError &&
+      comp.fixed_verdict == Verdict::kInternalError) {
     comp.diagnostic = fixed_machine.result().diagnostic;
   } else {
     comp.diagnostic = faulty_machine.result().diagnostic;

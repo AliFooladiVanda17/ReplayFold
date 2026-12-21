@@ -64,36 +64,43 @@ inline void RecordCheckResult(bool ok, const char* file, int line, const char* e
 }
 
 template <typename LhsT, typename RhsT>
-void CheckEqImpl(const LhsT& lhs, const RhsT& rhs, const char* file, int line,
-                 const char* lhs_expr, const char* rhs_expr) {
+void CheckEqImpl(const LhsT& lhs, const RhsT& rhs, const char* file, int line, const char* lhs_expr,
+                 const char* rhs_expr) {
   const bool ok = (lhs == rhs);
   if (ok) {
     ++g_checks_passed;
     return;
   }
   std::ostringstream detail;
-  detail << lhs_expr << " == " << FormatValue(lhs) << ", " << rhs_expr << " == " << FormatValue(rhs);
+  detail << lhs_expr << " == " << FormatValue(lhs) << ", " << rhs_expr
+         << " == " << FormatValue(rhs);
   RecordCheckResult(false, file, line, "CHECK_EQ failed", detail.str());
 }
 
 template <typename LhsT, typename RhsT>
-void CheckNeImpl(const LhsT& lhs, const RhsT& rhs, const char* file, int line,
-                 const char* lhs_expr, const char* rhs_expr) {
+void CheckNeImpl(const LhsT& lhs, const RhsT& rhs, const char* file, int line, const char* lhs_expr,
+                 const char* rhs_expr) {
   const bool ok = (lhs != rhs);
   if (ok) {
     ++g_checks_passed;
     return;
   }
   std::ostringstream detail;
-  detail << lhs_expr << " == " << FormatValue(lhs) << ", " << rhs_expr << " == " << FormatValue(rhs);
+  detail << lhs_expr << " == " << FormatValue(lhs) << ", " << rhs_expr
+         << " == " << FormatValue(rhs);
   RecordCheckResult(false, file, line, "CHECK_NE failed", detail.str());
 }
 
-#define CHECK(expr) ::replayfold::test::RecordCheckResult(static_cast<bool>(expr), __FILE__, __LINE__, #expr)
+#define CHECK(expr) \
+  ::replayfold::test::RecordCheckResult(static_cast<bool>(expr), __FILE__, __LINE__, #expr)
 #define CHECK_TRUE(expr) CHECK(expr)
-#define CHECK_FALSE(expr) ::replayfold::test::RecordCheckResult(!static_cast<bool>(expr), __FILE__, __LINE__, "!(" #expr ")")
-#define CHECK_EQ(lhs, rhs) ::replayfold::test::CheckEqImpl((lhs), (rhs), __FILE__, __LINE__, #lhs, #rhs)
-#define CHECK_NE(lhs, rhs) ::replayfold::test::CheckNeImpl((lhs), (rhs), __FILE__, __LINE__, #lhs, #rhs)
+#define CHECK_FALSE(expr)                                                             \
+  ::replayfold::test::RecordCheckResult(!static_cast<bool>(expr), __FILE__, __LINE__, \
+                                        "!(" #expr ")")
+#define CHECK_EQ(lhs, rhs) \
+  ::replayfold::test::CheckEqImpl((lhs), (rhs), __FILE__, __LINE__, #lhs, #rhs)
+#define CHECK_NE(lhs, rhs) \
+  ::replayfold::test::CheckNeImpl((lhs), (rhs), __FILE__, __LINE__, #lhs, #rhs)
 
 inline void RunTest(std::string_view name, const std::function<void()>& fn) {
   g_current_test_failures = 0;
@@ -125,7 +132,7 @@ inline int SummarizeAndExitCode(std::string_view suite_name) {
 }
 
 class ScopedTempDir {
- public:
+public:
   explicit ScopedTempDir(std::string_view prefix) {
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
     static std::uint64_t counter = 0;
@@ -144,9 +151,11 @@ class ScopedTempDir {
     std::filesystem::remove_all(path_, ec);
   }
 
-  [[nodiscard]] const std::filesystem::path& path() const noexcept { return path_; }
+  [[nodiscard]] const std::filesystem::path& path() const noexcept {
+    return path_;
+  }
 
- private:
+private:
   std::filesystem::path path_;
 };
 

@@ -30,12 +30,12 @@ struct DivergenceInfo {
 };
 
 struct FramePolicySnapshot {
-  std::string status;             // running | halted_after_violation | invalid_event | clean_end
-  std::string outcome;            // model-specific transition outcome label
-  std::string observer_violation; // empty when valid/clean
-  std::string observer_reason;    // diagnostic explanation when invalid/violated
+  std::string status;              // running | halted_after_violation | invalid_event | clean_end
+  std::string outcome;             // model-specific transition outcome label
+  std::string observer_violation;  // empty when valid/clean
+  std::string observer_reason;     // diagnostic explanation when invalid/violated
   std::vector<std::string> state_diff_keys;
-  std::string state_json;         // pre-serialized RFC 8259 JSON object
+  std::string state_json;  // pre-serialized RFC 8259 JSON object
 };
 
 struct ComparisonFrame {

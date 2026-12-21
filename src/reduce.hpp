@@ -331,7 +331,7 @@ inline SanitizedDependencyHint SanitizeDependencyHint(const DependencyHint& raw,
 }
 
 class DeterministicDisjointSet {
- public:
+public:
   explicit DeterministicDisjointSet(std::size_t count) : parent_(count, 0U) {
     for (std::size_t idx = 0U; idx < count; ++idx) {
       parent_[idx] = idx;
@@ -364,7 +364,7 @@ class DeterministicDisjointSet {
     }
   }
 
- private:
+private:
   std::vector<std::size_t> parent_;
 };
 
@@ -374,9 +374,9 @@ struct CompactGraph {
   std::vector<std::size_t> targets;
 };
 
-inline CompactGraph BuildCompactGraph(
-    std::size_t node_count, const std::vector<std::pair<std::size_t, std::size_t>>& edges,
-    bool reverse_edges) {
+inline CompactGraph BuildCompactGraph(std::size_t node_count,
+                                      const std::vector<std::pair<std::size_t, std::size_t>>& edges,
+                                      bool reverse_edges) {
   CompactGraph graph;
   graph.offsets.assign(node_count + 1U, 0U);
   for (const auto& edge : edges) {
@@ -397,7 +397,7 @@ inline CompactGraph BuildCompactGraph(
 }
 
 class ExactSetDedup {
- public:
+public:
   [[nodiscard]] bool ContainsOrInsert(const std::vector<std::size_t>& sorted_items) {
     for (const std::vector<std::size_t>& existing : sets_) {
       if (existing == sorted_items) {
@@ -412,7 +412,7 @@ class ExactSetDedup {
     return false;
   }
 
- private:
+private:
   std::vector<std::vector<std::size_t>> sets_;
   std::size_t total_indices_ = 0U;
 };
@@ -472,7 +472,7 @@ inline std::vector<std::size_t> MergeDisjointSorted(const std::vector<std::size_
 // Detection is sound (never false-positive) but not exhaustive past the cap or
 // across unevaluated subsequences.
 class NonMonotonicityTracker {
- public:
+public:
   explicit NonMonotonicityTracker(std::size_t input_size)
       : rejected_single_removal_(input_size, 0U) {}
 
@@ -509,7 +509,7 @@ class NonMonotonicityTracker {
     return false;
   }
 
- private:
+private:
   std::vector<std::uint8_t> rejected_single_removal_;
   std::vector<std::vector<std::size_t>> rejected_multi_removals_;
   std::size_t tracked_indices_ = 0U;
@@ -562,13 +562,9 @@ namespace detail {
 template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
           typename IdFn, typename DependencyFn>
 ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
-    const std::vector<ItemT>& input,
-    const FailureKeyT& baseline_target,
-    const PredicateResult<FailureKeyT>* preverified_baseline,
-    PredicateFn&& predicate,
-    KeyToJsonFn&& key_to_json,
-    IdFn&& id_of,
-    [[maybe_unused]] DependencyFn&& dependency_provider,
+    const std::vector<ItemT>& input, const FailureKeyT& baseline_target,
+    const PredicateResult<FailureKeyT>* preverified_baseline, PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json, IdFn&& id_of, [[maybe_unused]] DependencyFn&& dependency_provider,
     const ReduceOptions& options) {
   ReductionResult<ItemT, FailureKeyT> result;
   result.strategy = options.strategy;
@@ -612,10 +608,10 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     return result;
   };
 
-  const auto record_evaluation = [&](const PredicateResult<FailureKeyT>& pred,
-                                     std::size_t candidate_size, std::string_view phase,
-                                     const std::vector<std::size_t>& trial_drop)
-      -> detail::EvalOutcome {
+  const auto record_evaluation =
+      [&](const PredicateResult<FailureKeyT>& pred, std::size_t candidate_size,
+          std::string_view phase,
+          const std::vector<std::size_t>& trial_drop) -> detail::EvalOutcome {
     detail::EvalOutcome eval;
     ++result.evaluations_used;
 
@@ -624,9 +620,8 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     }
 
     const bool key_present = pred.failure_key.has_value();
-    const bool matches_target =
-        (pred.status == Verdict::kTargetReproduced) && key_present &&
-        (*pred.failure_key == baseline_target);
+    const bool matches_target = (pred.status == Verdict::kTargetReproduced) && key_present &&
+                                (*pred.failure_key == baseline_target);
 
     eval.recorded_verdict = pred.status;
     if (pred.status == Verdict::kTargetReproduced && key_present && !matches_target) {
@@ -660,8 +655,7 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
         if (removed_from_input.empty() && trial_drop.size() == 1U) {
           tracker.RecordRejectedSingle(trial_drop[0]);
         } else if (tracker.CanRecordMulti(removed_from_input.size() + trial_drop.size())) {
-          tracker.RecordRejectedMulti(
-              detail::MergeDisjointSorted(removed_from_input, trial_drop));
+          tracker.RecordRejectedMulti(detail::MergeDisjointSorted(removed_from_input, trial_drop));
         }
       }
     }
@@ -763,8 +757,7 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
     if (options.max_evaluations.has_value() && *options.max_evaluations == 0U) {
       return finalize_partial(ReductionOutcome::kBudgetExhausted);
     }
-    baseline_eval =
-        record_evaluation(*preverified_baseline, input.size(), "baseline", empty_drop);
+    baseline_eval = record_evaluation(*preverified_baseline, input.size(), "baseline", empty_drop);
   } else {
     baseline_eval = evaluate(input, "baseline", empty_drop);
   }
@@ -1041,8 +1034,7 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
         while (block_end > 0U) {
           const std::size_t block_len = std::min(chunk_size, block_end);
           const std::size_t block_start = block_end - block_len;
-          const bool skip_full_drop =
-              (block_start == 0U && block_end == current_indices.size());
+          const bool skip_full_drop = (block_start == 0U && block_end == current_indices.size());
           const bool skip_pair_tail = (chunk_size == 2U && block_len < 2U);
           if (!skip_full_drop && !skip_pair_tail) {
             candidate_buffer.clear();
@@ -1151,9 +1143,9 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
 
       // Applies a strictly sorted list of active original indices to drop.
       // Returns `{accepted, abort_outcome}`.
-      const auto try_drop_sorted =
-          [&](const std::vector<std::size_t>& drop_sorted, std::string_view phase,
-              bool& accepted_out) -> std::optional<ReductionOutcome> {
+      const auto try_drop_sorted = [&](const std::vector<std::size_t>& drop_sorted,
+                                       std::string_view phase,
+                                       bool& accepted_out) -> std::optional<ReductionOutcome> {
         accepted_out = false;
         if (drop_sorted.empty() || drop_sorted.size() >= current_indices.size()) {
           return std::nullopt;
@@ -1462,8 +1454,7 @@ template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename K
 ReductionResult<ItemT, FailureKeyT> ReduceSequence(const std::vector<ItemT>& input,
                                                    const FailureKeyT& baseline_target,
                                                    PredicateFn&& predicate,
-                                                   KeyToJsonFn&& key_to_json,
-                                                   IdFn&& id_of,
+                                                   KeyToJsonFn&& key_to_json, IdFn&& id_of,
                                                    const ReduceOptions& options = {}) {
   return detail::ReduceSequenceImpl(
       input, baseline_target, static_cast<const PredicateResult<FailureKeyT>*>(nullptr),
@@ -1476,17 +1467,12 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequence(const std::vector<ItemT>& inp
 template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
           typename IdFn>
 ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaseline(
-    const std::vector<ItemT>& input,
-    const FailureKeyT& baseline_target,
-    const PredicateResult<FailureKeyT>& preverified_baseline,
-    PredicateFn&& predicate,
-    KeyToJsonFn&& key_to_json,
-    IdFn&& id_of,
-    const ReduceOptions& options = {}) {
-  return detail::ReduceSequenceImpl(input, baseline_target, &preverified_baseline,
-                                    std::forward<PredicateFn>(predicate),
-                                    std::forward<KeyToJsonFn>(key_to_json),
-                                    std::forward<IdFn>(id_of), nullptr, options);
+    const std::vector<ItemT>& input, const FailureKeyT& baseline_target,
+    const PredicateResult<FailureKeyT>& preverified_baseline, PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json, IdFn&& id_of, const ReduceOptions& options = {}) {
+  return detail::ReduceSequenceImpl(
+      input, baseline_target, &preverified_baseline, std::forward<PredicateFn>(predicate),
+      std::forward<KeyToJsonFn>(key_to_json), std::forward<IdFn>(id_of), nullptr, options);
 }
 
 // Invokes `dependency_provider(input, baseline_target)` once after the baseline
@@ -1495,12 +1481,8 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaseline(
 template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
           typename IdFn, typename DependencyFn>
 ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithDependencies(
-    const std::vector<ItemT>& input,
-    const FailureKeyT& baseline_target,
-    PredicateFn&& predicate,
-    KeyToJsonFn&& key_to_json,
-    IdFn&& id_of,
-    DependencyFn&& dependency_provider,
+    const std::vector<ItemT>& input, const FailureKeyT& baseline_target, PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json, IdFn&& id_of, DependencyFn&& dependency_provider,
     const ReduceOptions& options = DefaultDependencyReduceOptions()) {
   return detail::ReduceSequenceImpl(
       input, baseline_target, static_cast<const PredicateResult<FailureKeyT>*>(nullptr),
@@ -1512,13 +1494,9 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithDependencies(
 template <typename ItemT, typename FailureKeyT, typename PredicateFn, typename KeyToJsonFn,
           typename IdFn, typename DependencyFn>
 ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaselineAndDependencies(
-    const std::vector<ItemT>& input,
-    const FailureKeyT& baseline_target,
-    const PredicateResult<FailureKeyT>& preverified_baseline,
-    PredicateFn&& predicate,
-    KeyToJsonFn&& key_to_json,
-    IdFn&& id_of,
-    DependencyFn&& dependency_provider,
+    const std::vector<ItemT>& input, const FailureKeyT& baseline_target,
+    const PredicateResult<FailureKeyT>& preverified_baseline, PredicateFn&& predicate,
+    KeyToJsonFn&& key_to_json, IdFn&& id_of, DependencyFn&& dependency_provider,
     const ReduceOptions& options = DefaultDependencyReduceOptions()) {
   return detail::ReduceSequenceImpl(
       input, baseline_target, &preverified_baseline, std::forward<PredicateFn>(predicate),
@@ -1528,8 +1506,7 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceWithBaselineAndDependencies(
 
 template <typename ItemT, typename FailureKeyT, typename KeyToJsonFn, typename IdFn>
 std::string SerializeVerificationJson(const ReductionResult<ItemT, FailureKeyT>& result,
-                                      KeyToJsonFn&& key_to_json,
-                                      IdFn&& id_of) {
+                                      KeyToJsonFn&& key_to_json, IdFn&& id_of) {
   std::string out;
   out.reserve(512U + result.reduced_items.size() * 16U +
               result.single_deletion_checks.size() * 96U + result.trials.size() * 96U);
@@ -1576,8 +1553,8 @@ std::string SerializeVerificationJson(const ReductionResult<ItemT, FailureKeyT>&
     if (idx > 0U) {
       out.push_back(',');
     }
-    detail::AppendJsonIdString(
-        out, static_cast<EventId>(std::invoke(id_of, result.reduced_items[idx])));
+    detail::AppendJsonIdString(out,
+                               static_cast<EventId>(std::invoke(id_of, result.reduced_items[idx])));
   }
   out.push_back(']');
 

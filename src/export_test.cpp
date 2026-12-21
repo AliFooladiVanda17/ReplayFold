@@ -203,9 +203,9 @@ Verdict ExportRegressionBundle(const Trace& trace, const std::filesystem::path& 
 
   std::error_code ec;
   if (std::filesystem::exists(out_dir, ec) && !std::filesystem::is_directory(out_dir, ec)) {
-    error = Diagnostic{"output_not_directory",
-                       "output path exists and is not a directory: " + PathToUtf8(out_dir), 0U,
-                       0U, 0U};
+    error =
+        Diagnostic{"output_not_directory",
+                   "output path exists and is not a directory: " + PathToUtf8(out_dir), 0U, 0U, 0U};
     return Verdict::kMalformedInput;
   }
 
@@ -217,10 +217,10 @@ Verdict ExportRegressionBundle(const Trace& trace, const std::filesystem::path& 
     for (const auto& candidate : {trace_path, manifest_path, test_path}) {
       const auto sym_status = std::filesystem::symlink_status(candidate, ec);
       if (!ec && std::filesystem::exists(sym_status)) {
-        error = Diagnostic{"output_exists",
-                           "output file already exists (use --force to overwrite): " +
-                               PathToUtf8(candidate),
-                           0U, 0U, 0U};
+        error = Diagnostic{
+            "output_exists",
+            "output file already exists (use --force to overwrite): " + PathToUtf8(candidate), 0U,
+            0U, 0U};
         return Verdict::kMalformedInput;
       }
     }
@@ -228,10 +228,10 @@ Verdict ExportRegressionBundle(const Trace& trace, const std::filesystem::path& 
 
   std::filesystem::create_directories(out_dir, ec);
   if (ec) {
-    error = Diagnostic{"mkdir_failed",
-                       "failed to create output directory '" + PathToUtf8(out_dir) +
-                           "': " + ec.message(),
-                       0U, 0U, 0U};
+    error = Diagnostic{
+        "mkdir_failed",
+        "failed to create output directory '" + PathToUtf8(out_dir) + "': " + ec.message(), 0U, 0U,
+        0U};
     return Verdict::kInternalError;
   }
 

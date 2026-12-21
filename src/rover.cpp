@@ -101,9 +101,8 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
   if (obs_it == observer_.end()) {
     if (observer_.size() >= options_.max_actors) {
       result_.verdict = Verdict::kResourceExhaustion;
-      result_.diagnostic = Diagnostic{"max_actors_exceeded",
-                                      "trace exceeds configured max_actors limit", 0U, 0U,
-                                      ev.event_id};
+      result_.diagnostic = Diagnostic{
+          "max_actors_exceeded", "trace exceeds configured max_actors limit", 0U, 0U, ev.event_id};
       stopped_ = true;
       return false;
     }
@@ -146,10 +145,9 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
         }
         if (obs.last_cmd_id.has_value() && ev.command_id < *obs.last_cmd_id) {
           result_.verdict = Verdict::kInvalidHistory;
-          result_.diagnostic =
-              Diagnostic{"lower_command_id",
-                         "STEP command_id is lower than last delivered command_id", 0U, 0U,
-                         ev.event_id};
+          result_.diagnostic = Diagnostic{"lower_command_id",
+                                          "STEP command_id is lower than last delivered command_id",
+                                          0U, 0U, ev.event_id};
           if (out_snapshot != nullptr) {
             snap.status = "invalid_event";
             snap.outcome = "invalid";
@@ -204,9 +202,9 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
               key.command_id = ev.command_id;
               result_.failure_key = std::move(key);
               result_.verdict = Verdict::kTargetReproduced;
-              result_.diagnostic = Diagnostic{"duplicate_command_moved",
-                                              "duplicate command_id moved rover again", 0U, 0U,
-                                              ev.event_id};
+              result_.diagnostic =
+                  Diagnostic{"duplicate_command_moved", "duplicate command_id moved rover again",
+                             0U, 0U, ev.event_id};
             }
             if (!options_.validate_full_history) {
               if (out_snapshot != nullptr) {
@@ -262,8 +260,8 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
         if (!obs.has_checkpoint) {
           result_.verdict = Verdict::kInvalidHistory;
           result_.diagnostic =
-              Diagnostic{"restart_without_checkpoint",
-                         "RESTART occurred before any completed SAVE", 0U, 0U, ev.event_id};
+              Diagnostic{"restart_without_checkpoint", "RESTART occurred before any completed SAVE",
+                         0U, 0U, ev.event_id};
           if (out_snapshot != nullptr) {
             snap.status = "invalid_event";
             snap.outcome = "invalid";
@@ -275,10 +273,9 @@ bool RetryMachine::Step(const Event& ev, bool is_last, FramePolicySnapshot* out_
         }
         if (!obs.checkpoint_fresh) {
           result_.verdict = Verdict::kInvalidHistory;
-          result_.diagnostic =
-              Diagnostic{"stale_checkpoint",
-                         "RESTART occurred after a new STEP invalidated the checkpoint", 0U, 0U,
-                         ev.event_id};
+          result_.diagnostic = Diagnostic{
+              "stale_checkpoint", "RESTART occurred after a new STEP invalidated the checkpoint",
+              0U, 0U, ev.event_id};
           if (out_snapshot != nullptr) {
             snap.status = "invalid_event";
             snap.outcome = "invalid";

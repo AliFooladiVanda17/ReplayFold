@@ -48,7 +48,7 @@ void AppendCodepointUtf8(std::uint32_t cp, std::string& out) {
 }
 
 class StrictJsonParser {
- public:
+public:
   StrictJsonParser(std::string_view input, const Limits& limits, std::size_t base_line)
       : input_(input), limits_(limits), line_(base_line) {}
 
@@ -88,7 +88,7 @@ class StrictJsonParser {
     return ok;
   }
 
- private:
+private:
   std::string_view input_;
   const Limits& limits_;
   std::size_t pos_ = 0;
@@ -286,8 +286,8 @@ class StrictJsonParser {
             if (cp >= 0xD800U && cp <= 0xDBFFU) {
               if (pos_ + 2U > input_.size() || input_[pos_] != '\\' || input_[pos_ + 1U] != 'u') {
                 return SetError(Verdict::kMalformedInput, "lone_surrogate",
-                                "high surrogate must be followed by low surrogate \\uXXXX",
-                                ch_line, ch_col);
+                                "high surrogate must be followed by low surrogate \\uXXXX", ch_line,
+                                ch_col);
               }
               const std::size_t lo_line = line_;
               const std::size_t lo_col = col_;
@@ -321,8 +321,8 @@ class StrictJsonParser {
       }
     }
 
-    return SetError(Verdict::kMalformedInput, "unterminated_string",
-                    "unterminated JSON string", start_line, start_col);
+    return SetError(Verdict::kMalformedInput, "unterminated_string", "unterminated JSON string",
+                    start_line, start_col);
   }
 
   bool ParseNumber(JsonValue& out) {
@@ -337,8 +337,8 @@ class StrictJsonParser {
       is_negative = true;
       Advance();
       if (pos_ >= input_.size()) {
-        return SetError(Verdict::kMalformedInput, "invalid_number",
-                        "expected digit after '-'", start_line, start_col);
+        return SetError(Verdict::kMalformedInput, "invalid_number", "expected digit after '-'",
+                        start_line, start_col);
       }
     }
 
@@ -354,8 +354,8 @@ class StrictJsonParser {
         Advance();
       }
     } else {
-      return SetError(Verdict::kMalformedInput, "invalid_number", "invalid JSON number",
-                      start_line, start_col);
+      return SetError(Verdict::kMalformedInput, "invalid_number", "invalid JSON number", start_line,
+                      start_col);
     }
 
     if (pos_ < input_.size() && Peek() == '.') {
@@ -377,8 +377,8 @@ class StrictJsonParser {
         Advance();
       }
       if (pos_ >= input_.size() || !IsAsciiDigit(Peek())) {
-        return SetError(Verdict::kMalformedInput, "invalid_number",
-                        "expected digit in exponent", line_, col_);
+        return SetError(Verdict::kMalformedInput, "invalid_number", "expected digit in exponent",
+                        line_, col_);
       }
       while (pos_ < input_.size() && IsAsciiDigit(Peek())) {
         Advance();
@@ -438,12 +438,12 @@ class StrictJsonParser {
     for (;;) {
       SkipWhitespace();
       if (pos_ >= input_.size()) {
-        return SetError(Verdict::kMalformedInput, "unterminated_array",
-                        "unterminated JSON array", start_line, start_col);
+        return SetError(Verdict::kMalformedInput, "unterminated_array", "unterminated JSON array",
+                        start_line, start_col);
       }
       if (Peek() == ']') {
-        return SetError(Verdict::kMalformedInput, "trailing_comma",
-                        "trailing comma in JSON array", line_, col_);
+        return SetError(Verdict::kMalformedInput, "trailing_comma", "trailing comma in JSON array",
+                        line_, col_);
       }
       JsonValue elem;
       if (!ParseValue(elem)) {
@@ -452,8 +452,8 @@ class StrictJsonParser {
       arr.push_back(std::move(elem));
       SkipWhitespace();
       if (pos_ >= input_.size()) {
-        return SetError(Verdict::kMalformedInput, "unterminated_array",
-                        "unterminated JSON array", start_line, start_col);
+        return SetError(Verdict::kMalformedInput, "unterminated_array", "unterminated JSON array",
+                        start_line, start_col);
       }
       if (Peek() == ',') {
         Advance();
@@ -494,12 +494,12 @@ class StrictJsonParser {
     for (;;) {
       SkipWhitespace();
       if (pos_ >= input_.size()) {
-        return SetError(Verdict::kMalformedInput, "unterminated_object",
-                        "unterminated JSON object", start_line, start_col);
+        return SetError(Verdict::kMalformedInput, "unterminated_object", "unterminated JSON object",
+                        start_line, start_col);
       }
       if (Peek() == '}') {
-        return SetError(Verdict::kMalformedInput, "trailing_comma",
-                        "trailing comma in JSON object", line_, col_);
+        return SetError(Verdict::kMalformedInput, "trailing_comma", "trailing comma in JSON object",
+                        line_, col_);
       }
       if (Peek() != '"') {
         return SetError(Verdict::kMalformedInput, "expected_key",
@@ -537,8 +537,8 @@ class StrictJsonParser {
 
       SkipWhitespace();
       if (pos_ >= input_.size()) {
-        return SetError(Verdict::kMalformedInput, "unterminated_object",
-                        "unterminated JSON object", start_line, start_col);
+        return SetError(Verdict::kMalformedInput, "unterminated_object", "unterminated JSON object",
+                        start_line, start_col);
       }
       if (Peek() == ',') {
         Advance();

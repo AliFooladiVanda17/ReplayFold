@@ -42,10 +42,10 @@ struct Event {
   std::optional<VirtualTick> emit_tick;
   std::string actor;
   Action action = Action::kStep;
-  CommandId command_id = 0;             // STEP
-  std::string bay;                      // REQUEST, RELEASE
-  ReservationId reservation_id = 0;     // REQUEST, RELEASE
-  std::optional<EventId> causal_ref;    // REDELIVER
+  CommandId command_id = 0;           // STEP
+  std::string bay;                    // REQUEST, RELEASE
+  ReservationId reservation_id = 0;   // REQUEST, RELEASE
+  std::optional<EventId> causal_ref;  // REDELIVER
   FaultKind fault = FaultKind::kNone;
 
   bool operator==(const Event&) const = default;

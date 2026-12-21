@@ -53,22 +53,36 @@ using RetryActorMap = std::map<std::string, RoverRuntimeState>;
 //   fixed restores {pos, last_cmd_id}; faulty restores pos and clears rt.last_cmd_id.
 //   Observer preserves last_cmd_id, expected_pos, has_checkpoint, checkpoint_fresh.
 class RetryMachine {
- public:
+public:
   explicit RetryMachine(const ReplayOptions& options);
 
   // Advances one event. Returns false once the machine has halted/stopped.
   bool Step(const Event& ev, bool is_last, FramePolicySnapshot* out_snapshot);
 
   [[nodiscard]] std::string BuildStateJson() const;
-  [[nodiscard]] RetryMachine Snapshot() const { return *this; }
-  [[nodiscard]] bool IsHalted() const noexcept { return stopped_; }
-  [[nodiscard]] bool stopped() const noexcept { return stopped_; }
-  [[nodiscard]] bool internal_error() const noexcept { return internal_error_; }
-  [[nodiscard]] const ReplayResult& result() const noexcept { return result_; }
-  [[nodiscard]] ReplayResult& mutable_result() noexcept { return result_; }
-  [[nodiscard]] const RetryActorMap& runtime() const noexcept { return runtime_; }
+  [[nodiscard]] RetryMachine Snapshot() const {
+    return *this;
+  }
+  [[nodiscard]] bool IsHalted() const noexcept {
+    return stopped_;
+  }
+  [[nodiscard]] bool stopped() const noexcept {
+    return stopped_;
+  }
+  [[nodiscard]] bool internal_error() const noexcept {
+    return internal_error_;
+  }
+  [[nodiscard]] const ReplayResult& result() const noexcept {
+    return result_;
+  }
+  [[nodiscard]] ReplayResult& mutable_result() noexcept {
+    return result_;
+  }
+  [[nodiscard]] const RetryActorMap& runtime() const noexcept {
+    return runtime_;
+  }
 
- private:
+private:
   ReplayOptions options_;
   RetryActorMap runtime_;
   std::map<std::string, RoverObserverState> observer_;
