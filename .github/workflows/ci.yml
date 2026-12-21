@@ -40,6 +40,8 @@ jobs:
         env:
           REPLAYFOLD_BIN: build/linux-gcc-release/replayfold
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Check reproducible docs/index.html drift
+        run: python3 tools/report.py --cli build/linux-gcc-release/replayfold --out docs/index.html --check-drift
 
   linux-clang-sanitizers:
     name: Linux Clang (ASan + UBSan)
@@ -60,12 +62,12 @@ jobs:
           cmake --preset linux-clang-asan
           cmake --build --preset linux-clang-asan
           ctest --preset linux-clang-asan
-      - name: Run Python CLI suite under sanitizers
+      - name: Run Python oracle, CLI, report, and AI adapter suites under sanitizers
         env:
           REPLAYFOLD_BIN: build/linux-clang-asan/replayfold
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: python3 -m unittest discover -s tests -p "test_cli.py" -v
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
 
   windows-msvc:
     name: Windows MSVC (Debug & Release)
@@ -104,8 +106,12 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation and JS syntax
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tools/report.py tools/ai_adapter.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
           node --check web/viewer.js
+      - name: Check C++ formatting (clang-format)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
+          clang-format --dry-run --Werror include/replayfold/*.hpp src/*.hpp src/*.cpp tests/*.hpp tests/*.cpp
       - name: Validate checked-in JSON schemas parse cleanly
         run: |
           python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"
