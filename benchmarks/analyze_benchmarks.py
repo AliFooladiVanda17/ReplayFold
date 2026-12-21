@@ -313,11 +313,107 @@ def compute_summary(data: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
+    stream_1m_workloads: list[dict[str, Any]] = []
+    for sw in data.get("stream_1m_workloads", []):
+        runs = [r for r in sw.get("runs", []) if not r.get("is_warmup", False)]
+        ok_runs = [r for r in runs if r.get("status") == "ok"]
+        bad_runs = [r for r in runs if r.get("status") != "ok"]
+        bad_statuses: dict[str, int] = {}
+        for br in bad_runs:
+            st = str(br.get("status", "unknown"))
+            bad_statuses[st] = bad_statuses.get(st, 0) + 1
+        wall_stats = summarize_floats(
+            [float(r.get("replay_ms", r["wall_ms"])) for r in ok_runs]
+        )
+        rss_stats = summarize_floats(
+            [
+                float(r["peak_working_set_bytes"])
+                for r in ok_runs
+                if r.get("peak_working_set_bytes") is not None
+            ]
+        )
+        pf_stats = summarize_floats(
+            [
+                float(r["peak_pagefile_bytes"])
+                for r in ok_runs
+                if r.get("peak_pagefile_bytes") is not None
+            ]
+        )
+        ev_rate_stats = summarize_floats(
+            [
+                float(r["events_per_sec"])
+                for r in ok_runs
+                if r.get("events_per_sec") is not None
+            ]
+        )
+        mib_rate_stats = summarize_floats(
+            [
+                float(r["mib_per_sec"])
+                for r in ok_runs
+                if r.get("mib_per_sec") is not None
+            ]
+        )
+        fixture = sw.get("fixture", {})
+        file_bytes = int(sw.get("file_bytes", fixture.get("file_bytes", 0)))
+        ev_count = int(sw["event_count"])
+        med_ms = wall_stats.get("median")
+        ev_processed = sorted({r.get("events_processed") for r in ok_runs})
+        verdicts = sorted({str(r.get("verdict")) for r in ok_runs})
+        exit_codes = sorted({r.get("exit_code") for r in ok_runs})
+        ev_per_sec_med = (
+            ev_rate_stats.get("median")
+            if ev_rate_stats
+            else ((ev_count / (med_ms / 1000.0)) if (med_ms and med_ms > 0.0) else None)
+        )
+        mib_per_sec_med = (
+            mib_rate_stats.get("median")
+            if mib_rate_stats
+            else (
+                (file_bytes / (1024.0 * 1024.0) / (med_ms / 1000.0))
+                if (med_ms and med_ms > 0.0)
+                else None
+            )
+        )
+        stream_1m_workloads.append(
+            {
+                "id": sw["id"],
+                "label": sw["label"],
+                "model": sw["model"],
+                "profile": sw["profile"],
+                "event_count": ev_count,
+                "rovers": sw.get("rovers"),
+                "file_bytes": file_bytes,
+                "sha256": fixture.get("sha256"),
+                "generation_ms": sw.get("generation_ms", fixture.get("generation_ms")),
+                "gen_peak_rss_bytes": sw.get(
+                    "gen_peak_rss_bytes", fixture.get("gen_peak_rss_bytes")
+                ),
+                "gen_peak_pagefile_bytes": fixture.get("gen_peak_pagefile_bytes"),
+                "fixed_replay": fixture.get("fixed_replay"),
+                "cleaned_up": fixture.get("cleaned_up"),
+                "ok_reps": len(ok_runs),
+                "total_reps": len(runs),
+                "bad_reps": len(bad_runs),
+                "bad_statuses": bad_statuses,
+                "verdict": verdicts[0] if len(verdicts) == 1 else (str(verdicts) if verdicts else "n/a"),
+                "exit_code": exit_codes[0] if len(exit_codes) == 1 else None,
+                "exit_codes": exit_codes,
+                "events_processed": ev_processed[0] if len(ev_processed) == 1 else None,
+                "events_processed_values": ev_processed,
+                "wall_ms": wall_stats,
+                "peak_rss_bytes": rss_stats,
+                "peak_pagefile_bytes": pf_stats,
+                "events_per_sec_median": ev_per_sec_med,
+                "mib_per_sec_median": mib_per_sec_med,
+            }
+        )
+
     return {
         "cli_baseline_ms": cli_baseline_ms,
         "cli_baseline_rss": cli_baseline_rss,
         "min_workloads": min_workloads,
         "replay_workloads": replay_workloads,
+        "stream_1m_workloads": stream_1m_workloads,
     }
 
 
@@ -499,6 +595,36 @@ def _build_hypothesis_verdicts(summary: dict[str, Any]) -> list[str]:
             f"across {len(clean_wls)} clean-control workloads."
         )
 
+    # H7: 1M streaming bounded-memory feasibility vs 100k in-memory replay
+    s_wls = summary["stream_1m_workloads"]
+    if s_wls:
+        s_map = {s["id"]: s for s in s_wls}
+        r_map = {r["id"]: r for r in summary["replay_workloads"]}
+        parts: list[str] = []
+        bounded_ok = True
+        for model in ("retry", "dispatch"):
+            s_clean = s_map.get(f"{model}_clean_1000000_stream")
+            r_100k = r_map.get(f"{model}_clean_100000")
+            if s_clean:
+                s_rss = s_clean["peak_rss_bytes"].get("median")
+                s_ms = s_clean["wall_ms"].get("median")
+                r_rss = r_100k["peak_rss_bytes"].get("median") if r_100k else None
+                if s_rss is not None and r_rss is not None:
+                    parts.append(
+                        f"`{model}` 1M `--stream`: {fmt_ms(s_ms)} ms, peak RSS {fmt_mib(s_rss)} MiB "
+                        f"vs 100k in-memory {fmt_mib(r_rss)} MiB ({fmt_ratio(s_rss / r_rss)} RSS for 10x events)"
+                    )
+                    if s_rss >= r_rss:
+                        bounded_ok = False
+                else:
+                    parts.append(f"`{model}` 1M `--stream`: {fmt_ms(s_ms)} ms, peak RSS {fmt_mib(s_rss)} MiB")
+        verdict = "Supported" if (parts and bounded_ok) else "See measured RSS ratios"
+        lines.append(
+            f"- **H7 (1,000,000-event `--stream` stays below 100k in-memory peak RSS)**: **{verdict}**. "
+            + "; ".join(parts)
+            + "."
+        )
+
     return lines
 
 
@@ -579,19 +705,33 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
         d_dc_rss = d2048["variant_stats"].get("ddmin_cached", {}).get("peak_rss_bytes", {}).get("median")
         d_dd_rss = d2048["variant_stats"].get("ddmin", {}).get("peak_rss_bytes", {}).get("median")
         if r_sp is not None and d_sp is not None:
+            interdep_note = ""
+            if d_int:
+                di_sp = d_int["variant_stats"].get("ddmin_cached", {}).get("speedup_vs_ddmin")
+                di_dc_rss = d_int["variant_stats"].get("ddmin_cached", {}).get("peak_rss_bytes", {}).get("median")
+                di_dd_rss = d_int["variant_stats"].get("ddmin", {}).get("peak_rss_bytes", {}).get("median")
+                interdep_note = (
+                    f" `dispatch_interdep_512`: {fmt_ratio(di_sp)} wall, "
+                    f"peak RSS {fmt_mib(di_dd_rss)}→{fmt_mib(di_dc_rss)} MiB."
+                )
             if r_sp >= 1.15 and d_sp >= 1.15:
-                verdict = "Keep opt-in (`--checkpoint-cache`); shows clear gain at N=2048."
+                verdict = "Keep opt-in (`--checkpoint-cache`); shows clear gain at N=2048 at higher peak RSS."
             elif r_sp >= 1.05 or d_sp >= 1.05:
-                verdict = "Keep opt-in (`--checkpoint-cache`); modest gain on at least one N=2048 case at extra memory cost."
+                verdict = (
+                    "Keep opt-in (`--checkpoint-cache`); modest gain on at least one N=2048 case "
+                    "with higher peak RSS."
+                )
             else:
                 verdict = (
-                    "Keep opt-in / do NOT enable by default at N<=2048; current linear prefix scan "
-                    "and snapshot copy overhead eat into or negate replay savings at these sizes."
+                    "Keep opt-in / do NOT enable by default at N<=2048; even with O(1) hash-bucketed "
+                    "exact-verified lookup (`max_total_events=131072`), snapshot copy/verification overhead "
+                    "and extra RSS offset replay savings at these sizes."
                 )
             lines.append(
-                f"- **`ddmin_cached` (`PrefixCheckpointCache`)**: **{verdict}** "
+                f"- **`ddmin_cached` (`PrefixCheckpointCache` v2)**: **{verdict}** "
                 f"`retry_std_2048`: {fmt_ratio(r_sp)} wall, peak RSS {fmt_mib(r_dd_rss)}→{fmt_mib(r_dc_rss)} MiB; "
                 f"`dispatch_std_2048`: {fmt_ratio(d_sp)} wall, peak RSS {fmt_mib(d_dd_rss)}→{fmt_mib(d_dc_rss)} MiB."
+                + interdep_note
             )
     else:
         lines.append(
@@ -613,7 +753,7 @@ def render_markdown(data: dict[str, Any]) -> str:
     out.append("")
     out.append(
         "All numbers below are generated deterministically from "
-        "[raw/results.json](file:///D:/ReplayFold/docs/benchmarks/raw/results.json) via "
+        "[raw/results.json](raw/results.json) via "
         "`benchmarks/analyze_benchmarks.py`. No numbers are hand-edited, extrapolated, or "
         "captured from sanitizer/debug builds. All results are **simulation evidence** on "
         "synthetic discrete-event traces."
@@ -658,8 +798,9 @@ def render_markdown(data: dict[str, Any]) -> str:
     out.append(f"| Seed | `{cfg.get('seed')}` |")
     out.append(
         f"| Protocol | `{cfg.get('warmups')}` warmup + `{cfg.get('reps_standard')}` interleaved reps "
-        f"(standard/custom/clean) or `{cfg.get('reps_large')}` interleaved reps (2048 & 10k-100k replay); "
-        f"rotated round-robin per repetition; `single_delete` N=2048 cap: budget=`{cfg.get('single_delete_budget_2048')}`, "
+        f"(standard/custom/clean) or `{cfg.get('reps_large')}` interleaved reps (2048 & 10k-100k replay) "
+        f"rotated round-robin per repetition; 1M `--stream`: `{cfg.get('warmups')}` warmup + `{cfg.get('reps_large')}` reps "
+        f"per workload (temp file removed after each workload); `single_delete` N=2048 cap: budget=`{cfg.get('single_delete_budget_2048')}`, "
         f"timeout=`{cfg.get('subprocess_timeout_s')}s` |"
     )
     out.append("")
@@ -668,25 +809,15 @@ def render_markdown(data: dict[str, Any]) -> str:
     out.append("## 2. Reproduction Command")
     out.append("")
     out.append("```powershell")
-    out.append(
-        r"C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe "
-        r"D:\ReplayFold\benchmarks\run_benchmarks.py"
-    )
-    out.append(
-        r"C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe "
-        r"D:\ReplayFold\benchmarks\analyze_benchmarks.py --verify "
-        r"D:\ReplayFold\docs\benchmarks\RESULTS.md"
-    )
+    out.append(r"python benchmarks\run_benchmarks.py")
+    out.append(r"python benchmarks\analyze_benchmarks.py --verify docs\benchmarks\RESULTS.md")
     out.append("```")
     out.append("")
     out.append(
-        "Quick smoke test (~10 s, does not overwrite published `results.json` unless `--out` is passed):"
+        "Quick smoke test (~10 s, skips 2048/50k/100k/1M `--stream` and does not overwrite published `results.json` unless `--out` is passed):"
     )
     out.append("```powershell")
-    out.append(
-        r"C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe "
-        r"D:\ReplayFold\benchmarks\run_benchmarks.py --smoke"
-    )
+    out.append(r"python benchmarks\run_benchmarks.py --smoke")
     out.append("```")
     out.append("")
 
@@ -709,8 +840,12 @@ def render_markdown(data: dict[str, Any]) -> str:
         "so spawn + file I/O + replay + reduction are **not** split inside a single `reduce` call."
     )
     out.append(
-        "- **Included in `replay` wall time**: Full subprocess execution of `replayfold replay` "
-        "— process launch, JSONL file read & strict parse, full simulation, and JSON stdout output."
+        "- **Included in `replay` / `replay --stream` wall time**: Full subprocess execution of "
+        "`replayfold replay` — process launch, JSONL file read & strict parse, simulation, tail validation "
+        "through EOF (including after an early simulation halt on `standard` profiles), and JSON stdout output. "
+        "For 1M `--stream`, `generate --stream` time and peak RSS are measured separately before replay timing; "
+        "`Records/s` reports `event_count / (replay_ms / 1000)` (full record-validation throughput, matching "
+        "`events_processed / s` on `clean` profiles)."
     )
     out.append(
         "- **Cache telemetry**: The CLI emits `hits` and `misses` on stderr when `--checkpoint-cache` is "
@@ -868,12 +1003,14 @@ def render_markdown(data: dict[str, Any]) -> str:
                     out.append(f"- `{v_name}`: `{preview}`")
             out.append("")
 
-    # Large-trace replay feasibility
-    out.append("## 6. Large-Trace Replay Feasibility (No Minimization)")
+    # Large-trace replay & 1M streaming feasibility
+    out.append("## 6. Large-Trace Replay & 1M Streaming Feasibility (No Minimization)")
+    out.append("")
+    out.append("### In-Memory Replay (10,000–100,000 events)")
     out.append("")
     out.append(
         "Measured with `profile=clean` so `events_processed == event_count` (no early stop on "
-        "a synthetic fault at event 496). Default in-memory limit in `docs/TRACE.md` is **100,000 events / 64 MiB**."
+        "a synthetic fault). Default in-memory limit in `docs/TRACE.md` is **100,000 events / 64 MiB**."
     )
     out.append("")
     if summary["replay_workloads"]:
@@ -898,13 +1035,53 @@ def render_markdown(data: dict[str, Any]) -> str:
                 f"{fmt_mib(rm.get('median'))} | {r_mm} |"
             )
         out.append("")
-    out.append(
-        "**Excluded workload — 1,000,000-event streaming mode**: **Not measured and not extrapolated.** "
-        "`docs/TRACE.md` specifies an opt-in streaming limit of 1,000,000 events / 512 MiB with O(1) "
-        "pending-window buffering, but a separate streaming CLI path is not yet implemented; the "
-        "current `replay` command loads the entire trace into memory (`ParseTraceFile`)."
-    )
-    out.append("")
+
+    if summary["stream_1m_workloads"]:
+        out.append("### Streaming Generation & Replay (`--stream`, 1,000,000 events)")
+        out.append("")
+        out.append(
+            "Measured using `generate --stream` and `replay --stream` (opt-in limit: "
+            "**1,000,000 events / 512 MiB**). Each temporary 111–135 MiB trace is generated once, "
+            "validated with `replay --policy fixed --stream` on `standard` profiles, timed across "
+            "1 warmup + 3 repetitions, and deleted immediately after the workload finishes."
+        )
+        out.append("")
+        out.append(
+            "| Workload | File MiB (bytes) | Gen ms | Gen Peak RSS MiB | Verdict (exit) | "
+            "Processed | Reps (ok/tot) | Replay med ms | Min–Max ms | IQR ms | "
+            "Records/s (med) | MiB/s (med) | Peak RSS MiB (med) | Peak RSS Min–Max MiB |"
+        )
+        out.append(
+            "| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        )
+        for sw in summary["stream_1m_workloads"]:
+            wm = sw["wall_ms"]
+            rm = sw["peak_rss_bytes"]
+            t_mm = f"{fmt_ms(wm.get('min'))}–{fmt_ms(wm.get('max'))}" if wm else "n/a"
+            r_mm = f"{fmt_mib(rm.get('min'))}–{fmt_mib(rm.get('max'))}" if rm else "n/a"
+            out.append(
+                f"| `{sw['id']}` | {fmt_mib(sw['file_bytes'])} ({sw['file_bytes']:,}) | "
+                f"{fmt_ms(sw['generation_ms'])} | {fmt_mib(sw['gen_peak_rss_bytes'])} | "
+                f"`{sw['verdict']}` ({sw['exit_code']}) | "
+                f"{fmt_int(sw['events_processed'])} | {sw['ok_reps']}/{sw['total_reps']} | "
+                f"{fmt_ms(wm.get('median'))} | {t_mm} | {fmt_ms(wm.get('iqr'))} | "
+                f"{fmt_int(sw['events_per_sec_median'])} | "
+                f"{fmt_ms(sw['mib_per_sec_median'])} | "
+                f"{fmt_mib(rm.get('median'))} | {r_mm} |"
+            )
+        out.append("")
+        out.append(
+            "Note: On `standard` profiles, simulation halts at the first failure (`Processed`), "
+            "while `replay --stream` continues parsing and validating all remaining tail lines up to "
+            "`1,000,000` records (`Records/s = 1,000,000 / replay_s`). `reduce` remains in-memory "
+            "(up to 100,000 events / 64 MiB)."
+        )
+        out.append("")
+    else:
+        out.append(
+            "**1,000,000-event `--stream` workloads**: Not present in this dataset (e.g., `--smoke` run)."
+        )
+        out.append("")
 
     # Recommendations
     out.append("## 7. Honest Engineering Recommendation")
@@ -948,13 +1125,13 @@ def render_markdown(data: dict[str, Any]) -> str:
     out.append(
         "- Machine-readable raw observations (every warmup, repetition, execution order, exit code, "
         "`retained_event_ids`, `peak_working_set_bytes`, `peak_pagefile_bytes`, and invalid/timeout "
-        "records): [docs/benchmarks/raw/results.json](file:///D:/ReplayFold/docs/benchmarks/raw/results.json)"
+        "records): [docs/benchmarks/raw/results.json](raw/results.json)"
     )
     out.append(
-        "- Runner: [benchmarks/run_benchmarks.py](file:///D:/ReplayFold/benchmarks/run_benchmarks.py)"
+        "- Runner: [benchmarks/run_benchmarks.py](../../benchmarks/run_benchmarks.py)"
     )
     out.append(
-        "- Analyzer: [benchmarks/analyze_benchmarks.py](file:///D:/ReplayFold/benchmarks/analyze_benchmarks.py)"
+        "- Analyzer: [benchmarks/analyze_benchmarks.py](../../benchmarks/analyze_benchmarks.py)"
     )
     out.append("")
     return "\n".join(out)

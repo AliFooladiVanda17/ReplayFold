@@ -1136,6 +1136,233 @@ def build_workload_specs(smoke: bool) -> tuple[list[dict[str, Any]], list[dict[s
     return min_specs, replay_specs
 
 
+def build_stream_1m_specs(smoke: bool) -> list[dict[str, Any]]:
+    if smoke:
+        return []
+    event_count = 1_000_000
+    return [
+        {
+            "id": "retry_clean_1000000_stream",
+            "label": "Retry clean streaming (1,000,000 events)",
+            "model": "retry",
+            "profile": "clean",
+            "event_count": event_count,
+            "rovers": None,
+            "expected_verdict": "clean",
+            "expected_exit_code": 0,
+        },
+        {
+            "id": "retry_std_1000000_stream",
+            "label": "Retry standard streaming (1,000,000 events)",
+            "model": "retry",
+            "profile": "standard",
+            "event_count": event_count,
+            "rovers": None,
+            "expected_verdict": "target_reproduced",
+            "expected_exit_code": 10,
+        },
+        {
+            "id": "dispatch_clean_1000000_stream",
+            "label": "Dispatch clean streaming (1,000,000 events, 100 rovers)",
+            "model": "dispatch",
+            "profile": "clean",
+            "event_count": event_count,
+            "rovers": 100,
+            "expected_verdict": "clean",
+            "expected_exit_code": 0,
+        },
+        {
+            "id": "dispatch_std_1000000_stream",
+            "label": "Dispatch standard streaming (1,000,000 events, 100 rovers)",
+            "model": "dispatch",
+            "profile": "standard",
+            "event_count": event_count,
+            "rovers": 100,
+            "expected_verdict": "target_reproduced",
+            "expected_exit_code": 10,
+        },
+    ]
+
+
+def _run_stream_1m_workload(
+    cli_path: Path,
+    work_dir: Path,
+    spec: dict[str, Any],
+    seed: int,
+    warmups: int,
+    reps: int,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """Generate one 1M-event streaming trace, time replay --stream, and delete it immediately."""
+    trace_path = work_dir / f"{spec['id']}.jsonl"
+    runs: list[dict[str, Any]] = []
+    cleaned_up = False
+    fixed_check: dict[str, Any] | None = None
+    file_bytes = 0
+    sha256_hex = ""
+    gen_ms = 0.0
+    gen_peak_rss: int | None = None
+    gen_peak_pf: int | None = None
+    gen_mem_status = "not_measured"
+    gen_exit_code: int | None = None
+
+    try:
+        gen_cmd = [
+            str(cli_path),
+            "generate",
+            "--case",
+            spec["model"],
+            "--seed",
+            str(seed),
+            "--events",
+            str(spec["event_count"]),
+            "--profile",
+            spec["profile"],
+            "--stream",
+            "--out",
+            str(trace_path),
+            "--force",
+        ]
+        if spec.get("rovers") is not None:
+            gen_cmd.extend(["--rovers", str(spec["rovers"])])
+        gen_res = run_timed_subprocess(gen_cmd, timeout_s=timeout_s)
+        gen_ms = gen_res["wall_ms"]
+        gen_peak_rss = gen_res["peak_working_set_bytes"]
+        gen_peak_pf = gen_res["peak_pagefile_bytes"]
+        gen_mem_status = gen_res["peak_memory_status"]
+        gen_exit_code = gen_res["exit_code"]
+        if gen_res["exit_code"] != 0:
+            raise RuntimeError(
+                f"Failed to stream-generate {spec['id']}: exit={gen_res['exit_code']} stderr={gen_res['stderr']}"
+            )
+
+        file_bytes = trace_path.stat().st_size
+        sha256_hex = _sha256_file(trace_path)
+
+        # Verify fixed policy stays clean on faulty/standard fixtures before timing.
+        if spec["profile"] != "clean":
+            fx_res = run_timed_subprocess(
+                [str(cli_path), "replay", str(trace_path), "--policy", "fixed", "--stream"],
+                timeout_s=timeout_s,
+            )
+            fx_parsed: dict[str, Any] = {}
+            try:
+                fx_parsed = json.loads(fx_res["stdout"])
+            except json.JSONDecodeError:
+                pass
+            fixed_check = {
+                "exit_code": fx_res["exit_code"],
+                "verdict": fx_parsed.get("verdict"),
+                "events_processed": int(fx_parsed["events_processed"])
+                if fx_parsed.get("events_processed") is not None
+                else None,
+                "wall_ms": fx_res["wall_ms"],
+                "peak_working_set_bytes": fx_res["peak_working_set_bytes"],
+            }
+            if fx_res["exit_code"] != 0 or fx_parsed.get("verdict") != "clean":
+                raise RuntimeError(
+                    f"Stream fixture {spec['id']} fixed check failed: {fixed_check}"
+                )
+
+        total_rounds = warmups + reps
+        for rnd in range(total_rounds):
+            is_warmup = rnd < warmups
+            rep_idx = rnd if is_warmup else (rnd - warmups)
+            res = run_timed_subprocess(
+                [str(cli_path), "replay", str(trace_path), "--policy", "faulty", "--stream"],
+                timeout_s=timeout_s,
+            )
+            parsed: dict[str, Any] = {}
+            try:
+                parsed = json.loads(res["stdout"])
+            except json.JSONDecodeError:
+                pass
+            ev_proc = (
+                int(parsed["events_processed"])
+                if parsed.get("events_processed") is not None
+                else None
+            )
+            verdict = parsed.get("verdict")
+            exit_code = res["exit_code"]
+            wall_ms = res["wall_ms"]
+            wall_s = wall_ms / 1000.0 if wall_ms > 0.0 else 0.0
+            ev_per_sec = (spec["event_count"] / wall_s) if wall_s > 0.0 else None
+            sim_ev_per_sec = (
+                (ev_proc / wall_s) if (ev_proc is not None and wall_s > 0.0) else None
+            )
+            mib_per_sec = (
+                ((file_bytes / (1024.0 * 1024.0)) / wall_s) if wall_s > 0.0 else None
+            )
+            expected_proc_ok = (
+                ev_proc == spec["event_count"]
+                if spec["profile"] == "clean"
+                else (ev_proc is not None and 0 < ev_proc <= spec["event_count"])
+            )
+            status = (
+                "timeout"
+                if res["timed_out"]
+                else (
+                    "ok"
+                    if exit_code == spec["expected_exit_code"]
+                    and verdict == spec["expected_verdict"]
+                    and expected_proc_ok
+                    else f"unexpected_verdict_{verdict}_exit_{exit_code}"
+                )
+            )
+            runs.append(
+                {
+                    "is_warmup": is_warmup,
+                    "rep_index": rep_idx,
+                    "exec_order": rnd,
+                    "status": status,
+                    "exit_code": exit_code,
+                    "timed_out": res["timed_out"],
+                    "verdict": verdict,
+                    "events_processed": ev_proc,
+                    "failure_key": parsed.get("failure_key"),
+                    "wall_ns": res["wall_ns"],
+                    "wall_ms": wall_ms,
+                    "replay_ms": wall_ms,
+                    "events_per_sec": ev_per_sec,
+                    "sim_events_per_sec": sim_ev_per_sec,
+                    "mib_per_sec": mib_per_sec,
+                    "peak_working_set_bytes": res["peak_working_set_bytes"],
+                    "peak_pagefile_bytes": res["peak_pagefile_bytes"],
+                    "peak_memory_status": res["peak_memory_status"],
+                }
+            )
+    finally:
+        trace_path.unlink(missing_ok=True)
+        cleaned_up = not trace_path.exists()
+
+    return {
+        "id": spec["id"],
+        "label": spec["label"],
+        "model": spec["model"],
+        "profile": spec["profile"],
+        "seed": seed,
+        "event_count": spec["event_count"],
+        "rovers": spec["rovers"],
+        "expected_verdict": spec["expected_verdict"],
+        "expected_exit_code": spec["expected_exit_code"],
+        "file_bytes": file_bytes,
+        "generation_ms": gen_ms,
+        "gen_peak_rss_bytes": gen_peak_rss,
+        "fixture": {
+            "file_bytes": file_bytes,
+            "sha256": sha256_hex,
+            "generation_ms": gen_ms,
+            "gen_peak_rss_bytes": gen_peak_rss,
+            "gen_peak_pagefile_bytes": gen_peak_pf,
+            "gen_peak_memory_status": gen_mem_status,
+            "gen_exit_code": gen_exit_code,
+            "fixed_replay": fixed_check,
+            "cleaned_up": cleaned_up,
+        },
+        "runs": runs,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=DEFAULT_CLI, help="Path to replayfold Release executable")
@@ -1175,6 +1402,7 @@ def main(argv: list[str] | None = None) -> int:
     t_suite_start = time.perf_counter_ns()
     provenance = collect_provenance(cli_path)
     min_specs, replay_specs = build_workload_specs(args.smoke)
+    stream_1m_specs = build_stream_1m_specs(args.smoke)
 
     print(f"ReplayFold benchmark suite ({'SMOKE' if args.smoke else 'FULL'})")
     print(f"  CLI: {cli_path} ({provenance['compiler_id']} {provenance['compiler_version']} {provenance['build_type']})")
@@ -1215,6 +1443,7 @@ def main(argv: list[str] | None = None) -> int:
 
     min_results: list[dict[str, Any]] = []
     replay_results: list[dict[str, Any]] = []
+    stream_1m_results: list[dict[str, Any]] = []
 
     with tempfile.TemporaryDirectory(prefix="replayfold_bench_") as tmp_str:
         work_dir = Path(tmp_str)
@@ -1381,6 +1610,47 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
+        # Promptly release 10k-100k fixtures before generating 111-135 MiB 1M traces.
+        for _, fixture, _ in prepared_replays:
+            Path(fixture["trace_path"]).unlink(missing_ok=True)
+
+        # 1,000,000-event streaming generate & replay feasibility (each file cleaned immediately).
+        stream_timeout = max(args.subprocess_timeout, 180.0)
+        for sspec in stream_1m_specs:
+            print(
+                f"[stream-1m] {sspec['id']} ({sspec['event_count']:,} events, "
+                f"{warmups}w+{reps_large}r, temp file removed after workload)..."
+            )
+            sys.stdout.flush()
+            sres = _run_stream_1m_workload(
+                cli_path=cli_path,
+                work_dir=work_dir,
+                spec=sspec,
+                seed=args.seed,
+                warmups=warmups,
+                reps=reps_large,
+                timeout_s=stream_timeout,
+            )
+            ok_ms = [r["replay_ms"] for r in sres["runs"] if not r["is_warmup"] and r["status"] == "ok"]
+            ok_rss = [
+                r["peak_working_set_bytes"] / (1024 * 1024)
+                for r in sres["runs"]
+                if not r["is_warmup"] and r["status"] == "ok" and r["peak_working_set_bytes"] is not None
+            ]
+            ok_proc = sorted({r["events_processed"] for r in sres["runs"] if not r["is_warmup"] and r["status"] == "ok"})
+            ok_verdict = sorted({r["verdict"] for r in sres["runs"] if not r["is_warmup"] and r["status"] == "ok"})
+            med_ms = analyze_benchmarks.linear_percentile(ok_ms, 0.5) if ok_ms else 0.0
+            med_rss = analyze_benchmarks.linear_percentile(ok_rss, 0.5) if ok_rss else 0.0
+            gen_rss_mib = (sres["gen_peak_rss_bytes"] / (1024 * 1024)) if sres["gen_peak_rss_bytes"] else 0.0
+            print(
+                f"    [stream-1m] {sspec['id']:28s}: bytes={sres['file_bytes']:,} "
+                f"gen={sres['generation_ms']:.2f} ms (rss={gen_rss_mib:.2f} MiB)  "
+                f"replay_med={med_ms:.2f} ms  rss={med_rss:.2f} MiB  "
+                f"verdict={ok_verdict}  processed={ok_proc}  cleaned={sres['fixture']['cleaned_up']}"
+            )
+            sys.stdout.flush()
+            stream_1m_results.append(sres)
+
     suite_wall_s = (time.perf_counter_ns() - t_suite_start) / 1e9
     payload: dict[str, Any] = {
         "schema": "replayfold.benchmark",
@@ -1400,10 +1670,11 @@ def main(argv: list[str] | None = None) -> int:
         "cli_baseline_runs": cli_baseline_runs,
         "minimization_workloads": min_results,
         "large_replay_workloads": replay_results,
+        "stream_1m_workloads": stream_1m_results,
         "excluded_workloads": [
             {
-                "id": "streaming_1000000",
-                "reason": "Opt-in 1,000,000-event / 512 MiB streaming CLI mode documented in docs/TRACE.md is not yet implemented; current replay loads full traces in memory.",
+                "id": "streaming_1000000_reduce",
+                "reason": "Opt-in --stream supports generate and replay up to 1,000,000 events / 512 MiB; reduce remains in-memory (default limit 100,000 events / 64 MiB).",
             },
             {
                 "id": "sanitizer_builds",
@@ -1426,14 +1697,19 @@ def main(argv: list[str] | None = None) -> int:
         report_path.write_bytes(rendered.encode("utf-8"))
         print(f"Wrote report: {report_path} ({len(rendered):,} chars)")
 
-    # Print equivalence check summary
+    # Print equivalence & streaming check summary
     summary = analyze_benchmarks.compute_summary(payload)
     eq_failures = [
         f"{wl['id']}: {wl['equivalence_errors']}"
         for wl in summary["min_workloads"]
         if wl["equivalence_errors"]
     ]
-    print(f"Completed in {suite_wall_s:.2f}s. Equivalence errors: {len(eq_failures)}")
+    for sw in summary["stream_1m_workloads"]:
+        if sw["ok_reps"] != sw["total_reps"] or sw["ok_reps"] == 0:
+            eq_failures.append(
+                f"{sw['id']}: stream_1m ok_reps={sw['ok_reps']}/{sw['total_reps']} bad={sw['bad_statuses']}"
+            )
+    print(f"Completed in {suite_wall_s:.2f}s. Equivalence/validity errors: {len(eq_failures)}")
     for msg in eq_failures:
         print(f"  EQUIV ERROR: {msg}", file=sys.stderr)
     return 1 if eq_failures else 0
