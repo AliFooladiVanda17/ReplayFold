@@ -133,9 +133,9 @@ public:
   // compares both Id and Event trees.
   static bool EqualEvent(const IntervalTreeClock& a, const IntervalTreeClock& b) noexcept;
   static bool EqualStamp(const IntervalTreeClock& a, const IntervalTreeClock& b) noexcept;
-  static bool LessOrEqual(const IntervalTreeClock& a, const IntervalTreeClock& b) noexcept;
-  static bool HappensBefore(const IntervalTreeClock& a, const IntervalTreeClock& b) noexcept;
-  static bool IsConcurrent(const IntervalTreeClock& a, const IntervalTreeClock& b) noexcept;
+  static bool LessOrEqual(const IntervalTreeClock& a, const IntervalTreeClock& b);
+  static bool HappensBefore(const IntervalTreeClock& a, const IntervalTreeClock& b);
+  static bool IsConcurrent(const IntervalTreeClock& a, const IntervalTreeClock& b);
 
   std::size_t IdNodeCount() const noexcept {
     return id_nodes_.size();
@@ -143,8 +143,8 @@ public:
   std::size_t EventNodeCount() const noexcept {
     return event_nodes_.size();
   }
-  std::size_t IdDepth() const noexcept;
-  std::size_t EventDepth() const noexcept;
+  std::size_t IdDepth() const;
+  std::size_t EventDepth() const;
 
   const std::vector<IdNode>& IdNodes() const noexcept {
     return id_nodes_;
