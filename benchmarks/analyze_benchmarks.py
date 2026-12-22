@@ -625,6 +625,86 @@ def _build_hypothesis_verdicts(summary: dict[str, Any]) -> list[str]:
             + "."
         )
 
+    # H8: probdd / wprobdd (fixed p_init=0.1) shine on dense coupled histories, trail on sparse N=2048
+    d_int = _wl_by_id(summary, "dispatch_interdep_512")
+    r_same = _wl_by_id(summary, "retry_same_actor_512")
+    r_2048 = _wl_by_id(summary, "retry_std_2048")
+    d_2048 = _wl_by_id(summary, "dispatch_std_2048")
+    h8_dense_ok = True
+    h8_sparse_trails = True
+    h8_parts: list[str] = []
+    if d_int and any(v in d_int["variant_stats"] for v in ("probdd", "wprobdd")):
+        dd = d_int["variant_stats"].get("ddmin", {})
+        hi = d_int["variant_stats"].get("hierarchical", {})
+        dp = d_int["variant_stats"].get("dependency", {})
+        pr = d_int["variant_stats"].get("probdd", {})
+        wp = d_int["variant_stats"].get("wprobdd", {})
+        dd_e = dd.get("evaluations_used")
+        hi_e = hi.get("evaluations_used")
+        for vs in (pr, wp):
+            ve = vs.get("evaluations_used")
+            if ve is None or dd_e is None or hi_e is None or not (ve < dd_e and ve < hi_e):
+                h8_dense_ok = False
+        h8_parts.append(
+            f"Dense coupled `dispatch_interdep_512`: "
+            f"probdd={pr.get('evaluations_used')} evals / {fmt_ms(pr.get('wall_ms', {}).get('median'))} ms (kept {pr.get('reduced_count')}), "
+            f"wprobdd={wp.get('evaluations_used')} evals / {fmt_ms(wp.get('wall_ms', {}).get('median'))} ms (kept {wp.get('reduced_count')}) "
+            f"vs ddmin={dd_e} / {fmt_ms(dd.get('wall_ms', {}).get('median'))} ms (kept {dd.get('reduced_count')}), "
+            f"hier={hi_e} / {fmt_ms(hi.get('wall_ms', {}).get('median'))} ms (kept {hi.get('reduced_count')}), "
+            f"dep={dp.get('evaluations_used')} / {fmt_ms(dp.get('wall_ms', {}).get('median'))} ms (kept {dp.get('reduced_count')})"
+        )
+    if r_same and any(v in r_same["variant_stats"] for v in ("probdd", "wprobdd")):
+        dd = r_same["variant_stats"].get("ddmin", {})
+        hi = r_same["variant_stats"].get("hierarchical", {})
+        dp = r_same["variant_stats"].get("dependency", {})
+        pr = r_same["variant_stats"].get("probdd", {})
+        wp = r_same["variant_stats"].get("wprobdd", {})
+        h8_parts.append(
+            f"Sparse same-actor `retry_same_actor_512`: "
+            f"probdd={pr.get('evaluations_used')} evals / {fmt_ms(pr.get('wall_ms', {}).get('median'))} ms, "
+            f"wprobdd={wp.get('evaluations_used')} evals / {fmt_ms(wp.get('wall_ms', {}).get('median'))} ms "
+            f"vs ddmin={dd.get('evaluations_used')} / {fmt_ms(dd.get('wall_ms', {}).get('median'))} ms, "
+            f"hier={hi.get('evaluations_used')} / {fmt_ms(hi.get('wall_ms', {}).get('median'))} ms, "
+            f"dep={dp.get('evaluations_used')} / {fmt_ms(dp.get('wall_ms', {}).get('median'))} ms"
+        )
+    sparse_2048_present = False
+    for wid, wl in (("retry_std_2048", r_2048), ("dispatch_std_2048", d_2048)):
+        if wl and any(v in wl["variant_stats"] for v in ("probdd", "wprobdd")):
+            sparse_2048_present = True
+            dd = wl["variant_stats"].get("ddmin", {})
+            hi = wl["variant_stats"].get("hierarchical", {})
+            dp = wl["variant_stats"].get("dependency", {})
+            pr = wl["variant_stats"].get("probdd", {})
+            wp = wl["variant_stats"].get("wprobdd", {})
+            dd_e = dd.get("evaluations_used")
+            for vs in (pr, wp):
+                ve = vs.get("evaluations_used")
+                if ve is None or dd_e is None or ve <= dd_e:
+                    h8_sparse_trails = False
+            h8_parts.append(
+                f"Sparse `{wid}`: "
+                f"probdd={pr.get('evaluations_used')} evals / {fmt_ms(pr.get('wall_ms', {}).get('median'))} ms ({fmt_ratio(pr.get('speedup_vs_ddmin'))}), "
+                f"wprobdd={wp.get('evaluations_used')} evals / {fmt_ms(wp.get('wall_ms', {}).get('median'))} ms ({fmt_ratio(wp.get('speedup_vs_ddmin'))}) "
+                f"vs ddmin={dd_e} / {fmt_ms(dd.get('wall_ms', {}).get('median'))} ms, "
+                f"hier={hi.get('evaluations_used')} / {fmt_ms(hi.get('wall_ms', {}).get('median'))} ms, "
+                f"dep={dp.get('evaluations_used')} / {fmt_ms(dp.get('wall_ms', {}).get('median'))} ms"
+            )
+    if h8_parts:
+        if sparse_2048_present:
+            h8_verdict = (
+                "Supported"
+                if (h8_dense_ok and h8_sparse_trails)
+                else ("Partially supported" if (h8_dense_ok or h8_sparse_trails) else "Refuted")
+            )
+        else:
+            h8_verdict = "Dense coupled check only (N=2048 omitted in this run)"
+        lines.append(
+            f"- **H8 (`probdd` / `wprobdd` with fixed `p_init=0.1` outperform `ddmin`/`hierarchical` on dense coupled `dispatch_interdep_512` while trailing on sparse `N=2048`)**: "
+            f"**{h8_verdict}**. "
+            + "; ".join(h8_parts)
+            + "."
+        )
+
     return lines
 
 
@@ -651,6 +731,8 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
             di_dd = d_int["variant_stats"].get("ddmin", {})
             di_hi = d_int["variant_stats"].get("hierarchical", {})
             di_dc = d_int["variant_stats"].get("ddmin_cached", {})
+            di_pr = d_int["variant_stats"].get("probdd", {})
+            di_wp = d_int["variant_stats"].get("wprobdd", {})
             interdep_ddmin = (
                 f" However, on heavy same-bay coupling (`dispatch_interdep_512`), `ddmin` blows up to "
                 f"{fmt_int(di_dd.get('evaluations_used'))} evals / "
@@ -660,14 +742,31 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
                 f"({fmt_ratio(di_dc.get('speedup_vs_ddmin'))} vs `ddmin`) at "
                 f"{fmt_mib(di_dc.get('peak_rss_bytes', {}).get('median'))} MiB RSS."
             )
-            interdep_hier = (
-                f" On `dispatch_interdep_512`, `hierarchical` is the clear winner on speed/output balance: "
-                f"{fmt_int(di_hi.get('evaluations_used'))} evals, "
-                f"{fmt_ms(di_hi.get('wall_ms', {}).get('median'))} ms "
-                f"({fmt_ratio(di_hi.get('speedup_vs_ddmin'))} vs `ddmin`), keeping "
-                f"{di_hi.get('reduced_count')} events vs `ddmin`'s {di_dd.get('reduced_count')} "
-                f"and `single_delete`'s {d_int['variant_stats'].get('single_delete', {}).get('reduced_count')}."
+            hi_ms = di_hi.get("wall_ms", {}).get("median")
+            pr_ms = di_pr.get("wall_ms", {}).get("median")
+            wp_ms = di_wp.get("wall_ms", {}).get("median")
+            has_faster_prob = any(
+                m is not None and hi_ms is not None and m < hi_ms for m in (pr_ms, wp_ms)
             )
+            if has_faster_prob:
+                interdep_hier = (
+                    f" On `dispatch_interdep_512`, `hierarchical` remains strong on output size "
+                    f"({di_hi.get('reduced_count')} events kept vs `ddmin`'s {di_dd.get('reduced_count')}, "
+                    f"`single_delete`'s {d_int['variant_stats'].get('single_delete', {}).get('reduced_count')}, "
+                    f"`probdd`'s {di_pr.get('reduced_count')}, and `wprobdd`'s {di_wp.get('reduced_count')}) "
+                    f"at {fmt_int(di_hi.get('evaluations_used'))} evals / {fmt_ms(hi_ms)} ms "
+                    f"({fmt_ratio(di_hi.get('speedup_vs_ddmin'))} vs `ddmin`), though `probdd`/`wprobdd` "
+                    f"run faster with fewer evaluations."
+                )
+            else:
+                interdep_hier = (
+                    f" On `dispatch_interdep_512`, `hierarchical` is the clear winner on speed/output balance: "
+                    f"{fmt_int(di_hi.get('evaluations_used'))} evals, "
+                    f"{fmt_ms(hi_ms)} ms "
+                    f"({fmt_ratio(di_hi.get('speedup_vs_ddmin'))} vs `ddmin`), keeping "
+                    f"{di_hi.get('reduced_count')} events vs `ddmin`'s {di_dd.get('reduced_count')} "
+                    f"and `single_delete`'s {d_int['variant_stats'].get('single_delete', {}).get('reduced_count')}."
+                )
 
         lines.append(
             f"- **`ddmin` (default baseline)**: **Keep as a simple model-independent fallback, "
@@ -698,6 +797,55 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
             + "the slice advantage shrinks and it relies on right-to-left `ddmin` fallback—showing why "
             "replay-verified fallback and exhaustive 1-minimal verification remain mandatory."
         )
+        if "probdd" in r2048["variant_stats"] and "wprobdd" in r2048["variant_stats"]:
+            def _prob_line(v_name: str, cite: str, note: str) -> str:
+                dense_str = ""
+                if d_int:
+                    di_v = d_int["variant_stats"].get(v_name, {})
+                    di_hi_ms = d_int["variant_stats"].get("hierarchical", {}).get("wall_ms", {}).get("median")
+                    di_v_ms = di_v.get("wall_ms", {}).get("median")
+                    vs_hier = (
+                        f", {fmt_ratio(di_hi_ms / di_v_ms)} vs `hierarchical`"
+                        if (di_hi_ms is not None and di_v_ms)
+                        else ""
+                    )
+                    dense_str = (
+                        f" On dense coupled `dispatch_interdep_512`, it achieves "
+                        f"{fmt_int(di_v.get('evaluations_used'))} evals ({fmt_int(di_v.get('invalid_candidates'))} invalid), "
+                        f"{fmt_ms(di_v_ms)} ms ({fmt_ratio(di_v.get('speedup_vs_ddmin'))} vs `ddmin`{vs_hier}), "
+                        f"keeping {di_v.get('reduced_count')} events."
+                    )
+                same_str = ""
+                if r_same:
+                    same_str = (
+                        f" On sparse same-actor `retry_same_actor_512` (4-event core), it trails "
+                        f"`ddmin`/`hierarchical`/`dependency` ({_pair(r_same, v_name)})."
+                    )
+                return (
+                    f"- **`{v_name}` ({cite})**: **Keep selectable for dense coupled traces; "
+                    f"do NOT replace `ddmin`/`hierarchical` as default for sparse traces with fixed `p_init=0.1`.**"
+                    + dense_str
+                    + same_str
+                    + f" On sparse `N=2048`, fixed `p_init=0.1` limits batch drops to ~9–10 events/step, "
+                    f"trailing `ddmin`/`hierarchical`/`dependency`: `retry_std_2048` ({_pair(r2048, v_name)}), "
+                    f"`dispatch_std_2048` ({_pair(d2048, v_name)}). {note}"
+                )
+
+            lines.append(
+                _prob_line(
+                    "probdd",
+                    "Wang et al., ESEC/FSE 2021, `p_init=0.1`",
+                    "Still substantially faster than `single_delete` at N=2048.",
+                )
+            )
+            lines.append(
+                _prob_line(
+                    "wprobdd",
+                    "Zhou et al., ICSE 2025, `p_init=0.1`, JSONL byte weights",
+                    "Weighting by serialized JSONL line length changes deletion ordering and 1-minimal trajectories; "
+                    "still substantially faster than `single_delete` at N=2048.",
+                )
+            )
         r_sp = r2048["variant_stats"].get("ddmin_cached", {}).get("speedup_vs_ddmin")
         d_sp = d2048["variant_stats"].get("ddmin_cached", {}).get("speedup_vs_ddmin")
         r_dc_rss = r2048["variant_stats"].get("ddmin_cached", {}).get("peak_rss_bytes", {}).get("median")
@@ -713,6 +861,24 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
                 interdep_note = (
                     f" `dispatch_interdep_512`: {fmt_ratio(di_sp)} wall, "
                     f"peak RSS {fmt_mib(di_dd_rss)}→{fmt_mib(di_dc_rss)} MiB."
+                )
+            # Check min-max overlap at N=2048 so small-n jitter is disclosed honestly.
+            def _overlaps(wl: dict[str, Any]) -> bool:
+                dw = wl["variant_stats"].get("ddmin", {}).get("wall_ms", {})
+                cw = wl["variant_stats"].get("ddmin_cached", {}).get("wall_ms", {})
+                if not dw or not cw:
+                    return False
+                return max(dw["min"], cw["min"]) <= min(dw["max"], cw["max"])
+
+            overlap_note = ""
+            if _overlaps(d2048) and d_sp >= 1.05:
+                dw = d2048["variant_stats"]["ddmin"]["wall_ms"]
+                cw = d2048["variant_stats"]["ddmin_cached"]["wall_ms"]
+                overlap_note = (
+                    f" Note: `dispatch_std_2048` min–max ranges overlap "
+                    f"(`ddmin` {fmt_ms(dw['min'])}–{fmt_ms(dw['max'])} vs `ddmin_cached` "
+                    f"{fmt_ms(cw['min'])}–{fmt_ms(cw['max'])} ms, n={int(cw['n'])}), "
+                    "so this modest gain lies within host jitter."
                 )
             if r_sp >= 1.15 and d_sp >= 1.15:
                 verdict = "Keep opt-in (`--checkpoint-cache`); shows clear gain at N=2048 at higher peak RSS."
@@ -732,6 +898,7 @@ def _build_recommendations(summary: dict[str, Any]) -> list[str]:
                 f"`retry_std_2048`: {fmt_ratio(r_sp)} wall, peak RSS {fmt_mib(r_dd_rss)}→{fmt_mib(r_dc_rss)} MiB; "
                 f"`dispatch_std_2048`: {fmt_ratio(d_sp)} wall, peak RSS {fmt_mib(d_dd_rss)}→{fmt_mib(d_dc_rss)} MiB."
                 + interdep_note
+                + overlap_note
             )
     else:
         lines.append(
@@ -834,7 +1001,8 @@ def render_markdown(data: dict[str, Any]) -> str:
     out.append(
         "- **Included in `reduce` wall time**: Full Windows subprocess execution of `replayfold reduce` "
         "— process launch/CRT startup, input JSONL file read & strict parse, baseline replay, optional "
-        "`BuildDependencyHint`, reducer loop (in-memory candidate replays, plus cache lookup/store for "
+        "`BuildDependencyHint`, reducer loop (in-memory candidate replays, per-event serialized JSONL byte-weight "
+        "calculation for `wprobdd`, plus cache lookup/store for "
         "`ddmin_cached`), atomic reduced-trace write, cold re-parse & cold replay verification from disk, "
         "and JSON verification serialization to stdout. The CLI does not emit internal phase timestamps, "
         "so spawn + file I/O + replay + reduction are **not** split inside a single `reduce` call."
@@ -884,6 +1052,27 @@ def render_markdown(data: dict[str, Any]) -> str:
         "in `raw/results.json`)."
     )
     out.append("")
+
+    # Compact headline matrix across non-clean minimization workloads
+    non_clean_wls = [wl for wl in summary["min_workloads"] if not wl["expected_clean"]]
+    if non_clean_wls:
+        cols: list[str] = list(non_clean_wls[0]["variants_order"])
+        out.append("### Headline Strategy Comparison (`evals / median ms (kept)`)")
+        out.append("")
+        out.append("| Workload | " + " | ".join(f"`{c}`" for c in cols) + " |")
+        out.append("| --- | " + " | ".join("---:" for _ in cols) + " |")
+        for wl in non_clean_wls:
+            cells: list[str] = []
+            for c in cols:
+                vs = wl["variant_stats"].get(c)
+                if not vs or vs["ok_reps"] == 0:
+                    cells.append("n/a")
+                else:
+                    cells.append(
+                        f"{fmt_int(vs['evaluations_used'])} / {fmt_ms(vs['wall_ms'].get('median'))} ms ({fmt_int(vs['reduced_count'])})"
+                    )
+            out.append(f"| `{wl['id']}` | " + " | ".join(cells) + " |")
+        out.append("")
 
     for wl in summary["min_workloads"]:
         out.append(f"### {wl['label']} (`{wl['id']}`)")

@@ -50,6 +50,8 @@ VARIANTS: list[tuple[str, list[str]]] = [
     ("ddmin", ["--strategy", "ddmin"]),
     ("hierarchical", ["--strategy", "hierarchical"]),
     ("dependency", ["--strategy", "dependency"]),
+    ("probdd", ["--strategy", "probdd"]),
+    ("wprobdd", ["--strategy", "wprobdd"]),
     ("ddmin_cached", ["--strategy", "ddmin", "--checkpoint-cache"]),
 ]
 
