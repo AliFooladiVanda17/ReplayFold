@@ -69,6 +69,25 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
 
+  linux-clang-tsan:
+    name: Linux Clang (TSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install Clang and Ninja
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build clang
+      - name: Configure, build, and test (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          cmake --preset linux-clang-tsan
+          cmake --build --preset linux-clang-tsan
+          ctest --preset linux-clang-tsan
+
   windows-msvc:
     name: Windows MSVC (Debug & Release)
     runs-on: windows-2022
@@ -106,7 +125,7 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation and JS syntax
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
           node --check web/viewer.js
       - name: Check C++ formatting (clang-format)
         run: |
