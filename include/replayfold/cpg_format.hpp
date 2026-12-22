@@ -165,6 +165,8 @@ struct CpgGapMetadata {
   std::uint64_t first_dropped_seq = 0U;
   std::uint64_t last_dropped_seq = 0U;
   DropReason drop_reason = DropReason::kNone;
+
+  bool operator==(const CpgGapMetadata&) const = default;
 };
 
 struct CpgEvent {
@@ -235,10 +237,13 @@ struct CpgDagValidationResult {
 };
 
 // Pure portable Castagnoli CRC32C (reflected polynomial 0x82F63B78U).
+// CpgUpdateCrc32c takes and returns the finalized rolling CRC (seed with 0U).
 std::uint32_t CpgUpdateCrc32c(std::uint32_t crc, std::span<const std::uint8_t> data) noexcept;
 std::uint32_t CpgComputeCrc32c(std::span<const std::uint8_t> data) noexcept;
 
 // Low-level zero-UB header and record codecs.
+// EncodeCpgEventRecord/DecodeCpgEventRecord operate on record_body without the
+// 4-byte record_len chunk prefix (CpgStreamWriter/Reader handle framing).
 Verdict EncodeCpgFileHeader(const CpgFileHeader& header, std::array<std::uint8_t, 64>& out,
                             Diagnostic& error);
 Verdict DecodeCpgFileHeader(std::span<const std::uint8_t> bytes, CpgFileHeader& out,
