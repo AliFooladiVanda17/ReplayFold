@@ -106,7 +106,7 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation and JS syntax
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
           node --check web/viewer.js
       - name: Check C++ formatting (clang-format)
         run: |
