@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+
 add_library(replayfold_warnings INTERFACE)
 if(MSVC)
   target_compile_options(replayfold_warnings INTERFACE /W4 /permissive- /utf-8 /EHsc)
@@ -47,6 +49,10 @@ add_library(
   src/timetravel.cpp
   src/compare.cpp
   src/export_test.cpp
+  src/causal_clock.cpp
+  src/crc32c.cpp
+  src/cpg_format.cpp
+  src/recorder.cpp
 )
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
 target_include_directories(
@@ -56,7 +62,7 @@ target_include_directories(
 )
 target_link_libraries(
   replayfold_core
-  PUBLIC replayfold_sanitizers
+  PUBLIC replayfold_sanitizers Threads::Threads
   PRIVATE replayfold_warnings
 )
 

@@ -59,8 +59,8 @@ struct RecorderConfig {
 
 struct RecorderStats {
   std::uint64_t produced = 0U;
-  std::uint64_t delivered_events = 0U;
-  std::uint64_t delivered_gap_events = 0U;
+  std::uint64_t delivered_events = 0U;      // Total emitted events (non-gap + gap)
+  std::uint64_t delivered_gap_events = 0U;  // Subset that are kDiscontinuityGap
   std::uint64_t dropped_events = 0U;
   std::uint64_t dropped_ring_full = 0U;
   std::uint64_t dropped_oversize = 0U;
@@ -110,6 +110,7 @@ public:
 
   // Hot path: zero heap allocations, zero global mutexes after one-time thread
   // registration. Caller-supplied kDiscontinuityGap is rejected (kInvalidInput).
+  // Clock byte content is decoded on the consumer thread (not the hot path).
   RecordStatus Record(const EventInput& input, EventId* out_event_id = nullptr);
   RecordStatus RecordOp(std::string_view op_descriptor, std::span<const std::uint8_t> input = {},
                         std::span<const std::uint8_t> output = {}, EventId* out_event_id = nullptr);
