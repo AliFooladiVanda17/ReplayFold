@@ -1092,6 +1092,131 @@ void TestReduceSequenceWithBaseline() {
   CHECK_EQ(calls_pre_full + 1, calls_std_full);
 }
 
+void TestProbddAndWprobddStrategies() {
+  using replayfold::ParseReductionStrategy;
+  using replayfold::ToString;
+
+  CHECK_EQ(ToString(ReductionStrategy::kProbdd), std::string_view("probdd"));
+  CHECK_EQ(ToString(ReductionStrategy::kWprobdd), std::string_view("wprobdd"));
+  CHECK_TRUE(ParseReductionStrategy("probdd") == ReductionStrategy::kProbdd);
+  CHECK_TRUE(ParseReductionStrategy("wprobdd") == ReductionStrategy::kWprobdd);
+
+  // Case A-like 512 -> 4 exact reduction under both probdd and wprobdd.
+  std::vector<SyntheticItem> a512;
+  a512.reserve(512U);
+  for (std::uint64_t id = 1ULL; id <= 512ULL; ++id) {
+    a512.push_back(SyntheticItem{id, 0});
+  }
+  const SyntheticKey target_a{42ULL, 496ULL};
+  const auto pred_a = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    bool has37 = false;
+    bool has168 = false;
+    bool has341 = false;
+    bool has496 = false;
+    for (const auto& item : cand) {
+      if (item.id == 37ULL) {
+        has37 = true;
+      } else if (item.id == 168ULL) {
+        has168 = true;
+      } else if (item.id == 341ULL) {
+        has341 = true;
+      } else if (item.id == 496ULL) {
+        has496 = true;
+      }
+    }
+    if (has341 && !has168) {
+      return {Verdict::kInvalidHistory, std::nullopt, 1ULL, "missing save"};
+    }
+    if (has37 && has168 && has341 && has496) {
+      return {Verdict::kTargetReproduced, target_a, 1ULL, "hit"};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, "clean"};
+  };
+
+  ReduceOptions p_opts;
+  p_opts.strategy = ReductionStrategy::kProbdd;
+  const auto res_p = ReduceSequence(a512, target_a, pred_a, KeyToJson, IdOf, p_opts);
+  CHECK_EQ(static_cast<int>(res_p.outcome), static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(res_p.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(res_p.reduced_items) ==
+             (std::vector<std::uint64_t>{37ULL, 168ULL, 341ULL, 496ULL}));
+  const std::string p_json = SerializeVerificationJson(res_p, KeyToJson, IdOf);
+  CHECK_TRUE(p_json.find("\"strategy\":\"probdd\"") != std::string::npos);
+
+  ReduceOptions wp_empty_opts;
+  wp_empty_opts.strategy = ReductionStrategy::kWprobdd;
+  const auto res_wp_empty = ReduceSequence(a512, target_a, pred_a, KeyToJson, IdOf, wp_empty_opts);
+  CHECK_EQ(static_cast<int>(res_wp_empty.outcome),
+           static_cast<int>(ReductionOutcome::kVerified1Minimal));
+  CHECK_TRUE(res_wp_empty.one_minimal_verified);
+  CHECK_EQ(res_wp_empty.evaluations_used, res_p.evaluations_used);
+  CHECK_TRUE(ExtractIds(res_wp_empty.reduced_items) ==
+             (std::vector<std::uint64_t>{37ULL, 168ULL, 341ULL, 496ULL}));
+
+  // Heavy interleaved irrelevant bursts (weight 500) vs light core (weight 1):
+  // wprobdd must reach the exact same core with fewer evaluations and lower budget weight.
+  std::vector<SyntheticItem> weighted;
+  std::vector<double> weights;
+  const std::vector<std::uint64_t> core = {10ULL, 30ULL, 50ULL, 70ULL, 90ULL, 110ULL, 126ULL};
+  auto is_core = [&](std::uint64_t id) {
+    for (std::uint64_t c : core) {
+      if (id == c) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (std::uint64_t id = 1ULL; id <= 126ULL; ++id) {
+    weighted.push_back(SyntheticItem{id, is_core(id) ? 1 : 0});
+    weights.push_back(is_core(id) ? 1.0 : 500.0);
+  }
+  const SyntheticKey target_w{1ULL, 126ULL};
+  const auto pred_w = [&](const std::vector<SyntheticItem>& cand) -> PredicateResult<SyntheticKey> {
+    std::size_t hits = 0U;
+    for (const auto& ev : cand) {
+      if (is_core(ev.id)) {
+        ++hits;
+      }
+    }
+    if (hits == core.size()) {
+      return {Verdict::kTargetReproduced, target_w, 1ULL, ""};
+    }
+    return {Verdict::kClean, std::nullopt, 1ULL, ""};
+  };
+
+  ReduceOptions unw_opts;
+  unw_opts.strategy = ReductionStrategy::kProbdd;
+  const auto unw = ReduceSequence(weighted, target_w, pred_w, KeyToJson, IdOf, unw_opts);
+  ReduceOptions w_opts;
+  w_opts.strategy = ReductionStrategy::kWprobdd;
+  w_opts.element_weights = weights;
+  const auto wres = ReduceSequence(weighted, target_w, pred_w, KeyToJson, IdOf, w_opts);
+  CHECK_TRUE(unw.one_minimal_verified);
+  CHECK_TRUE(wres.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(wres.reduced_items) == core);
+  CHECK_TRUE(wres.evaluations_used < unw.evaluations_used);
+
+  // Sanitization: non-finite / negative weights and out-of-range initial probability never crash.
+  ReduceOptions dirty_opts;
+  dirty_opts.strategy = ReductionStrategy::kWprobdd;
+  dirty_opts.probdd_initial_prob = -5.0;
+  dirty_opts.element_weights = {-1.0, 0.0, std::numeric_limits<double>::infinity(),
+                                -std::numeric_limits<double>::infinity(),
+                                std::numeric_limits<double>::quiet_NaN()};
+  const auto dirty = ReduceSequence(weighted, target_w, pred_w, KeyToJson, IdOf, dirty_opts);
+  CHECK_TRUE(dirty.one_minimal_verified);
+  CHECK_TRUE(ExtractIds(dirty.reduced_items) == core);
+
+  // Tight budget stops honestly with one_minimal_verified == false.
+  ReduceOptions tight;
+  tight.strategy = ReductionStrategy::kProbdd;
+  tight.max_evaluations = 1ULL;
+  const auto t_res = ReduceSequence(weighted, target_w, pred_w, KeyToJson, IdOf, tight);
+  CHECK_EQ(static_cast<int>(t_res.outcome), static_cast<int>(ReductionOutcome::kBudgetExhausted));
+  CHECK_FALSE(t_res.one_minimal_verified);
+  CHECK_EQ(t_res.evaluations_used, 1ULL);
+}
+
 }  // namespace
 
 int main() {
@@ -1109,5 +1234,6 @@ int main() {
           TestHierarchicalAndDependencyBudgetCancelAndErrors);
   RunTest("serialize_verification_json_large_ids", TestSerializeVerificationJsonLargeIds);
   RunTest("reduce_sequence_with_baseline", TestReduceSequenceWithBaseline);
+  RunTest("probdd_and_wprobdd_strategies", TestProbddAndWprobddStrategies);
   return replayfold::test::SummarizeAndExitCode("test_reduce");
 }

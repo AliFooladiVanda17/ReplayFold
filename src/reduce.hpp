@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -75,8 +76,26 @@ namespace replayfold {
 //     (4) The explicit exhaustive `final_verify` single-deletion pass ordered
 //         by ascending `(removal_priority, -orig_index)` (restarting only when
 //         `m` strictly decreases).
+//   * `kProbdd` (Wang et al., ESEC/FSE 2021) and `kWprobdd` (Zhou et al., ICSE
+//     2025) sanitize `probdd_initial_prob` into `p_0 in [0.01, 0.99]` (non-finite
+//     -> `0.1`) and positive finite weights (missing/non-positive/non-finite ->
+//     `1.0`). Each loop iteration either permanently removes `>= 1` item from
+//     `current_indices` (accepted), sets a single rejected item to `p = 1.0`,
+//     or strictly increases `>= 2` items' probabilities via Bayes posterior
+//     `p[j] / (1 - prod(1 - p[k]))` with a minimum step floor of `1e-6`
+//     (snapping to `1.0` within `1e-12`). A `best_s == m` full-sequence drop is
+//     attempted at most once per run (handling always-failing traces cleanly).
+//     Because prefix optimality implies `sum_{j in D} p[j] < 1` for `|D| >= 2`
+//     (when `p_0 >= 0.5`, `|D| == 1` always; for `p_0 < 0.5`, `denom <= 1 -
+//     p_0 * (1 - p_0)`), every non-capping multi-item rejection strictly drops
+//     the potential `sum -log(p[j])` by at least `2 * p_0 * (1 - p_0)`. Even
+//     under extreme IEEE-754 rounding, the `1e-6` step floor guarantees finite
+//     termination. Afterward, the explicit exhaustive `final_verify`
+//     single-deletion pass guarantees 1-minimality (restarting only when `m`
+//     strictly decreases).
 // - Cost per check: `O(m)` candidate materialization + 1 predicate call +
-//   `O(N)` bounded monotonicity bookkeeping while `!non_monotonic_observed`.
+//   `O(N)` bounded monotonicity bookkeeping while `!non_monotonic_observed`
+//   (plus `O(m log m)` candidate sorting per iteration for `kProbdd`/`kWprobdd`).
 // - Worst-case predicate calls (excluding early budget/cancel/error exits):
 //   * `kSingleDelete`: at most `1 + N(N + 1)/2` (`O(N^2)`). Its terminating
 //     pass already exhaustively tests every item in the final `reduced_items`.
@@ -104,8 +123,20 @@ namespace replayfold {
 //       case.
 //     (Typical case with truthful hints: disconnected low-priority noise is
 //     dropped in 1 trial, redundant co-dependent groups in 1 trial each.)
+//   * `kProbdd` / `kWprobdd`: baseline (`1`) + loop (`O(N)` expected on
+//     monotone sparse/dense traces; in exact arithmetic for fixed
+//     `p_0 in [0.01, 0.99]`, at most `3N + N * log(1 / p_0) / (2 * p_0 * (1 - p_0))`
+//     loop trials for `p_0 < 0.5` and `<= N` single-item rejections plus `<= N`
+//     accepts for `p_0 >= 0.5`) + `final_verify` (`<= N` when irreducible,
+//     `<= N(N + 1)/2` with non-monotonic restarts), i.e., `O(N^2)` worst case.
+//     Under extreme IEEE-754 rounding stalls, the `1e-6` minimum probability
+//     bump still strictly bounds loop steps finitely.
+//     When `element_weights` is empty (or all entries default to `1.0`),
+//     `kWprobdd` makes identical decisions and trial counts to `kProbdd`.
 // - Memory use:
 //   * Working index lists, masks & reusable candidate buffer: `O(N)`.
+//   * `kProbdd` / `kWprobdd`: `O(N)` for per-item probabilities, optional
+//     sanitized weights, candidate list, and drop buffers.
 //   * `kDependency` advisory graph (only when hints are supplied): `O(N + E)`
 //     for sanitized edges, adjacency lists, union-find, and BFS buffers, plus
 //     capped exact closure deduplication (`<= 256` sets, `<= 32768` indices).
@@ -122,6 +153,8 @@ enum class ReductionStrategy : std::uint8_t {
   kDdmin,
   kHierarchical,
   kDependency,
+  kProbdd,
+  kWprobdd,
 };
 
 inline std::string_view ToString(ReductionStrategy strategy) noexcept {
@@ -134,6 +167,10 @@ inline std::string_view ToString(ReductionStrategy strategy) noexcept {
       return "hierarchical";
     case ReductionStrategy::kDependency:
       return "dependency";
+    case ReductionStrategy::kProbdd:
+      return "probdd";
+    case ReductionStrategy::kWprobdd:
+      return "wprobdd";
   }
   return "unknown";
 }
@@ -150,6 +187,12 @@ inline std::optional<ReductionStrategy> ParseReductionStrategy(std::string_view 
   }
   if (text == "dependency") {
     return ReductionStrategy::kDependency;
+  }
+  if (text == "probdd") {
+    return ReductionStrategy::kProbdd;
+  }
+  if (text == "wprobdd") {
+    return ReductionStrategy::kWprobdd;
   }
   return std::nullopt;
 }
@@ -233,6 +276,8 @@ struct ReduceOptions {
   std::size_t max_trial_log_entries = 2000U;
   std::function<bool()> is_cancelled;
   std::optional<DependencyHint> dependency_hint;
+  double probdd_initial_prob = 0.1;
+  std::vector<double> element_weights;
 };
 
 inline ReduceOptions DefaultDependencyReduceOptions() {
@@ -268,6 +313,30 @@ inline constexpr std::size_t kMaxClosureDedupEntries = 256U;
 inline constexpr std::size_t kMaxClosureDedupIndices = 32768U;
 inline constexpr std::size_t kDependencyFallbackThreshold = 16U;
 inline constexpr std::size_t kMinClosureEdgeBudget = 4096U;
+inline constexpr double kProbddDefaultProb = 0.1;
+inline constexpr double kProbddMinProb = 0.01;
+inline constexpr double kProbddMaxProb = 0.99;
+inline constexpr double kProbddEpsilon = 1e-12;
+inline constexpr double kProbddMinStep = 1e-6;
+
+inline double SanitizeProbddInitialProb(double raw) noexcept {
+  if (!std::isfinite(raw)) {
+    return kProbddDefaultProb;
+  }
+  return std::clamp(raw, kProbddMinProb, kProbddMaxProb);
+}
+
+inline double SanitizeElementWeight(const std::vector<double>& weights,
+                                    std::size_t orig_idx) noexcept {
+  if (orig_idx >= weights.size()) {
+    return 1.0;
+  }
+  const double weight = weights[orig_idx];
+  if (!std::isfinite(weight) || !(weight > 0.0)) {
+    return 1.0;
+  }
+  return weight;
+}
 
 template <typename T>
 struct IsStdFunction : std::false_type {};
@@ -555,6 +624,194 @@ inline ReductionOutcome ToReductionOutcome(EvalStatus status) noexcept {
   return ReductionOutcome::kInternalError;
 }
 
+// Deterministic Probabilistic Delta Debugging (Wang et al., ESEC/FSE 2021) and
+// Weighted Probabilistic Delta Debugging (Zhou et al., ICSE 2025).
+//
+// Soundness: every accepted deletion is confirmed by replay via `evaluate`.
+// Callers must run the exhaustive `final_verify` single-deletion pass after
+// this loop completes before claiming 1-minimality.
+template <typename ItemT, typename EvaluateFn>
+std::optional<ReductionOutcome> RunProbdd(bool use_weights, const std::vector<ItemT>& input,
+                                          std::vector<std::size_t>& current_indices,
+                                          std::vector<std::size_t>& removed_from_input,
+                                          std::vector<ItemT>& candidate_buffer,
+                                          const ReduceOptions& options, EvaluateFn&& evaluate) {
+  if (current_indices.empty()) {
+    return std::nullopt;
+  }
+
+  const std::string_view phase = use_weights ? "wprobdd" : "probdd";
+  const double initial_prob = SanitizeProbddInitialProb(options.probdd_initial_prob);
+
+  std::vector<double> probs(input.size(), initial_prob);
+  std::vector<double> weights;
+  if (use_weights) {
+    weights.assign(input.size(), 1.0);
+    for (const std::size_t orig_idx : current_indices) {
+      weights[orig_idx] = SanitizeElementWeight(options.element_weights, orig_idx);
+    }
+  }
+
+  std::vector<std::uint8_t> drop_mask(input.size(), 0U);
+  std::vector<std::size_t> cand;
+  cand.reserve(current_indices.size());
+  std::vector<std::size_t> drop_sorted;
+  drop_sorted.reserve(current_indices.size());
+  bool empty_trace_tried = false;
+
+  while (!current_indices.empty()) {
+    cand.clear();
+    for (const std::size_t orig_idx : current_indices) {
+      if (probs[orig_idx] < 1.0 - kProbddEpsilon) {
+        cand.push_back(orig_idx);
+      }
+    }
+    if (cand.empty()) {
+      break;
+    }
+
+    if (use_weights) {
+      std::sort(cand.begin(), cand.end(), [&](std::size_t lhs, std::size_t rhs) {
+        const double lhs_ratio = probs[lhs] / weights[lhs];
+        const double rhs_ratio = probs[rhs] / weights[rhs];
+        if (lhs_ratio < rhs_ratio) {
+          return true;
+        }
+        if (rhs_ratio < lhs_ratio) {
+          return false;
+        }
+        if (weights[lhs] > weights[rhs]) {
+          return true;
+        }
+        if (weights[rhs] > weights[lhs]) {
+          return false;
+        }
+        return lhs > rhs;
+      });
+    } else {
+      std::sort(cand.begin(), cand.end(), [&](std::size_t lhs, std::size_t rhs) {
+        if (probs[lhs] < probs[rhs]) {
+          return true;
+        }
+        if (probs[rhs] < probs[lhs]) {
+          return false;
+        }
+        return lhs > rhs;
+      });
+    }
+
+    double keep_prob = 1.0;
+    double sum_w = 0.0;
+    std::size_t best_s = 1U;
+    double best_gain = -1.0;
+    for (std::size_t idx = 0U; idx < cand.size(); ++idx) {
+      const std::size_t orig_idx = cand[idx];
+      const double item_weight = use_weights ? weights[orig_idx] : 1.0;
+      const double next_sum_w = sum_w + item_weight;
+      if (idx > 0U && !std::isfinite(next_sum_w)) {
+        break;
+      }
+      sum_w = next_sum_w;
+      keep_prob *= (1.0 - probs[orig_idx]);
+      const double gain = sum_w * keep_prob;
+      if (idx > 0U && !std::isfinite(gain)) {
+        break;
+      }
+      if (idx == 0U || gain > best_gain + kProbddEpsilon * best_gain) {
+        best_gain = gain;
+        best_s = idx + 1U;
+      }
+      if (keep_prob < kProbddEpsilon) {
+        break;
+      }
+    }
+
+    // Allow trying the empty subsequence at most once (handles always-failing traces).
+    if (best_s == current_indices.size() && empty_trace_tried) {
+      if (best_s > 1U) {
+        --best_s;
+      } else {
+        probs[cand[0]] = 1.0;
+        continue;
+      }
+    }
+    if (best_s == current_indices.size()) {
+      empty_trace_tried = true;
+    }
+
+    drop_sorted.clear();
+    for (std::size_t idx = 0U; idx < best_s; ++idx) {
+      drop_sorted.push_back(cand[idx]);
+    }
+    std::sort(drop_sorted.begin(), drop_sorted.end());
+
+    for (const std::size_t orig_idx : drop_sorted) {
+      drop_mask[orig_idx] = 1U;
+    }
+    candidate_buffer.clear();
+    for (const std::size_t orig_idx : current_indices) {
+      if (drop_mask[orig_idx] == 0U) {
+        candidate_buffer.push_back(input[orig_idx]);
+      }
+    }
+
+    const EvalOutcome eval = evaluate(candidate_buffer, phase, drop_sorted);
+    if (eval.status == EvalStatus::kBudgetExhausted || eval.status == EvalStatus::kCancelled ||
+        eval.status == EvalStatus::kInternalError) {
+      for (const std::size_t orig_idx : drop_sorted) {
+        drop_mask[orig_idx] = 0U;
+      }
+      return ToReductionOutcome(eval.status);
+    }
+
+    if (eval.status == EvalStatus::kAccepted) {
+      removed_from_input = MergeDisjointSorted(removed_from_input, drop_sorted);
+      std::size_t write_pos = 0U;
+      for (std::size_t read_pos = 0U; read_pos < current_indices.size(); ++read_pos) {
+        const std::size_t orig_idx = current_indices[read_pos];
+        if (drop_mask[orig_idx] == 0U) {
+          current_indices[write_pos++] = orig_idx;
+        }
+      }
+      current_indices.resize(write_pos);
+      for (const std::size_t orig_idx : drop_sorted) {
+        drop_mask[orig_idx] = 0U;
+      }
+      continue;
+    }
+
+    for (const std::size_t orig_idx : drop_sorted) {
+      drop_mask[orig_idx] = 0U;
+    }
+
+    if (drop_sorted.size() == 1U) {
+      probs[drop_sorted[0]] = 1.0;
+    } else {
+      double all_irrelevant_prob = 1.0;
+      for (std::size_t idx = 0U; idx < best_s; ++idx) {
+        all_irrelevant_prob *= (1.0 - probs[cand[idx]]);
+      }
+      const double denom = 1.0 - all_irrelevant_prob;
+      if (denom > kProbddEpsilon) {
+        for (const std::size_t orig_idx : drop_sorted) {
+          const double cur_p = probs[orig_idx];
+          const double updated = cur_p / denom;
+          const double bumped = std::max(updated, cur_p + kProbddMinStep);
+          probs[orig_idx] = (bumped >= 1.0 - kProbddEpsilon) ? 1.0 : bumped;
+        }
+      } else {
+        for (const std::size_t orig_idx : drop_sorted) {
+          const double cur_p = probs[orig_idx];
+          const double bumped = std::max(cur_p * 2.0, cur_p + kProbddMinStep);
+          probs[orig_idx] = (bumped >= 1.0 - kProbddEpsilon) ? 1.0 : bumped;
+        }
+      }
+    }
+  }
+
+  return std::nullopt;
+}
+
 }  // namespace detail
 
 namespace detail {
@@ -574,7 +831,9 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
   if (options.strategy != ReductionStrategy::kSingleDelete &&
       options.strategy != ReductionStrategy::kDdmin &&
       options.strategy != ReductionStrategy::kHierarchical &&
-      options.strategy != ReductionStrategy::kDependency) {
+      options.strategy != ReductionStrategy::kDependency &&
+      options.strategy != ReductionStrategy::kProbdd &&
+      options.strategy != ReductionStrategy::kWprobdd) {
     result.outcome = ReductionOutcome::kInternalError;
     result.one_minimal_verified = false;
     result.reduced_items = input;
@@ -1082,6 +1341,21 @@ ReductionResult<ItemT, FailureKeyT> ReduceSequenceImpl(
       return finalize_partial(*abort_outcome);
     }
 
+    // Explicit uninterrupted final exhaustive single-deletion verification pass.
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            run_exhaustive_single_delete("final_verify");
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
+  } else if (options.strategy == ReductionStrategy::kProbdd ||
+             options.strategy == ReductionStrategy::kWprobdd) {
+    const bool use_weights = (options.strategy == ReductionStrategy::kWprobdd);
+    if (const std::optional<ReductionOutcome> abort_outcome =
+            detail::RunProbdd(use_weights, input, current_indices, removed_from_input,
+                              candidate_buffer, options, evaluate);
+        abort_outcome.has_value()) {
+      return finalize_partial(*abort_outcome);
+    }
     // Explicit uninterrupted final exhaustive single-deletion verification pass.
     if (const std::optional<ReductionOutcome> abort_outcome =
             run_exhaustive_single_delete("final_verify");

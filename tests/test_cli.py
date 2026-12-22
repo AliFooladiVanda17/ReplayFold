@@ -1213,6 +1213,60 @@ class TestReplayFoldCli(unittest.TestCase):
             self.assertEqual(uh.returncode, 0, uh.stderr)
             self.assertIn("Content-Security-Policy", uni_html.read_text(encoding="utf-8"))
 
+    def test_probdd_and_wprobdd_cli(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="replayfold_probdd_") as tmp_str:
+            work = Path(tmp_str)
+            allowed_keys = {
+                "schema",
+                "schema_version",
+                "strategy",
+                "outcome",
+                "one_minimal_verified",
+                "cold_replay_verified",
+                "non_monotonic_observed",
+                "original_count",
+                "reduced_count",
+                "evaluations_used",
+                "invalid_candidates",
+                "budget_limit",
+                "retained_event_ids",
+                "baseline_target",
+                "single_deletion_checks",
+                "trials_truncated",
+                "trials",
+            }
+            cases = [
+                ("retry", ["37", "168", "341", "496"]),
+                ("dispatch", ["85", "170", "256", "341", "426"]),
+            ]
+            for case, expected_ids in cases:
+                trace = work / f"{case}_512.jsonl"
+                gen = run_cli(self.cli, "generate", "--case", case, "--seed", "17", "--events", "512", "--out", str(trace))
+                self.assertEqual(gen.returncode, 0, gen.stderr)
+                for strat in ("probdd", "wprobdd"):
+                    out_trace = work / f"{case}_{strat}.jsonl"
+                    out_verif = work / f"{case}_{strat}.json"
+                    red = run_cli(
+                        self.cli,
+                        "reduce",
+                        str(trace),
+                        "--strategy",
+                        strat,
+                        "--out",
+                        str(out_trace),
+                        "--verification-out",
+                        str(out_verif),
+                    )
+                    self.assertEqual(red.returncode, 0, red.stderr)
+                    data = json.loads(red.stdout)
+                    self.assertEqual(data, json.loads(out_verif.read_text(encoding="utf-8")))
+                    self.assertTrue(set(data.keys()).issubset(allowed_keys))
+                    self.assertEqual(data["strategy"], strat)
+                    self.assertEqual(data["outcome"], "verified_1_minimal")
+                    self.assertTrue(data["one_minimal_verified"])
+                    self.assertTrue(data["cold_replay_verified"])
+                    self.assertEqual(data["retained_event_ids"], expected_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

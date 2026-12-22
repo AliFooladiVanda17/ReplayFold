@@ -8,6 +8,7 @@
 #include "scheduler.hpp"
 #include "stream.hpp"
 #include "timetravel.hpp"
+#include "trace_internal.hpp"
 
 #include <algorithm>
 #include <csignal>
@@ -143,7 +144,7 @@ void PrintUsage(std::ostream& os) {
      << "  replayfold replay <trace.jsonl> --policy faulty|fixed [--expect <verdict>] "
         "[--validate-full-history] [--stream]\n"
      << "  replayfold reduce <trace.jsonl> --strategy "
-        "single_delete|ddmin|hierarchical|dependency --out <path> "
+        "single_delete|ddmin|hierarchical|dependency|probdd|wprobdd --out <path> "
         "[--verification-out <path>] [--budget <u64>] [--checkpoint-cache] [--force]\n"
      << "  replayfold compare <trace.jsonl> --out <path> [--validate-full-history] "
         "[--force]\n"
@@ -920,7 +921,8 @@ int HandleReduce(const std::vector<std::string_view>& args) {
     PrintErrorJsonAndStderr(
         replayfold::Verdict::kMalformedInput,
         {"invalid_strategy",
-         "expected single_delete|ddmin|hierarchical|dependency, got: " + std::string(*strategy_str),
+         "expected single_delete|ddmin|hierarchical|dependency|probdd|wprobdd, got: " +
+             std::string(*strategy_str),
          0U, 0U, 0U});
     return replayfold::ReduceExitCode(replayfold::Verdict::kMalformedInput);
   }
@@ -1132,6 +1134,17 @@ int HandleReduce(const std::vector<std::string_view>& args) {
   reduce_opts.max_evaluations = budget;
   reduce_opts.max_trial_log_entries = 256U;
   reduce_opts.is_cancelled = IsCancelled;
+  if (*strategy == replayfold::ReductionStrategy::kWprobdd) {
+    // Per WDD (Zhou et al., ICSE 2025), weight each event by its serialized JSONL byte size.
+    reduce_opts.element_weights.reserve(trace.events.size());
+    std::string line_buf;
+    line_buf.reserve(256U);
+    for (const replayfold::Event& ev : trace.events) {
+      line_buf.clear();
+      replayfold::AppendTraceEventJsonl(ev, line_buf);
+      reduce_opts.element_weights.push_back(static_cast<double>(line_buf.size()));
+    }
+  }
 
   auto result = replayfold::ReduceSequenceWithBaselineAndDependencies(
       trace.events, baseline_target, baseline_pred, predicate, key_to_json, id_of, dep_provider,

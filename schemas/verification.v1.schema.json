@@ -23,7 +23,9 @@
   "properties": {
     "schema": { "const": "replayfold.verification" },
     "schema_version": { "const": 1 },
-    "strategy": { "enum": ["single_delete", "ddmin", "hierarchical", "dependency"] },
+    "strategy": {
+      "enum": ["single_delete", "ddmin", "hierarchical", "dependency", "probdd", "wprobdd"]
+    },
     "outcome": {
       "enum": [
         "verified_1_minimal",
