@@ -4,14 +4,16 @@
 
 ReplayFold is a standalone ISO C++20 discrete-event simulator, trace reducer, and offline comparison tool that answers four questions for a failed synthetic simulation: **what happened**, **which events are necessary to reproduce it**, **where faulty and fixed policies first differ**, and **how to export a standalone regression test**.
 
-- **Offline trace viewer:** Open [docs/index.html](docs/index.html) directly in a browser via `file://` (`348,539` bytes, LF-only, zero external requests, `tools/report.py --check-drift` passing). No demo video has been captured yet ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
+![ReplayFold offline viewer interactive walkthrough: Case B conflict, stale release, 1-minimality proof, and Case A double move](docs/assets/replayfold-demo.gif)
+
+*Animated demo recorded directly from live headless Chrome rendering [docs/index.html](docs/index.html) (`960×768`, `13` frames, `20s` loop, `680 KiB`; reproducible via [tools/record_demo.py](tools/record_demo.py)).*
+
+- **Offline trace viewer:** Open [docs/index.html](docs/index.html) directly in a browser via `file://` (`348,539` bytes, LF-only, zero external requests, `tools/report.py --check-drift` passing).
 - **Scope:** Zero third-party C++ runtime dependencies, no network calls, and synthetic data only. Every verdict is **simulation evidence** from two bounded models (`retry` and `dispatch`).
 
-![Case B loading-bay conflict at event 426 comparing faulty dual local claims against fixed denial](docs/assets/case-b-conflict-426.png)
-
-| Case B stale release (`event_id 341`: old `11` vs active `12`) | Case A double move (`event_id 496`: `pos 2` vs `pos 1`) |
-| :---: | :---: |
-| ![Case B stale release at event 341](docs/assets/case-b-stale-release-341.png) | ![Case A double move at event 496](docs/assets/case-a-double-move-496.png) |
+| Case B conflict (`event_id 426`) | Case B stale release (`event_id 341`) | Case A double move (`event_id 496`) |
+| :---: | :---: | :---: |
+| ![Case B loading-bay conflict at event 426](docs/assets/case-b-conflict-426.png) | ![Case B stale release at event 341](docs/assets/case-b-stale-release-341.png) | ![Case A double move at event 496](docs/assets/case-a-double-move-496.png) |
 
 *Real headless Chrome captures of [docs/index.html](docs/index.html) (offline `file://`, `0` console errors, `0` external requests, WCAG 2.2 AA automated contrast `>= 4.99:1`).*
 
@@ -134,25 +136,25 @@ Observed key outputs:
 - Step 6: `Ran 2 tests in 0.046s — OK`, exit `0`.
 - Step 8: `drift check passed: D:\ReplayFold\docs\index.html (348539 bytes)`, exit `0`.
 
-`replayfold reduce` accepts `--strategy single_delete|ddmin|hierarchical|dependency`, optional `--budget <u64>`, and opt-in `--checkpoint-cache`. Run `replayfold --help` for full syntax.
+`replayfold reduce` accepts `--strategy single_delete|ddmin|hierarchical|dependency|probdd|wprobdd`, optional `--budget <u64>`, and opt-in `--checkpoint-cache`. Run `replayfold --help` for full syntax.
 
 ---
 
 ## Measured Benchmark Highlights
 
-Source: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) (raw data: [docs/benchmarks/raw/results.json](docs/benchmarks/raw/results.json)). Measured on Windows 11, MSVC `19.44.35229.0` Release (`/O2 /Ob2 /DNDEBUG`), `seed=17`, `n=5` (512) or `n=3` (2048, 100k, and 1M `--stream`). Subprocess timings include an **~`20.27 ms` spawn floor** (`replayfold --version`).
+Source: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) (raw data: [docs/benchmarks/raw/results.json](docs/benchmarks/raw/results.json)). Measured on Windows 11, MSVC `19.44.35229.0` Release (`/O2 /Ob2 /DNDEBUG`), `seed=17`, `n=5` (512) or `n=3` (2048, 100k, and 1M `--stream`). Subprocess timings include an **~`18.24 ms` spawn floor** (`replayfold --version`).
 
 | Finding | Workload | Measured Result |
 | --- | --- | --- |
-| `hierarchical` wins on heavy coupling | `dispatch_interdep_512` (496/512 on bay `X`) | **`176.91 ms`**, `1,473` evals, `135` kept vs `ddmin`'s `883.65 ms`, `15,010` evals, `217` kept (**`5.00×`**) |
-| `dependency` slices isolated noise | `retry_std_512` / `retry_std_2048` | **`6` evals** (`23.86 ms` / `26.65 ms`) vs `529` / `2,065` for `single_delete` |
-| `dependency` slices isolated Case B | `dispatch_std_512` / `dispatch_std_2048` | **`8` evals** (`25.58 ms` / `31.90 ms`) vs `518` / `2,054` for `single_delete` |
-| Opt-in `--checkpoint-cache` v2 | `dispatch_std_2048` / `dispatch_interdep_512` | `66.12 ms` (`0.85×` vs `ddmin`, `15.99 MiB`, down from `147.01 ms`) / `880.76 ms` (`1.00×`, `10.71 MiB`) |
-| 100k in-memory clean replay | `retry_clean_100000` / `dispatch_clean_100000` | **`226.09 ms`** (`38.70 MiB` RSS) / **`300.75 ms`** (`45.80 MiB` RSS) |
-| **1M `--stream` clean replay** | `retry_clean_1000000_stream` (`111.22 MiB`) | **`1,822.54 ms`** (`548,684` rec/s, `61.02 MiB/s`, **`29.38 MiB` RSS**; gen `183.20 ms` / `4.82 MiB`) |
-| **1M `--stream` clean replay** | `dispatch_clean_1000000_stream` (`134.80 MiB`) | **`2,876.62 ms`** (`347,630` rec/s, `46.86 MiB/s`, **`158.61 MiB` RSS**; gen `205.77 ms` / `4.79 MiB`) |
+| **`wprobdd` (ICSE 2025) wins on dense coupling** | `dispatch_interdep_512` (496/512 on bay `X`) | **`117.56 ms`**, **`712` evals**, `149` kept vs `ddmin`'s `901.03 ms`, `15,010` evals, `217` kept (**`7.66×`** faster; **`1.59×`** vs `hierarchical`) |
+| **`probdd` (ESEC/FSE 2021) on dense coupling** | `dispatch_interdep_512` | **`138.22 ms`**, **`868` evals**, `191` kept (**`6.52×`** vs `ddmin`; **`1.35×`** vs `hierarchical`) |
+| `hierarchical` retains fewer on coupling | `dispatch_interdep_512` | `186.78 ms`, `1,473` evals, `135` kept (`dependency`: `373.10 ms`, `113` kept) |
+| `dependency` slices isolated noise | `retry_std_2048` / `dispatch_std_2048` | **`6` evals** (`25.36 ms`) / **`8` evals** (`29.19 ms`) |
+| `probdd`/`wprobdd` trade-off on sparse `N=2048` | `dispatch_std_2048` (fixed `p_init=0.1`) | `265` / `257` evals (`167.49` / `169.49 ms`) vs `ddmin` `206` (`68.84 ms`), `hierarchical` `110` (`45.35 ms`) |
+| **1M `--stream` clean replay** | `retry_clean_1000000_stream` (`111.22 MiB`) | **`1,852.68 ms`** (`539,758` rec/s, **`29.21 MiB` RSS**) |
+| **1M `--stream` clean replay** | `dispatch_clean_1000000_stream` (`134.80 MiB`) | **`2,886.64 ms`** (`346,424` rec/s, **`158.62 MiB` RSS**) |
 
-Because `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (`0.85×`) and `retry_std_2048` (`0.92×`), it remains **opt-in**. Only Windows MSVC Release was benchmarked; Linux/Clang timings and `p95`/`p99` tails are omitted.
+Because `--checkpoint-cache` shows overlapping ranges at `N <= 2048`, it remains **opt-in**, and `probdd`/`wprobdd` remain selectable alongside `ddmin`/`hierarchical`/`dependency` (fixed `p_init=0.1` excels on dense coupling and trails on sparse traces). Only Windows MSVC Release was benchmarked; Linux/Clang timings and `p95`/`p99` tails are omitted.
 
 ---
 
@@ -160,8 +162,8 @@ Because `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (
 
 | Category | Links |
 | --- | --- |
-| **Viewer** | [docs/index.html](docs/index.html) · [tools/report.py](tools/report.py) · [tools/view.html](tools/view.html) · [web/viewer.js](web/viewer.js) · [web/viewer.css](web/viewer.css) |
-| **Core Docs** | [DESIGN.md](docs/DESIGN.md) · [TRACE.md](docs/TRACE.md) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [ALGORITHMS.md](docs/ALGORITHMS.md) · [TESTING.md](docs/TESTING.md) · [LIMITATIONS.md](docs/LIMITATIONS.md) · [DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) · [PLAN.md](docs/PLAN.md) · [STATUS.md](docs/STATUS.md) |
+| **Viewer** | [docs/index.html](docs/index.html) · [tools/record_demo.py](tools/record_demo.py) · [tools/report.py](tools/report.py) · [tools/view.html](tools/view.html) · [web/viewer.js](web/viewer.js) · [web/viewer.css](web/viewer.css) |
+| **Core Docs** | [DESIGN.md](docs/DESIGN.md) · [TRACE.md](docs/TRACE.md) · [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [ALGORITHMS.md](docs/ALGORITHMS.md) · [RESEARCH.md](docs/RESEARCH.md) · [TESTING.md](docs/TESTING.md) · [LIMITATIONS.md](docs/LIMITATIONS.md) · [DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) · [PLAN.md](docs/PLAN.md) · [STATUS.md](docs/STATUS.md) |
 | **ADRs** | [0001: Trace Format & Strict JSON](docs/ADR/0001-trace-format-and-strict-json.md) · [0002: Oracle Separation & Failure Identity](docs/ADR/0002-oracle-separation-and-failure-identity.md) |
 | **JSON Schemas** | [trace.v1](schemas/trace.v1.schema.json) · [verification.v1](schemas/verification.v1.schema.json) · [report.v1](schemas/report.v1.schema.json) |
 | **Examples** | [retry-golden.jsonl](examples/retry-golden.jsonl) · [dispatch-golden.jsonl](examples/dispatch-golden.jsonl) · [retry-512-seed17.jsonl](examples/retry-512-seed17.jsonl) · [dispatch-512-seed17.jsonl](examples/dispatch-512-seed17.jsonl) |

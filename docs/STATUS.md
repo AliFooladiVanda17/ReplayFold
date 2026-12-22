@@ -1,10 +1,15 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-21 (`0.1.0-rc` publish-ready local checkpoint)
+Last updated: 2026-12-22 (Phase 2: ProbDD/WProbDD, RESEARCH.md, animated demo GIF)
 
 ## Current State
 
-- Branch: `main` (local repository only; no remote configured, no push, no tags, no public release)
+- Branch: `main` (pushed to `origin` at `4fa297b`; Phase 2 commits local pending user push)
+- Phase 2 additions:
+  - Deterministic `probdd` (Wang et al., ESEC/FSE 2021) and `wprobdd` (Zhou et al., ICSE 2025) in `src/reduce.hpp`, `src/main.cpp` (serialized JSONL byte weights), `schemas/verification.v1.schema.json`, `tests/test_reduce.cpp`, and `tests/test_cli.py`
+  - Literature survey: `docs/RESEARCH.md` (30/30 relative links verified; verified citations only)
+  - Real animated demo GIF: `tools/record_demo.py` + `docs/assets/replayfold-demo.gif` (`680,310` bytes, `960x768`, `13` frames, `20s` infinite loop, decoded & verified animating in live Chrome), embedded in `README.md`
+  - Head-to-head 7-variant Release benchmarks (`docs/benchmarks/RESULTS.md` verified byte-for-byte against `raw/results.json`, `34,100` chars): `wprobdd` `7.66x` / `probdd` `6.52x` faster than `ddmin` on dense coupled `dispatch_interdep_512`; fixed `p_init=0.1` trails `ddmin`/`hierarchical`/`dependency` on sparse `N=2048`
 - Latest implementation commit: `a98ff3b` (`docs(release): add screenshots, 1M stream metrics, and sanitizer status`)
 - Build status: **Green (`0` warnings)** across:
   - Windows MSVC `19.44.35229` Debug, Release, and clean-checkout Release (`git archive HEAD`)
