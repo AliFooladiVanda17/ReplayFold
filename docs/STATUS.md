@@ -1,30 +1,38 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-22 (Phase 2: ProbDD/WProbDD, RESEARCH.md, animated demo GIF)
+Last updated: 2026-12-22 (Milestone: Portable Causal Trace Format `RFTB` v1 & Lock-Free Recording Core)
 
 ## Current State
 
-- Branch: `main` (pushed to `origin` at `4fa297b`; Phase 2 commits local pending user push)
-- Phase 2 additions:
+- Branch: `main` (pushed to `origin` at `4fa297b`; Phase 2 and Causal Core commits local pending user push)
+- Causal Core additions (`f4d3030`..`1663c14`):
+  - Specifications & public APIs: `docs/CAUSAL_TRACE.md`, `docs/ADR/0003-binary-causal-trace-and-clocks.md`, `include/replayfold/causal_clock.hpp`, `include/replayfold/cpg_format.hpp`, `include/replayfold/recorder.hpp`
+  - Clocks & cuts (`src/causal_clock.cpp`): sparse sorted `VectorClock`, flat-arena iterative `IntervalTreeClock` (Almeida-Shoker-Baquero 2008: `Seed`, `Peek`, `Fork`, `Join` with `kOverlappingIds`, Fig. 4 `Fill`, lexicographic `GrowCost`, canonical `Norm`, overflow-free `LessOrEqual`, iterative canonical ULEB128 codec), tri-state `IsConsistentCut` (no `join(C)` shortcut, explicit `kConsistentWithGap`)
+  - Wire format & CRC32C (`src/crc32c.hpp/.cpp`, `src/cpg_format.cpp`): pure ISO C++20 `constexpr` slice-by-8 Castagnoli CRC32C (`"" -> 0x00000000`, `"123456789" -> 0xE3069283`), zero-UB little-endian `RFTB` v1 codec/streaming reader-writer (64-byte header, mandatory vs. optional feature flags, unknown `kOptional` chunk CRC-verified stream skip, `kChunkIndex`, mandatory 64-byte `kEofTrailer` distinguishing `kEofComplete` vs. `kEofTruncatedCleanBoundary` vs. `kEofTruncatedMidRecord`, incremental chunk reads, iterative Kahn `ValidateCpgDag` checking causal + intra-actor clock monotonicity, `CheckConsistentCut`)
+  - Recording core & CLI (`src/recorder.cpp`, `src/main.cpp`, `CMakeLists.txt`): per-thread cache-line-padded (`alignas(64)`) lock-free/wait-free SPSC ring buffers (512-byte inline slots, zero hot-path heap allocs or global mutex), `BackpressurePolicy::{kBlock, kDropWithMarker, kFlushAsync}`, `OversizePolicy::{kDropWithMarker, kTruncateWithFlag}`, Boehm C++20 UB-free atomic seqlock gap mailbox with `snap_head` gate and `emitted_up_to_seq` trimming/reset, `std::shared_ptr` ring/wake lifetime keyed by monotonic `recorder_id_`, `Threads::Threads` `PUBLIC` link, and read-only `verify-cpg` / `inspect-cpg` CLI commands (JSONL v1 100% preserved)
+  - Verification & CI (`tests/test_causal_clock.cpp`, `tests/test_cpg_format.cpp`, `tests/test_recorder.cpp`, `tests/test_cpg_oracle.py`, `CMakePresets.json`, `.github/workflows/ci.yml`): 3 new C++20 suites (27k fuzz + every-byte crash truncation + multi-threaded conservation/idle-flush/final-drop/`kBlock`+`Stop()`/failing-sink/ABA/audit regressions), independent pure-Python `RFTB` v1 `struct.pack('<...')` + CRC32C oracle, and `linux-clang-tsan` CI job
+- Phase 2 additions (`f208da0`..`4ca7fb3`):
   - Deterministic `probdd` (Wang et al., ESEC/FSE 2021) and `wprobdd` (Zhou et al., ICSE 2025) in `src/reduce.hpp`, `src/main.cpp` (serialized JSONL byte weights), `schemas/verification.v1.schema.json`, `tests/test_reduce.cpp`, and `tests/test_cli.py`
   - Literature survey: `docs/RESEARCH.md` (30/30 relative links verified; verified citations only)
   - Real animated demo GIF: `tools/record_demo.py` + `docs/assets/replayfold-demo.gif` (`680,310` bytes, `960x768`, `13` frames, `20s` infinite loop, decoded & verified animating in live Chrome), embedded in `README.md`
   - Head-to-head 7-variant Release benchmarks (`docs/benchmarks/RESULTS.md` verified byte-for-byte against `raw/results.json`, `34,100` chars): `wprobdd` `7.66x` / `probdd` `6.52x` faster than `ddmin` on dense coupled `dispatch_interdep_512`; fixed `p_init=0.1` trails `ddmin`/`hierarchical`/`dependency` on sparse `N=2048`
-- Latest implementation commit: `a98ff3b` (`docs(release): add screenshots, 1M stream metrics, and sanitizer status`)
-- Build status: **Green (`0` warnings)** across:
-  - Windows MSVC `19.44.35229` Debug, Release, and clean-checkout Release (`git archive HEAD`)
+- Latest implementation commit: `1663c14` (`ci(tsan): add Linux Clang TSan preset and CI job`)
+- Build status (verified after all audit fixes): **Green (`0` compile warnings across `include/`, `src/`, and `tests/`)** on:
+  - Windows MSVC `19.44.35229` Debug (`win-msvc-debug`) and Release (`win-msvc-release`)
   - Windows Clang `21.1.8` Debug (`win-clang-debug`) and Release (`win-clang-release`)
-  - Windows Clang `21.1.8` ASan (`win-clang-asan-rel`) and UBSan (`win-clang-ubsan-mt`)
-- Test & static-check status:
-  - Clean-checkout MSVC Release CTest: `7/7` suites (`100%`, `9.67s`, incl. `test_fuzz_smoke` 25k mutated + 5k random)
-  - Clang 21 Debug / Release CTest: `7/7` suites (`11.58s` / `14.40s`)
-  - Clang 21 ASan / UBSan CTest: `7/7` suites (`13.69s` / `41.70s`, `0` memory bugs, `0` UB)
-  - Clean-checkout Python suite: `50/50` passed (`13.081s`: `30` blind oracle + `10` E2E CLI + `6` `test_report.py` + `4` `test_ai_adapter.py`)
-  - `clang-format --dry-run --Werror`: exit `0` across all `33` `.hpp`/`.cpp` files under `include/`, `src/`, `tests/`
-  - `clang-tidy` core library sweep: `0` `clang-analyzer-*` / `cert-*` issues (minor config & widening items fixed)
-  - Viewer offline audit: `30/30` live headless Chrome CDP checks passed (`0` console/external errors), automated WCAG 2.2 AA contrast min **`4.99:1`**, `3` real PNGs in `docs/assets/`, `tools/report.py --check-drift` passed (`348,539` bytes, LF-only)
-  - Benchmarks: `benchmarks/analyze_benchmarks.py --verify` passed byte-for-byte (`27,770` chars) including real `1,000,000`-event `--stream` generate/replay and `PrefixCheckpointCache` v2 measurements
-  - Local RC archive (gitignored): `dist/replayfold-0.1.0-rc-windows-x64.zip` (`1,054,578` bytes; SHA-256 `f20f40b79d892f320dd52a5d4d971986b337fce5f5393ee836a3c5a0625a066f`) extracted and smoke-tested (`--version`, golden `retry`/`dispatch`/`fixed`, `10k --stream` generate+replay, `--check-drift` OK)
+  - Windows Clang `21.1.8` ASan (`win-clang-asan-rel`) and UBSan (`win-clang-ubsan-mt`; 5 benign `LNK4217` linker warnings inside `clang_rt.ubsan_standalone-x86_64.lib` only)
+- Test & static-check status (exact observed runs on Causal Core milestone):
+  - `win-msvc-debug` CTest: **`10/10`** (`29.26s`, `0` warnings)
+  - `win-msvc-release` CTest: **`10/10`** (`17.36s`, `0` warnings)
+  - `win-clang-debug` CTest: **`10/10`** (`25.08s`, `0` warnings)
+  - `win-clang-release` CTest: **`10/10`** (`18.17s`, `0` warnings)
+  - `win-clang-asan-rel` CTest (`ASAN_OPTIONS=halt_on_error=1`): **`10/10`** (`19.47s`, `0` memory errors)
+  - `win-clang-ubsan-mt` CTest (`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`): **`10/10`** (`58.62s`, `0` UB errors)
+  - Python suite (`REPLAYFOLD_BIN=D:\ReplayFold\build\win-msvc-release\replayfold.exe`, `python -m unittest discover -s tests -p "test_*.py" -v`): **`54/54`** passed (`21.498s`: `30` blind JSONL oracle + `11` E2E CLI + `3` independent `RFTB` v1 binary oracle + `6` `test_report.py` + `4` `test_ai_adapter.py`)
+  - `clang-format --dry-run --Werror` across all `.hpp`/`.cpp` under `include/replayfold/`, `src/`, `tests/`: exit **`0`**
+  - Focused `clang-tidy` (`--checks=-*,clang-analyzer-*,bugprone-*,cert-*` on `src/crc32c.cpp`, `src/causal_clock.cpp`, `src/cpg_format.cpp`, `src/recorder.cpp`): exit **`0`**, `0` real `clang-analyzer-*` memory/null/UB/security defects (intentional `alignas(64)` padding, style-rule parameter warnings disabled in `.clang-tidy`, checked-optional accesses, and 2 harmless dead stores noted)
+  - Independent audits completed & remediated: `code-reviewer` (`0` critical, `2` high, `5` medium) and `verification-engineer` invariants audit (`2` high, `3` moderate). Fixed: `WaitForProducerIdle()` missing `seq_cst` Dekker fence, POSIX `::close(fd)` `EINTR` retry, `AllocateIdBlock` overflow-safe CAS + `id_block_size` cap, sticky `local_gap_reason` reset after `Flush()`, `OpenFile` validation before file creation/truncation, Windows `FILE_FLAG_OPEN_REPARSE_POINT` symlink rejection without TOCTOU, gap-record minimum config limits (`80/84/104` bytes) + `flush_interval_ms <= 60000`, `HasPendingWork()` odd `gap_ver`, incremental chunk payload reads in `ReadNextRawChunk`, overflow-safe `kChunkIndex` entry check, `Finalize` cleanup on failed index write, `ValidateCpgDag` intra-actor clock monotonicity, `CheckConsistentCut` `event_id`/`actor_id`/`seq_in_actor >= 1`/gap checks, `IsConsistentCut` `max_seq == 0` guard, `verify-cpg --check-dag` payload clearing, `noexcept` removal on allocating ITC methods, `CpgGapMetadata::operator==`, symmetric `EncodeCpgEventRecord` body-only contract, and `45` Clang `-Wmissing-designated-field-initializers` test warnings.
+  - Prior release-gate checks retained unchanged: viewer offline audit (`30/30` live headless Chrome CDP, WCAG 2.2 AA contrast min **`4.99:1`**, `3` PNGs + `replayfold-demo.gif`), `tools/report.py --check-drift` (`348,539` bytes, LF-only), `benchmarks/analyze_benchmarks.py --verify` (`34,100` chars), and local RC archive (`dist/replayfold-0.1.0-rc-windows-x64.zip`, built at `a98ff3b`, pre-Phase-2/Causal).
 
 ## Verified Commit Log (Local)
 
@@ -58,6 +66,18 @@ Last updated: 2026-12-22 (Phase 2: ProbDD/WProbDD, RESEARCH.md, animated demo GI
 - `a70c3c7` — `perf(benchmarks): record 1M streaming and optimized cache results`
 - `0883540` — `ci(checks): run clang-format, all Python suites, and Linux drift check`
 - `a98ff3b` — `docs(release): add screenshots, 1M stream metrics, and sanitizer status`
+- `7b8d32c` — `docs(status): finalize publish-ready 0.1.0-rc state`
+- `4fa297b` — `chore(license): adopt MIT license and ignore prompt markdown`
+- `f208da0` — `feat(reduce): add deterministic ProbDD and WProbDD strategies`
+- `ef67208` — `perf(benchmarks): measure ProbDD and WProbDD against all strategies`
+- `049ed6c` — `feat(demo): add live-Chrome GIF89a recorder and animated demo`
+- `4ca7fb3` — `docs(research): add verified survey and embed demo GIF in README`
+- `f4d3030` — `docs(causal): define RFTB v1 wire format, clocks, and recorder API`
+- `f60d9c2` — `feat(clocks): implement vector clocks, ITC, and consistent cut checks`
+- `e4b4382` — `feat(cpg): add CRC32C and RFTB v1 binary causal trace codec`
+- `2a09fb0` — `feat(recorder): add SPSC recording core and CPG CLI commands`
+- `557ddaa` — `test(causal): add clock, RFTB wire, recorder, and Python oracle suites`
+- `1663c14` — `ci(tsan): add Linux Clang TSan preset and CI job`
 
 ## Milestone Checklist
 
@@ -67,6 +87,8 @@ Last updated: 2026-12-22 (Phase 2: ProbDD/WProbDD, RESEARCH.md, animated demo GI
 - [x] **M3. Advanced reducers & checkpoint reuse** (`PrefixCheckpointCache` v2 + sorted-vector `future_release_ids_`)
 - [x] **M4. Accessible offline trace viewer** (`30/30` live Chrome CDP, WCAG 2.2 AA contrast min `4.99:1`, `3` real PNGs in `docs/assets/`)
 - [x] **M5. Benchmarks, 1M streaming, fuzz/sanitizers, AI adapter, CI, docs & packaging** (final `code-reviewer` gate closed: 0 critical, 0 high, 2 medium + 5 low addressed)
+- [x] **Phase 2. ProbDD/WProbDD, `docs/RESEARCH.md`, and live-Chrome demo GIF**
+- [x] **Causal Core. Portable `RFTB` v1 binary format, Vector/ITC clocks & lock-free SPSC recorder** (`code-reviewer` + `verification-engineer` audits closed; `10/10` CTest across MSVC/Clang/ASan/UBSan + `54/54` Python)
 
 ## Agent Invocations (All 8 Registered Roles Exercised)
 
@@ -84,5 +106,5 @@ Last updated: 2026-12-22 (Phase 2: ProbDD/WProbDD, RESEARCH.md, animated demo GI
 ## Remaining External / Owner Items Before Public Release
 
 - **Owner decisions required:** designate a public security contact (`SECURITY.md`), push `main` to `origin` when ready, and create a release tag if desired. (MIT `LICENSE` added.)
-- **Unverified environments (unavailable locally):** Linux GCC/Clang builds, Linux ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, `win-vs-msvc` preset, and optional standalone `libFuzzer` compilation.
+- **Unverified environments (unavailable locally):** **ThreadSanitizer (`linux-clang-tsan` — not shipped with Windows LLVM 21; CI-configured only)**, Linux GCC/Clang builds, Linux ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, `win-vs-msvc` preset, and optional standalone `libFuzzer` compilation. Note also that Clang/LLVM TSan does not fully model standalone `std::atomic_thread_fence` edges used in the Boehm seqlock and Dekker shutdown handshake; verify on Linux CI and ARM64 hardware before claiming weak-memory-model runtime validation.
 - **Optional manual items:** NVDA/VoiceOver screen-reader narration, demo video recording (`docs/DEMO_SCRIPT.md`), and keeping `--checkpoint-cache` opt-in unless future hash-free delta snapshots make it beat `ddmin` at `N <= 2048`.
