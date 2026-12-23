@@ -1631,6 +1631,8 @@ struct FoldedTrace::Impl {
     if (!sum.clock_summary.has_comparable_bounds) {
       sum.clock_summary.vc_min = VectorClock{};
       sum.clock_summary.vc_max = VectorClock{};
+      sum.clock_summary.min_vc_sum = 0ULL;
+      sum.clock_summary.max_vc_sum = 0ULL;
     }
 
     sum.distinct_actor_count = actor_set.size();
@@ -2300,12 +2302,10 @@ struct FoldedTrace::Impl {
         return SetError(Verdict::kMalformedInput, error, "invalid_leaf_event_count",
                         "leaf block event_count out of range");
       }
-      if (verify_merkle) {
-        for (const ActorBoundary& ab : lf.actor_boundaries) {
-          if (ab.first_pos < lf.start_pos || ab.last_pos >= lf.start_pos + lf.event_count) {
-            return SetError(Verdict::kMalformedInput, error, "actor_boundaries_mismatch",
-                            "leaf actor_boundaries position outside leaf bounds");
-          }
+      for (const ActorBoundary& ab : lf.actor_boundaries) {
+        if (ab.first_pos < lf.start_pos || ab.last_pos >= lf.start_pos + lf.event_count) {
+          return SetError(Verdict::kMalformedInput, error, "actor_boundaries_mismatch",
+                          "leaf actor_boundaries position outside leaf bounds");
         }
       }
       lf.root_prefix.clear();
@@ -2913,6 +2913,17 @@ Verdict FoldedTrace::HasExternalCausalEdge(std::uint64_t start, std::uint64_t co
     }
     if (!full_leaf) {
       // Sub-leaf query: scan this boundary leaf for intra-leaf causal_deps crossing [start, end).
+      // Skip any (dst_pos, dep_id) already resolved in the global CSR (handles duplicate event_ids
+      // across leaves without emitting spurious intra-leaf edges or false positives).
+      std::vector<std::pair<std::uint64_t, EventId>> csr_covered;
+      csr_covered.reserve(impl_->cross_in_offsets[lf + 1U] - impl_->cross_in_offsets[lf]);
+      for (std::size_t ei = impl_->cross_in_offsets[lf]; ei < impl_->cross_in_offsets[lf + 1U];
+           ++ei) {
+        csr_covered.emplace_back(impl_->cross_edges[ei].dst_pos,
+                                 impl_->cross_edges[ei].src_event_id);
+      }
+      std::sort(csr_covered.begin(), csr_covered.end());
+
       std::unordered_map<EventId, std::uint64_t> local_ids;
       std::vector<std::pair<std::uint64_t, std::vector<EventId>>> leaf_deps;
       local_ids.reserve(impl_->leaves[lf].event_count);
@@ -2936,6 +2947,10 @@ Verdict FoldedTrace::HasExternalCausalEdge(std::uint64_t start, std::uint64_t co
       for (const auto& [dst_pos, deps] : leaf_deps) {
         const bool dst_in = (dst_pos >= start && dst_pos < end);
         for (const EventId dep_id : deps) {
+          if (std::binary_search(csr_covered.begin(), csr_covered.end(),
+                                 std::make_pair(dst_pos, dep_id))) {
+            continue;
+          }
           const auto it = local_ids.find(dep_id);
           if (it == local_ids.end()) {
             continue;  // Cross-leaf or dangling deps were checked via CSR above.
@@ -2993,7 +3008,17 @@ Verdict FoldedTrace::QueryCrossingEdges(std::uint64_t start, std::uint64_t count
       }
     }
     if (!full_leaf) {
-      // Sub-leaf query: collect intra-leaf causal_deps crossing [start, end).
+      // Sub-leaf query: collect intra-leaf causal_deps crossing [start, end), skipping any
+      // (dst_pos, dep_id) already resolved in the global CSR (handles duplicate event_ids).
+      std::vector<std::pair<std::uint64_t, EventId>> csr_covered;
+      csr_covered.reserve(impl_->cross_in_offsets[lf + 1U] - impl_->cross_in_offsets[lf]);
+      for (std::size_t ei = impl_->cross_in_offsets[lf]; ei < impl_->cross_in_offsets[lf + 1U];
+           ++ei) {
+        csr_covered.emplace_back(impl_->cross_edges[ei].dst_pos,
+                                 impl_->cross_edges[ei].src_event_id);
+      }
+      std::sort(csr_covered.begin(), csr_covered.end());
+
       struct LocalEvInfo {
         EventId id = 0ULL;
         std::uint64_t pos = 0ULL;
@@ -3025,6 +3050,10 @@ Verdict FoldedTrace::QueryCrossingEdges(std::uint64_t start, std::uint64_t count
       for (const PendingDeps& pd : pending) {
         const bool dst_in = (pd.dst_pos >= start && pd.dst_pos < end);
         for (const EventId dep_id : pd.deps) {
+          if (std::binary_search(csr_covered.begin(), csr_covered.end(),
+                                 std::make_pair(pd.dst_pos, dep_id))) {
+            continue;
+          }
           const auto it = local_ids.find(dep_id);
           if (it == local_ids.end()) {
             continue;
@@ -3131,7 +3160,13 @@ Verdict FoldedTrace::QueryCrossingEdges(std::uint64_t start, std::uint64_t count
     if (a.src_pos != b.src_pos) {
       return a.src_pos < b.src_pos;
     }
-    return a.dst_pos < b.dst_pos;
+    if (a.dst_pos != b.dst_pos) {
+      return a.dst_pos < b.dst_pos;
+    }
+    if (a.src_event_id != b.src_event_id) {
+      return a.src_event_id < b.src_event_id;
+    }
+    return a.dst_event_id < b.dst_event_id;
   });
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return Verdict::kClean;
@@ -3250,7 +3285,7 @@ Verdict FoldedTrace::BuildEventMerkleProof(std::uint64_t index, MerkleInclusionP
   out.leaf_index = index;
   out.leaf_count = impl_->total_events;
   out.siblings = std::move(local_proof.siblings);
-  // Pad missing internal promotion levels if final partial leaf has fewer levels than block_events.
+  // Power-of-2 block_events ensures local and upper RFC 6962 proof levels concatenate directly.
   out.siblings.insert(out.siblings.end(), upper_proof.siblings.begin(), upper_proof.siblings.end());
   return Verdict::kClean;
 }
@@ -3384,6 +3419,7 @@ Verdict FoldedTrace::Diff(const FoldedTrace& baseline, const FoldedTrace& candid
         out.subtrees_pruned += ld.subtrees_pruned;
         if (ld.truncated) {
           out.truncated = true;
+          stop_truncated = true;
         }
         for (const LeafDiffRange& lr : ld.ranges) {
           push_range(la.start_pos + lr.start, lr.count);
@@ -3744,6 +3780,11 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
     return SetError(Verdict::kMalformedInput, error, "inconsistent_lossy_flag",
                     "kFoldFlagLossyCanonicalized must match fold_mode");
   }
+  if (raw_mode == static_cast<std::uint8_t>(FoldMode::kBitIdentical) &&
+      (feature_flags & (kFoldFlagDropMetadata | kFoldFlagDropSnapshots)) != 0U) {
+    return SetError(Verdict::kMalformedInput, error, "inconsistent_lossy_flag",
+                    "drop flags are forbidden in FoldMode::kBitIdentical");
+  }
   if (!IsPowerOfTwo(block_events) || block_events < kMinBlockEvents ||
       block_events > kMaxBlockEvents) {
     return SetError(Verdict::kMalformedInput, error, "invalid_block_events",
@@ -3779,9 +3820,10 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
   bool seen_trailer = false;
   Digest256 trailer_root{};
 
-  auto read_ref = [](ByteReader& br, PayloadRef& ref, std::size_t max_bytes) -> bool {
+  auto read_ref = [](ByteReader& br, PayloadRef& ref, std::size_t max_bytes,
+                     bool allow_residual = true) -> bool {
     std::uint8_t m = 0U;
-    if (!br.ReadU8(m) || m > 3U) {
+    if (!br.ReadU8(m) || m > (allow_residual ? 3U : 2U)) {
       return false;
     }
     ref.mode = static_cast<PayloadMode>(m);
@@ -3863,9 +3905,9 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
                         "duplicate kChunkStore chunk");
       }
       seen_chunk_store = true;
-      if (cres != 0U) {
-        return SetError(Verdict::kMalformedInput, error, "nonzero_rftf_chunk_reserved",
-                        "kChunkStore reserved must be 0");
+      if (cflags != 0U || cres != 0U) {
+        return SetError(Verdict::kMalformedInput, error, "invalid_rftf_chunk_header",
+                        "kChunkStore flags and reserved must be 0");
       }
       ByteReader br(payload);
       for (std::uint32_t i = 0U; i < rcount; ++i) {
@@ -3897,9 +3939,9 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
                         "duplicate kTemplates chunk");
       }
       seen_templates = true;
-      if (cres != 0U) {
-        return SetError(Verdict::kMalformedInput, error, "nonzero_rftf_chunk_reserved",
-                        "kTemplates reserved must be 0");
+      if (cflags != 0U || cres != 0U) {
+        return SetError(Verdict::kMalformedInput, error, "invalid_rftf_chunk_header",
+                        "kTemplates flags and reserved must be 0");
       }
       ByteReader br(payload);
       std::uint32_t op_cnt = 0U;
@@ -3973,9 +4015,9 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
                         "duplicate kRules chunk");
       }
       seen_rules = true;
-      if (cres != 0U) {
-        return SetError(Verdict::kMalformedInput, error, "nonzero_rftf_chunk_reserved",
-                        "kRules reserved must be 0");
+      if (cflags != 0U || cres != 0U) {
+        return SetError(Verdict::kMalformedInput, error, "invalid_rftf_chunk_header",
+                        "kRules flags and reserved must be 0");
       }
       if (rcount > limits.max_rules) {
         return SetError(Verdict::kResourceExhaustion, error, "max_rules_exceeded",
@@ -4056,7 +4098,7 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
         impl->rules[i] = RuleEntry{is_rep, a, b, d, ec};
       }
     } else if (ctype == static_cast<std::uint16_t>(RftfChunkType::kBlocks)) {
-      if (cres != 0U || rcount != 1U) {
+      if (cflags != 0U || cres != 0U || rcount != 1U) {
         return SetError(Verdict::kMalformedInput, error, "invalid_rftf_block",
                         "invalid kBlocks chunk header");
       }
@@ -4108,6 +4150,12 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
           !br.ReadU32(inline_actor_cnt) || inline_actor_cnt > kInlineActorLimit) {
         return SetError(Verdict::kMalformedInput, error, "invalid_rftf_block",
                         "corrupt block actor summary");
+      }
+      if (itc_d > std::numeric_limits<std::size_t>::max() ||
+          itc_n > std::numeric_limits<std::size_t>::max() ||
+          dist_actors > std::numeric_limits<std::size_t>::max()) {
+        return SetError(Verdict::kMalformedInput, error, "invalid_rftf_block",
+                        "block actor or ITC summary count overflows size_t");
       }
       lf.summary.clock_summary.max_itc_depth = static_cast<std::size_t>(itc_d);
       lf.summary.clock_summary.max_itc_nodes = static_cast<std::size_t>(itc_n);
@@ -4276,7 +4324,7 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
         std::uint64_t lp = 0ULL;
         if (!br.ReadUleb128(lp) || lp >= lf.event_count ||
             (i > 0U && lp <= lf.clock_literals[i - 1U].local_pos) ||
-            !read_ref(br, lf.clock_literals[i].ref, limits.cpg_limits.max_clock_bytes)) {
+            !read_ref(br, lf.clock_literals[i].ref, limits.cpg_limits.max_clock_bytes, false)) {
           return SetError(Verdict::kMalformedInput, error, "invalid_rftf_block",
                           "corrupt clock_literals");
         }
@@ -4292,7 +4340,7 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
         std::uint8_t mask = 0U;
         if (!br.ReadUleb128(lp) || lp >= lf.event_count ||
             (i > 0U && lp <= lf.payload_literals[i - 1U].local_pos) || !br.ReadU8(mask) ||
-            (mask & ~7U) != 0U) {
+            mask == 0U || (mask & ~7U) != 0U) {
           return SetError(Verdict::kMalformedInput, error, "invalid_rftf_block",
                           "corrupt payload_literals");
         }
@@ -4349,12 +4397,13 @@ Verdict FoldedTrace::DecodeBytes(std::span<const std::uint8_t> bytes, const Fold
                         "duplicate kCrossEdges chunk");
       }
       seen_cross_edges = true;
-      if (cres != 0U) {
-        return SetError(Verdict::kMalformedInput, error, "nonzero_rftf_chunk_reserved",
-                        "kCrossEdges reserved must be 0");
+      if ((cflags & ~kRftbChunkFlagOptional) != 0U || cres != 0U) {
+        return SetError(Verdict::kMalformedInput, error, "invalid_rftf_cross_edges_header",
+                        "kCrossEdges has unknown flags or nonzero reserved field");
       }
       if (rcount > limits.max_indexed_cross_edges ||
-          payload.size() != static_cast<std::size_t>(rcount) * 32U) {
+          static_cast<std::uint64_t>(rcount) * 32ULL !=
+              static_cast<std::uint64_t>(payload.size())) {
         return SetError(Verdict::kMalformedInput, error, "invalid_rftf_cross_edges",
                         "invalid kCrossEdges chunk size");
       }
