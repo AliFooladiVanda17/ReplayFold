@@ -1,10 +1,13 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-23 (Milestone: Equivalence-Preserving Trace Folding `RFTF` v1, RFC 6962 Merkle Commitments & Causal Fault Minimization)
+Last updated: 2026-12-23 (Gate 3.5: Deferred Coverage Closure & Post-Fix Read-Only Audit Sign-Off)
 
 ## Current State
 
-- Branch: `main` (pushed to `origin` at `4fa297b`; Phase 2, Causal Core, and Folding/Merkle/Causal-Reduce commits local pending user push)
+- Branch: `main` (pushed to `origin` at `4fa297b`; Phase 2, Causal Core, Folding/Merkle/Causal-Reduce, and Gate 3.5 commits local pending user push)
+- Gate 3.5 additions (`ab986f6`..`81e1e92`, no new features):
+  - Hardening fixes (`src/fold.cpp`): reject nonzero `cflags`/`cres` on mandatory chunks (`kChunkStore`, `kTemplates`, `kRules`, `kBlocks`) and unknown flags/nonzero `cres` on `kCrossEdges`; skip global-CSR-covered `(dst_pos, src_event_id)` entries in sub-leaf scans so duplicate `event_id`s across leaves cannot emit spurious intra-leaf edges or false positives; clear `min_vc_sum`/`max_vc_sum` in `FoldLeafBlock` when `!has_comparable_bounds`; add strict `(src_pos, dst_pos, src_event_id, dst_event_id)` tie-break in `QueryCrossingEdges`; run `actor_boundaries` leaf-bounds check unconditionally even with `verify_merkle = false`; reject `kFoldFlagDropMetadata | kFoldFlagDropSnapshots` in `kBitIdentical`; reject `PayloadMode::kResidual` in `clock_literals` and `mask == 0` in `payload_literals`; add 32-bit overflow guards on `itc_d`/`itc_n`/`dist_actors` and `rcount * 32ULL`; set `stop_truncated` on `ld.truncated`; fix stale promotion comment
+  - Deferred coverage closed (`tests/test_merkle.cpp`, `tests/test_fold.cpp`, `tests/test_causal_reduce.cpp`, `tests/test_merkle_oracle.py`): `residual_payloads_over_4096` (`4095, 4096, 4097, 65536, 70001` B across input/output/snapshot), `residual_causal_deps_over_8` (`9, 16, 64` default + `200` with `max_deps = 256`, unsorted/duplicate/dangling), `randomized_dag_causal_reduction` (`30` seeded chain/diamond/random DAGs checking closure on every trial + independent 1-minimality oracle, plus `audit_edge_gaps` covering dropped-actor gap honesty, `verify_interior` budget exhaustion, `CandidateCache` limit exhaustion, misleading `folded_hint`, and `OracleRemoveForward` duplicate-`seq_in_actor` tie-break), `merkle_diff_randomized_brute_oracle` (`40` random pairs) + `test_edge_leaf_counts_and_large_odd_oracle` (`20` event counts `0..1003` cross-checked via Python `hashlib.sha256`), `chunk_store_direct_corruption_and_boundaries` (API-level digest bit-flips and exact limits) + `chunk_store_wire_corruption` (2-leaf 128-event `RFTF` covering `kChunkStore`, `kTemplates`, `kRules`, `kBlocks`, `kCrossEdges` headers/flags/digests/payloads/lengths/trailing bytes/truncations/framing with exact error codes), and `audit_remediations` #8 (duplicate `event_id` across leaves) & #9 (in-memory mixed VC+`kNone` `min/max_vc_sum == 0`)
 - Folding, Merkle & Causal Reduction additions (`fcd28e0`..`020e448`):
   - Specifications & public APIs: `docs/FOLDING.md`, `docs/ADR/0004-folding-merkle-and-causal-reduction.md`, `include/replayfold/merkle.hpp`, `include/replayfold/fold.hpp`, `include/replayfold/causal_reduce.hpp` (RFC 6962 `leaf_count` external binding contract and internal `distinct_actor_count` lower-bound contract documented)
   - Merkle & content-addressed store (`src/merkle.cpp`): pure zero-dep ISO C++20 FIPS 180-4 SHA-256, domain separation `0x00`..`0x06`, constant-time `DigestEqual`, RFC 6962 odd-node promotion (no CVE-2012-2459 duplication), streaming `O(log N)` `MerkleBuilder`, `HashChain`, tamper-evident bounded `ChunkStore`, inclusion proofs, and sublinear `O(k log N)` `MerkleTree::Diff`
@@ -22,29 +25,22 @@ Last updated: 2026-12-23 (Milestone: Equivalence-Preserving Trace Folding `RFTF`
   - Literature survey: `docs/RESEARCH.md` (30/30 relative links verified; verified citations only)
   - Real animated demo GIF: `tools/record_demo.py` + `docs/assets/replayfold-demo.gif` (`680,310` bytes, `960x768`, `13` frames, `20s` infinite loop, decoded & verified animating in live Chrome), embedded in `README.md`
   - Head-to-head 7-variant Release benchmarks (`docs/benchmarks/RESULTS.md` verified byte-for-byte against `raw/results.json`, `34,100` chars): `wprobdd` `7.66x` / `probdd` `6.52x` faster than `ddmin` on dense coupled `dispatch_interdep_512`; fixed `p_init=0.1` trails `ddmin`/`hierarchical`/`dependency` on sparse `N=2048`
-- Latest implementation commit: `020e448` (`docs(fold): fix ADR link and record verified 1M scaling benchmarks`)
-- Build status (verified after all `verification-engineer` audit remediations): **Green (`0` compile warnings across `include/`, `src/`, and `tests/`)** on:
+- Latest implementation commit: `81e1e92` (`test(fold): close deferred payload, dep, DAG, Merkle, and wire coverage`)
+- Build status (verified on exact audited Gate 3.5 bytes): **Green (`0` compile warnings across `include/`, `src/`, and `tests/`)** on:
   - Windows MSVC `19.44.35229` Debug (`win-msvc-debug`) and Release (`win-msvc-release`)
   - Windows Clang `21.1.8` Debug (`win-clang-debug`) and Release (`win-clang-release`)
   - Windows Clang `21.1.8` ASan (`win-clang-asan-rel`) and UBSan (`win-clang-ubsan-mt`; 5 benign `LNK4217` linker warnings inside `clang_rt.ubsan_standalone-x86_64.lib` only)
-- Test, static-check & benchmark status (exact observed runs on Folding/Merkle/Causal-Reduce milestone):
-  - `win-msvc-debug` CTest: **`13/13`** (`47.17s`, `0` warnings)
-  - `win-msvc-release` CTest: **`13/13`** (`20.03s`, `0` warnings)
-  - `win-clang-debug` CTest: **`13/13`** (`45.03s`, `0` warnings)
-  - `win-clang-release` CTest: **`13/13`** (`19.75s`, `0` warnings)
-  - `win-clang-asan-rel` CTest (`ASAN_OPTIONS=halt_on_error=1`): **`13/13`** (`30.30s`, `0` memory errors)
-  - `win-clang-ubsan-mt` CTest (`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`): **`13/13`** (`51.34s`, `0` UB errors)
-  - Python suite (`REPLAYFOLD_BIN=D:\ReplayFold\build\win-msvc-release\replayfold.exe`, `python -m unittest discover -s tests -p "test_*.py" -v`): **`55/55`** passed (`17.479s`: `30` blind JSONL oracle + `11` E2E CLI + `3` independent `RFTB` v1 binary oracle + `1` independent `hashlib.sha256` `RFTF` v1/Merkle/diff CLI oracle + `6` `test_report.py` + `4` `test_ai_adapter.py`)
-  - `clang-format --dry-run --Werror` across all new/modified `.hpp`/`.cpp` files (`merkle`, `fold`, `causal_reduce`, `main.cpp`, tests): exit **`0`**
-  - Focused `clang-tidy` (with MSVC headers via `vcvars64.bat`, `--checks=-*,clang-analyzer-*,bugprone-*,cert-*,-bugprone-easily-swappable-parameters,-cert-err58-cpp` on `src/merkle.cpp`, `src/causal_reduce.cpp`, `src/fold.cpp`): exit **`0`**, **`0`** findings in repository code (1 diagnostic in MSVC's `xfilesystem_abi.h:132` only; note: run prior to final audit edits)
-  - `tools/report.py --check-drift`: passed (`348,539` bytes)
-  - Empirical Release scaling (`N = 100k, 1M`, MSVC `19.44.35229.0` `/O2`, single run, recorded in `docs/FOLDING.md` §5): `tight_loop_10` `N=1M` `788.85x` (`74.2 MB -> 94.1 KB`, `fold=7.26s`, `unfold=1.57s`, `EventAt p50/p99=1.5/2.3 µs`); `nested_sync` `N=1M` `39.73x` (`64.1 MB -> 1.61 MB`, `EventAt 0.9/2.2 µs`); `random_8actor` `N=1M` `0.88x` (`65.9 MB -> 74.6 MB`, saturated `65,536`-template worst case, `EventAt 0.7/1.8 µs`); `MerkleTree::Diff` `N=1M` 1-leaf diff **`0.0152 ms`** (`46` node comparisons, `25` pruned) / 100-leaf diff **`0.2863 ms`** (`2,842` comps, `1,324` pruned); `ReduceCausalTraceIndices` `N=1M` `50`-event chain **`1,196.18 ms`** (`51` evals, `slice_removed=999,950`, `causal_one_minimal=true`)
-  - Independent `verification-engineer` read-only audit (initial **`NO-GO`**: `1` Critical, `5` High, `4` Medium, `11` Low) remediated and covered by regression tests:
-    - Critical: `kVcSingleActorTick` missing `base_c > 0` check corrupting absent-actor `VectorClock` bytes
-    - High: template saturation leaking `op_dict`/`chunk_store`/`vc_checkpoints` (fixed via pre-check + staging; also improved `random_8actor` `1M` from `83.3 MB` / `8.70s` to `74.6 MB` / `4.44s`), `VerifyAndRebuildAfterDecode` trusting unverified summaries/`actor_boundaries`/dangling-dep flags + decoder missing duplicate-chunk/`cres`/`id_runs`/`seq_runs`/sortedness checks, sub-leaf crossing-edge queries missing intra-leaf edges & fabricating `src_pos = end - 1`, internal-node `min/max_external_*_pos` & dangling-dep `inbound_cross_count`, and `FoldedTrace::Diff` returning `identical=true` when truncated at `max_diff_ranges=0`
-    - Medium/Low: transitive `causal_deps` bridging across dropped `kMetadata`, documented RFC 6962 external `leaf_count` binding & `distinct_actor_count` lower bound, `vc_ref_runs` `uint32_t` bounds, `kFoldFlagLossyCanonicalized` consistency, `ReadFile` symlink/reparse-point rejection, `cross_out_idx` `uint32_t` guard, `MergeVcBounds` dead loop + `min/max_vc_sum` clearing, Stage 5 empty-candidate guard
-    - Audit scope note: **no second post-fix re-audit pass** was executed after remediation (verified directly by `test_fold::audit_remediations`, `test_causal_reduce::stage5_skips_empty_candidate`, 6-preset CTest + ASan/UBSan, and `test_merkle_oracle.py`); remaining test-coverage gaps noted by the auditor (`>4096 B` residual payload, `>8` residual deps, randomized DAG reduction, full-matrix `test_merkle_oracle.py` edge sizes, `ChunkStore` corruption unit test) are deferred follow-ups
-  - Prior Causal Core & release-gate checks retained unchanged: `RFTB` v1 `code-reviewer` + `verification-engineer` audits closed (`cf243dd`), viewer offline audit (`30/30` live headless Chrome CDP, WCAG 2.2 AA contrast min **`4.99:1`**, `3` PNGs + `replayfold-demo.gif`), `benchmarks/analyze_benchmarks.py --verify` (`34,100` chars), and local RC archive (`dist/replayfold-0.1.0-rc-windows-x64.zip`, built at `a98ff3b`, pre-Phase-2/Causal/Folding).
+- Test, static-check & benchmark status (exact observed runs on Gate 3.5):
+  - `win-msvc-debug` CTest: **`13/13`** (`43.53s`, `0` warnings)
+  - `win-msvc-release` CTest: **`13/13`** (`19.46s`, `0` warnings)
+  - `win-clang-debug` CTest: **`13/13`** (`46.77s`, `0` warnings)
+  - `win-clang-release` CTest: **`13/13`** (`19.60s`, `0` warnings)
+  - `win-clang-asan-rel` CTest (`ASAN_OPTIONS=halt_on_error=1`): **`13/13`** (`29.63s`, `0` memory errors)
+  - `win-clang-ubsan-mt` CTest (`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`): **`13/13`** (`63.52s`, `0` UB errors)
+  - Python suite (`REPLAYFOLD_BIN=D:\ReplayFold\build\win-msvc-release\replayfold.exe`, `python -m unittest discover -s tests -p "test_*.py" -v`): **`56/56`** passed (`20.450s`: `30` blind JSONL oracle + `11` E2E CLI + `3` independent `RFTB` v1 binary oracle + `2` independent `hashlib.sha256` `RFTF` v1/Merkle/diff CLI oracle covering `20` event counts `0..1003` + `6` `test_report.py` + `4` `test_ai_adapter.py`)
+  - `clang-format --dry-run --Werror` across all edited `.hpp`/`.cpp` files: exit **`0`**
+  - Independent `verification-engineer` strict read-only post-fix re-audit & final re-check: **`Verdict: GO`** (**`0` Critical, `0` High, `0` Medium** remaining; prior initial `NO-GO` findings all verified closed). One minor non-blocking Low nit left unedited to keep audited/tested bytes intact: in `FoldedTrace::Diff` (`src/fold.cpp:3419-3426`), `stop_truncated = true` is set before iterating `ld.ranges` instead of after (sound, `truncated = true` & `identical = false`, just slightly under-fills `out.ranges` when a single leaf itself hits `max_diff_ranges`). Minor non-blocking Low follow-ups noted for future passes: `ReadFile` handle-safe symlink check (avoiding path-to-`ifstream` TOCTOU), `CanonicalizeObservational` implicit PO predecessor on dropped `kMetadata` with empty `causal_deps`, and extra sub-matrix test variations (combined payload masks `3/5/6/7`, odd `leaf_blocks` `17`/`19`, Python re-hash of unfolded `.rftb` events).
+  - Prior checks retained unchanged: focused `clang-tidy` (pre-audit run on `src/merkle.cpp`, `src/causal_reduce.cpp`, `src/fold.cpp`: exit `0`, `0` repo findings), `tools/report.py --check-drift` (`348,539` bytes), `N = 100k, 1M` Release benchmark (`docs/FOLDING.md` §5, pre-Gate-3.5 `020e448`), `RFTB` v1 `code-reviewer` + `verification-engineer` audits closed (`cf243dd`), viewer offline audit (`30/30` live headless Chrome CDP, WCAG 2.2 AA contrast min **`4.99:1`**, `3` PNGs + `replayfold-demo.gif`), `benchmarks/analyze_benchmarks.py --verify` (`34,100` chars), and local RC archive (`dist/replayfold-0.1.0-rc-windows-x64.zip`, built at `a98ff3b`, pre-Phase-2/Causal/Folding).
 
 ## Verified Commit Log (Local)
 
@@ -98,6 +94,9 @@ Last updated: 2026-12-23 (Milestone: Equivalence-Preserving Trace Folding `RFTF`
 - `f1603e4` — `feat(causal-reduce): add closure-preserving slice and HDD ddmin reducer`
 - `03923da` — `test(fold): add Merkle, folding, causal reducer, and SHA-256 oracle tests`
 - `020e448` — `docs(fold): fix ADR link and record verified 1M scaling benchmarks`
+- `0a7d4f1` — `docs(status): record verified folding, Merkle, and causal reducer milestone`
+- `ab986f6` — `fix(fold): harden chunk flags, duplicate IDs, and VC summary clears`
+- `81e1e92` — `test(fold): close deferred payload, dep, DAG, Merkle, and wire coverage`
 
 ## Milestone Checklist
 
@@ -110,6 +109,7 @@ Last updated: 2026-12-23 (Milestone: Equivalence-Preserving Trace Folding `RFTF`
 - [x] **Phase 2. ProbDD/WProbDD, `docs/RESEARCH.md`, and live-Chrome demo GIF**
 - [x] **Causal Core. Portable `RFTB` v1 binary format, Vector/ITC clocks & lock-free SPSC recorder** (`code-reviewer` + `verification-engineer` audits closed; `10/10` CTest across MSVC/Clang/ASan/UBSan + `54/54` Python)
 - [x] **Folding, Merkle & Causal Reduction. `RFTF` v1 folding, RFC 6962 Merkle commitments & closure-preserving HDD `ddmin`** (`verification-engineer` audit findings remediated; `13/13` CTest across MSVC/Clang/ASan/UBSan + `55/55` Python + `N=1M` Release benchmark)
+- [x] **Gate 3.5. Deferred coverage closure & post-fix read-only audit sign-off** (`verification-engineer` final **`GO`**: `0` Critical, `0` High, `0` Medium; `13/13` CTest across all 6 presets + `56/56` Python)
 
 ## Agent Invocations (All 8 Registered Roles Exercised)
 
