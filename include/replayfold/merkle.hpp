@@ -163,6 +163,8 @@ public:
   Verdict BuildInclusionProof(std::uint64_t leaf_index, MerkleInclusionProof& out,
                               Diagnostic& error) const;
 
+  // Note: RFC 6962 MTH roots do not commit leaf_count. Callers verifying untrusted proofs MUST
+  // externally enforce proof.leaf_count == expected_leaf_count.
   static bool VerifyInclusionProof(const Digest256& expected_root,
                                    std::span<const std::uint8_t> canonical_leaf_bytes,
                                    const MerkleInclusionProof& proof) noexcept;

@@ -134,7 +134,7 @@ struct FoldBlockSummary {
   std::uint64_t max_external_dst_pos = kFoldMissingPos;
   std::array<std::uint64_t, 2> peer_actor_bloom{};
   std::array<std::uint64_t, 2> actor_bloom{};
-  std::size_t distinct_actor_count = 0U;
+  std::size_t distinct_actor_count = 0U;  // Exact iff <= 16; lower bound on merged internal nodes
   std::vector<ActorId> actors_inline_exact;  // Populated iff distinct_actor_count <= 16
 };
 
