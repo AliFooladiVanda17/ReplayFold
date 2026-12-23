@@ -4,6 +4,8 @@
 #include "reduce.hpp"
 #include "replayfold/cpg_format.hpp"
 #include "replayfold/engine.hpp"
+#include "replayfold/fold.hpp"
+#include "replayfold/merkle.hpp"
 #include "replayfold/trace.hpp"
 #include "replayfold/types.hpp"
 #include "scheduler.hpp"
@@ -16,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -152,7 +155,11 @@ void PrintUsage(std::ostream& os) {
      << "  replayfold export-test <trace.jsonl> --out <dir> [--force]\n"
      << "  replayfold report <trace.jsonl> --out <path.html> [--force]\n"
      << "  replayfold verify-cpg <trace.rftb> [--check-dag]\n"
-     << "  replayfold inspect-cpg <trace.rftb> [--summary-only] [--limit <u64>] [--actor <u64>]\n";
+     << "  replayfold inspect-cpg <trace.rftb> [--summary-only] [--limit <u64>] [--actor <u64>]\n"
+     << "  replayfold fold-cpg <in.rftb> --out <out.rftf> [--mode bit-identical|observational] "
+        "[--drop-metadata] [--drop-snapshots] [--block-events <pow2>] [--force]\n"
+     << "  replayfold unfold-cpg <in.rftf> --out <out.rftb> [--no-verify-merkle] [--force]\n"
+     << "  replayfold diff-cpg <a.rftb|a.rftf> <b.rftb|b.rftf> [--max-ranges <u64>]\n";
 }
 
 bool MatchFlagValue(const std::vector<std::string_view>& args, std::size_t& idx,
@@ -1830,6 +1837,395 @@ int HandleInspectCpg(const std::vector<std::string_view>& args) {
   return exit_code;
 }
 
+int HandleFoldCpg(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> in_arg;
+  std::optional<std::string_view> out_arg;
+  std::optional<std::string_view> mode_arg;
+  std::optional<std::string_view> block_arg;
+  bool drop_metadata = false;
+  bool drop_snapshots = false;
+  bool force = false;
+
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--out", out_arg, parse_err) ||
+        MatchFlagValue(args, i, "--mode", mode_arg, parse_err) ||
+        MatchFlagValue(args, i, "--block-events", block_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+      continue;
+    }
+    const std::string_view arg = args[i];
+    if (arg == "--drop-metadata") {
+      drop_metadata = true;
+    } else if (arg == "--drop-snapshots") {
+      drop_snapshots = true;
+    } else if (arg == "--force") {
+      force = true;
+    } else if (!arg.empty() && arg[0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!in_arg.has_value()) {
+      in_arg = arg;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "unexpected positional argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!in_arg.has_value() || !out_arg.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"cli_error", "fold-cpg requires <in.rftb> --out <out.rftf>", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  replayfold::FoldOptions opts;
+  opts.force_overwrite = force;
+  opts.drop_metadata_events = drop_metadata;
+  opts.drop_state_snapshots = drop_snapshots;
+  if (mode_arg.has_value()) {
+    if (*mode_arg == "bit-identical") {
+      opts.mode = replayfold::FoldMode::kBitIdentical;
+    } else if (*mode_arg == "observational") {
+      opts.mode = replayfold::FoldMode::kObservationalEquivalence;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_mode", "--mode must be bit-identical or observational", 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+  if (block_arg.has_value()) {
+    const auto parsed = replayfold::ParseUint64Canonical(*block_arg);
+    if (!parsed.has_value() || *parsed < 64ULL || *parsed > 65536ULL ||
+        (*parsed & (*parsed - 1ULL)) != 0ULL) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_block_events",
+                               "--block-events must be a power of 2 in [64, 65536]", 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    opts.limits.block_events = static_cast<std::size_t>(*parsed);
+    if (opts.limits.window_events < opts.limits.block_events ||
+        (opts.limits.window_events % opts.limits.block_events) != 0U) {
+      opts.limits.window_events = opts.limits.block_events;
+    }
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_arg);
+  if (!force) {
+    std::error_code ec;
+    if (std::filesystem::exists(out_path, ec)) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"output_exists", "output file already exists: " + std::string(*out_arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  replayfold::CpgStreamReader reader;
+  replayfold::Diagnostic err;
+  const replayfold::Verdict open_v = reader.OpenFile(Utf8ToPath(*in_arg), opts.limits.cpg_limits,
+                                                     /*validate_unique_ids=*/false, &err);
+  if (open_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(open_v, err);
+    return replayfold::ReplayExitCode(open_v);
+  }
+
+  replayfold::FoldedTrace folded;
+  const replayfold::Verdict fold_v =
+      replayfold::FoldedTrace::FoldFromReader(reader, opts, folded, err);
+  if (fold_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(fold_v, err);
+    return replayfold::ReplayExitCode(fold_v);
+  }
+
+  const replayfold::Verdict write_v = folded.WriteFile(out_path, force, err);
+  if (write_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(write_v, err);
+    return replayfold::ReplayExitCode(write_v);
+  }
+
+  const replayfold::FoldStats& st = folded.Stats();
+  std::cout << "{\"command\":\"fold-cpg\",\"verdict\":\"clean\",\"exit_code\":0,\"mode\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(st.mode))
+            << "\",\"bit_identical\":" << (st.bit_identical ? "true" : "false")
+            << ",\"original_events\":\"" << replayfold::Uint64ToDecimal(st.original_events)
+            << "\",\"folded_events\":\"" << replayfold::Uint64ToDecimal(st.folded_events)
+            << "\",\"block_events\":"
+            << replayfold::Uint64ToDecimal(static_cast<std::uint64_t>(folded.BlockEvents()))
+            << ",\"leaf_blocks\":\"" << replayfold::Uint64ToDecimal(st.leaf_blocks)
+            << "\",\"unique_templates\":\"" << replayfold::Uint64ToDecimal(st.unique_templates)
+            << "\",\"grammar_rules\":\"" << replayfold::Uint64ToDecimal(st.grammar_rules)
+            << "\",\"repeat_nodes\":\"" << replayfold::Uint64ToDecimal(st.repeat_nodes)
+            << "\",\"cross_edges_indexed\":\""
+            << replayfold::Uint64ToDecimal(st.cross_edges_indexed) << "\",\"root_state_hash\":\""
+            << replayfold::DigestToHex(folded.MerkleRoot()) << "\",\"out\":\""
+            << replayfold::JsonEscapeString(*out_arg) << "\"}\n";
+  return 0;
+}
+
+int HandleUnfoldCpg(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> in_arg;
+  std::optional<std::string_view> out_arg;
+  bool verify_merkle = true;
+  bool force = false;
+
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--out", out_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+      continue;
+    }
+    const std::string_view arg = args[i];
+    if (arg == "--no-verify-merkle") {
+      verify_merkle = false;
+    } else if (arg == "--force") {
+      force = true;
+    } else if (!arg.empty() && arg[0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    } else if (!in_arg.has_value()) {
+      in_arg = arg;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "unexpected positional argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!in_arg.has_value() || !out_arg.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"cli_error", "unfold-cpg requires <in.rftf> --out <out.rftb>", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::filesystem::path out_path = Utf8ToPath(*out_arg);
+  if (!force) {
+    std::error_code ec;
+    if (std::filesystem::exists(out_path, ec)) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"output_exists", "output file already exists: " + std::string(*out_arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  const replayfold::FoldLimits limits;
+  replayfold::FoldedTrace folded;
+  replayfold::Diagnostic err;
+  const replayfold::Verdict read_v =
+      replayfold::FoldedTrace::ReadFile(Utf8ToPath(*in_arg), limits, verify_merkle, folded, err);
+  if (read_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(read_v, err);
+    return replayfold::ReplayExitCode(read_v);
+  }
+
+  // Derive RFTB header feature flags directly from the unfolded events.
+  std::uint32_t rftb_flags = 0U;
+  if ((folded.FeatureFlags() & replayfold::kRftfFeatVectorClock) != 0U) {
+    rftb_flags |= replayfold::kRftbFeatVectorClock;
+  }
+  if ((folded.FeatureFlags() & replayfold::kRftfFeatIntervalTreeClock) != 0U) {
+    rftb_flags |= replayfold::kRftbFeatIntervalTreeClock;
+  }
+
+  replayfold::CpgWriterOptions wopts;
+  wopts.header.trace_id = folded.TraceId();
+  wopts.header.feature_flags = rftb_flags;
+  wopts.limits = limits.cpg_limits;
+  wopts.force_overwrite = force;
+
+  replayfold::CpgStreamWriter writer;
+  const replayfold::Verdict open_v = writer.OpenFile(out_path, wopts, err);
+  if (open_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(open_v, err);
+    return replayfold::ReplayExitCode(open_v);
+  }
+
+  std::uint64_t written = 0ULL;
+  const replayfold::Verdict unfold_v = folded.UnfoldToCallback(
+      [&](const replayfold::CpgEvent& ev, replayfold::Diagnostic& cb_err) {
+        if (IsCancelled()) {
+          cb_err = replayfold::Diagnostic{"cancelled", "execution cancelled by signal", 0U, 0U, 0U};
+          return replayfold::Verdict::kCancelled;
+        }
+        const replayfold::Verdict wv = writer.WriteEvent(ev, cb_err);
+        if (wv == replayfold::Verdict::kClean) {
+          ++written;
+        }
+        return wv;
+      },
+      err);
+  if (unfold_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(unfold_v, err);
+    return replayfold::ReplayExitCode(unfold_v);
+  }
+
+  const replayfold::Verdict fin_v = writer.Finalize(/*sync_storage=*/true, err);
+  if (fin_v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(fin_v, err);
+    return replayfold::ReplayExitCode(fin_v);
+  }
+
+  std::cout << "{\"command\":\"unfold-cpg\",\"verdict\":\"clean\",\"exit_code\":0,\"mode\":\""
+            << replayfold::JsonEscapeString(replayfold::ToString(folded.Mode()))
+            << "\",\"merkle_verified\":" << (verify_merkle ? "true" : "false")
+            << ",\"events_written\":\"" << replayfold::Uint64ToDecimal(written)
+            << "\",\"root_state_hash\":\"" << replayfold::DigestToHex(folded.MerkleRoot())
+            << "\",\"out\":\"" << replayfold::JsonEscapeString(*out_arg) << "\"}\n";
+  return 0;
+}
+
+replayfold::Verdict LoadFoldedAutoDetect(const std::filesystem::path& path,
+                                         const replayfold::FoldLimits& limits,
+                                         replayfold::FoldedTrace& out,
+                                         replayfold::Diagnostic& err) {
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec) || ec) {
+    err = {"file_not_found", "trace file not found: " + PathToUtf8(path), 0U, 0U, 0U};
+    return replayfold::Verdict::kMalformedInput;
+  }
+  std::ifstream in(path, std::ios::binary);
+  if (!in.is_open()) {
+    err = {"file_open_failed", "failed to open trace file: " + PathToUtf8(path), 0U, 0U, 0U};
+    return replayfold::Verdict::kInternalError;
+  }
+  char magic[4]{};
+  in.read(magic, 4);
+  const std::streamsize got = in.gcount();
+  in.close();
+  if (got < 4) {
+    err = {"truncated_header", "file shorter than 4-byte magic header: " + PathToUtf8(path), 0U, 0U,
+           0U};
+    return replayfold::Verdict::kMalformedInput;
+  }
+  if (magic[0] == 'R' && magic[1] == 'F' && magic[2] == 'T' && magic[3] == 'F') {
+    return replayfold::FoldedTrace::ReadFile(path, limits, /*verify_merkle=*/true, out, err);
+  }
+  if (magic[0] == 'R' && magic[1] == 'F' && magic[2] == 'T' && magic[3] == 'B') {
+    replayfold::CpgStreamReader reader;
+    const replayfold::Verdict open_v =
+        reader.OpenFile(path, limits.cpg_limits, /*validate_unique_ids=*/false, &err);
+    if (open_v != replayfold::Verdict::kClean) {
+      return open_v;
+    }
+    replayfold::FoldOptions opts;
+    opts.limits = limits;
+    return replayfold::FoldedTrace::FoldFromReader(reader, opts, out, err);
+  }
+  err = {"unknown_magic", "expected RFTB or RFTF magic header: " + PathToUtf8(path), 0U, 0U, 0U};
+  return replayfold::Verdict::kMalformedInput;
+}
+
+int HandleDiffCpg(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> path_a;
+  std::optional<std::string_view> path_b;
+  std::optional<std::string_view> max_ranges_arg;
+
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--max-ranges", max_ranges_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+      }
+      continue;
+    }
+    const std::string_view arg = args[i];
+    if (!arg.empty() && arg[0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    if (!path_a.has_value()) {
+      path_a = arg;
+    } else if (!path_b.has_value()) {
+      path_b = arg;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "unexpected positional argument: " + std::string(arg), 0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+  }
+
+  if (!path_a.has_value() || !path_b.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"cli_error", "diff-cpg requires <a.rftb|a.rftf> <b.rftb|b.rftf>", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  replayfold::MerkleDiffOptions diff_opts;
+  if (max_ranges_arg.has_value()) {
+    const auto parsed = replayfold::ParseUint64Canonical(*max_ranges_arg);
+    if (!parsed.has_value() || *parsed == 0ULL) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_max_ranges", "--max-ranges must be a positive unsigned 64-bit decimal integer",
+           0U, 0U, 0U});
+      return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+    }
+    diff_opts.max_diff_ranges = static_cast<std::size_t>(*parsed);
+  }
+
+  const replayfold::FoldLimits limits;
+  replayfold::FoldedTrace base;
+  replayfold::FoldedTrace cand;
+  replayfold::Diagnostic err;
+  replayfold::Verdict v = LoadFoldedAutoDetect(Utf8ToPath(*path_a), limits, base, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  v = LoadFoldedAutoDetect(Utf8ToPath(*path_b), limits, cand, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+
+  replayfold::MerkleDiffResult diff;
+  v = replayfold::FoldedTrace::Diff(base, cand, diff_opts, diff, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+
+  std::cout << "{\"command\":\"diff-cpg\",\"verdict\":\"clean\",\"exit_code\":0,\"identical\":"
+            << (diff.identical ? "true" : "false")
+            << ",\"truncated\":" << (diff.truncated ? "true" : "false") << ",\"baseline_events\":\""
+            << replayfold::Uint64ToDecimal(base.EventCount()) << "\",\"candidate_events\":\""
+            << replayfold::Uint64ToDecimal(cand.EventCount()) << "\",\"baseline_root\":\""
+            << replayfold::DigestToHex(base.MerkleRoot()) << "\",\"candidate_root\":\""
+            << replayfold::DigestToHex(cand.MerkleRoot()) << "\",\"node_comparisons\":\""
+            << replayfold::Uint64ToDecimal(diff.node_comparisons) << "\",\"subtrees_pruned\":\""
+            << replayfold::Uint64ToDecimal(diff.subtrees_pruned) << "\",\"ranges\":[";
+  for (std::size_t i = 0U; i < diff.ranges.size(); ++i) {
+    if (i > 0U) {
+      std::cout << ',';
+    }
+    std::cout << "{\"start\":\"" << replayfold::Uint64ToDecimal(diff.ranges[i].start)
+              << "\",\"count\":\"" << replayfold::Uint64ToDecimal(diff.ranges[i].count) << "\"}";
+  }
+  std::cout << "]}\n";
+  return 0;
+}
+
 int RunCli(const std::vector<std::string>& args_owned) {
   std::signal(SIGINT, SignalHandler);
 
@@ -1877,6 +2273,15 @@ int RunCli(const std::vector<std::string>& args_owned) {
   }
   if (cmd == "inspect-cpg") {
     return HandleInspectCpg(rest);
+  }
+  if (cmd == "fold-cpg") {
+    return HandleFoldCpg(rest);
+  }
+  if (cmd == "unfold-cpg") {
+    return HandleUnfoldCpg(rest);
+  }
+  if (cmd == "diff-cpg") {
+    return HandleDiffCpg(rest);
   }
 
   PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,

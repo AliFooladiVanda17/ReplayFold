@@ -53,6 +53,9 @@ add_library(
   src/crc32c.cpp
   src/cpg_format.cpp
   src/recorder.cpp
+  src/merkle.cpp
+  src/fold.cpp
+  src/causal_reduce.cpp
 )
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
 target_include_directories(
