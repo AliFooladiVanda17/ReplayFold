@@ -1,6 +1,6 @@
 # Equivalence-Preserving Trace Folding (`RFTF` v1), Merkle Commitments & Causal Fault Minimization
 
-Status: Authoritative specification for [merkle.hpp](../include/replayfold/merkle.hpp), [fold.hpp](../include/replayfold/fold.hpp), and [causal_reduce.hpp](../include/replayfold/causal_reduce.hpp). See [ADR-0004](ADR/0004-folding-merkle-and-clocks.md).
+Status: Authoritative specification for [merkle.hpp](../include/replayfold/merkle.hpp), [fold.hpp](../include/replayfold/fold.hpp), and [causal_reduce.hpp](../include/replayfold/causal_reduce.hpp). See [ADR-0004](ADR/0004-folding-merkle-and-causal-reduction.md).
 
 All existing JSONL v1, `RFTB` v1 ([CAUSAL_TRACE.md](CAUSAL_TRACE.md)), `src/reduce.hpp`, and CLI commands remain unchanged.
 
@@ -57,7 +57,7 @@ For any finite `CpgEvent` sequence `T` (valid or invalid) within `FoldLimits`, l
    - Crossing-edge counts match exact `causal_deps` edges crossing `S_u`.
 4. **Representation Independence:** `F.root.state_hash` depends solely on `T`, never on window size, aligned power-of-2 block size, rule IDs, or `ChunkStore` order.
 
-`FoldMode::kObservationalEquivalence` is strictly opt-in (`kFoldFlagLossyCanonicalized = 0x0001`), requires `ValidateCpgDag == kClean`, re-numbers `event_id`s densely in canonical Kahn `(actor_id, seq_in_actor)` order, and drops `kMetadata` events or `state_snapshot_bytes` only under explicit sub-flags. Reports `bit_identical: false`.
+`FoldMode::kObservationalEquivalence` is strictly opt-in (`kFoldFlagLossyCanonicalized = 0x0001`), requires `ValidateCpgDag == kClean`, re-numbers `event_id`s densely in canonical Kahn `(actor_id, seq_in_actor)` order, and drops `kMetadata` events (bridging transitive `causal_deps` across dropped metadata nodes) or `state_snapshot_bytes` only under explicit sub-flags. Reports `bit_identical: false`.
 
 ### 2.3 Crossing-Edge Index & Block Summaries
 - Per-node `O(1)` summaries: `inbound_cross_count`, `outbound_cross_count`, `dangling_dep_count`, min/max external `src_pos`/`dst_pos`, 128-bit advisory peer-actor Bloom filter, `min_seq`/`max_seq`, `min_event_id`/`max_event_id`, `ClockSummary` (synthetic lattice `vc_min`/`vc_max` only for homogeneous valid VC with `<= 64` actors; `has_comparable_bounds = false` for ITC/mixed clocks), `has_gap`, `dropped_event_count`, `has_fault`, `fault_flags` (`[0..15]` structural, `[16..31]` caller-supplied), inline sorted actors (`<= 16`).
@@ -97,3 +97,40 @@ Notation: `N` events, `W = 65,536` window, `B = 4,096` leaf block (`L = ceil(N /
 | `MerkleProofVerify` | `O(log N + |leaf_bytes|)` | `O(1)` aux (`<= 640 B` at `N = 1M`) | Canonical path direction |
 | `CausalSlice` | `O(V + E)` | `O(V + E)` CSR + `O(V)` stamps | Iterative, cycle-safe |
 | `CausalHddDdmin` | Setup `O(V + E)`; typical `O(s log(N/s))` evals; worst `O(N^2)` (budgeted) | `O(V + E)` + bounded cache | Zero-copy index predicate |
+
+---
+
+## 5. Empirical Scaling Results (`N = 100,000` and `N = 1,000,000`)
+
+Single-run Release measurement (`MSVC 19.44.35229.0`, `/std:c++20 /O2 /EHsc /MD /utf-8`, linked against `build/win-msvc-release/replayfold_core.lib`, Windows 11 `10.0.26300` AMD64, `13th Gen Intel Core i7-13650HX`, `block_events = 4,096`, `window_events = 65,536`, `1,000` deterministic `EventAt` probes). Synthetic workloads only; single run without multi-rep confidence intervals.
+
+### 5.1 Folding, Unfolding, Size Ratio & Random Access (`FoldedTrace`)
+
+| Workload | `N` | Fold (ms) | Unfold (ms) | `RFTB` (B) | `RFTF` (B) | Ratio (`RFTB/RFTF`) | Templates | Rules | Repeats | Cross Edges | `EventAt` p50 / p99 (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `tight_loop_10` | 100,000 | 365.75 | 53.66 | 7,423,608 | 10,725 | `692.18x` | 10 | 250 | 25 | 0 | 0.6 / 1.0 |
+| `nested_sync` | 100,000 | 251.79 | 33.03 | 6,413,608 | 155,191 | `41.33x` | 10 | 250 | 25 | 20 | 0.4 / 0.9 |
+| `random_8actor` | 100,000 | 792.78 | 26.31 | 6,592,511 | 9,210,134 | `0.72x` | 65,536 | 0 | 0 | 0 | 0.8 / 1.5 |
+| `tight_loop_10` | 1,000,000 | 7,264.54 | 1,571.09 | 74,234,568 | 94,105 | `788.85x` | 10 | 2,450 | 245 | 0 | 1.5 / 2.3 |
+| `nested_sync` | 1,000,000 | 5,938.28 | 942.55 | 64,134,568 | 1,614,443 | `39.73x` | 10 | 2,450 | 245 | 196 | 0.9 / 2.2 |
+| `random_8actor` | 1,000,000 | 4,437.85 | 57.78 | 65,922,376 | 74,610,166 | `0.88x` | 65,536 | 0 | 0 | 0 | 0.7 / 1.8 |
+
+*Honest worst-case note:* `random_8actor` carries 8 pseudo-random payload bytes per event, saturating the bounded `65,536`-template dictionary (`rules = 0`, `repeats = 0`), resulting in `1.40x` (`N = 100k`) / `1.13x` (`N = 1M`) byte overhead relative to flat `RFTB` while preserving `0.7 / 1.8 µs` indexed `EventAt` lookup.
+
+### 5.2 Sublinear Merkle Tree Diff (`MerkleTree::Diff`)
+
+| `N` | Build (ms) | 1-leaf diff (ms) | 1-leaf comps / pruned | 100-leaf diff (ms) | 100-leaf comps / pruned |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 39.35 | 0.0051 | 39 / 21 | 0.1069 | 2,189 / 997 |
+| 1,000,000 | 396.91 | 0.0152 | 46 / 25 | 0.2863 | 2,842 / 1,324 |
+
+### 5.3 Causal Fault Minimization (`ReduceCausalTraceIndices`)
+
+Synthetic 50-event causal chain appended after `N - 50` unrelated noise events across 8 actors:
+
+| `N` | Wall (ms) | Verdict | Retained | Slice Removed | Evals | `causal_one_minimal` |
+| ---: | ---: | --- | ---: | ---: | ---: | --- |
+| 100,000 | 55.54 | `target_reproduced` | 50 | 99,950 | 51 | `true` |
+| 1,000,000 | 1,196.18 | `target_reproduced` | 50 | 999,950 | 51 | `true` |
+
+`51` evaluations equals the exact non-empty minimum (`1` baseline + `1` backward causal slice + `49` non-empty causal 1-minimality checks; Stage 5 skips evaluating the empty candidate `{}`).
