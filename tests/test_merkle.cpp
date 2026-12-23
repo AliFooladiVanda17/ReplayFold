@@ -950,6 +950,114 @@ void TestChunkStoreAccountingIntegrityAndLimits() {
   }
 }
 
+void TestMerkleDiffRandomizedBruteOracle() {
+  Diagnostic err;
+  std::uint64_t rng = 0xD1FF00CAFE123456ULL;
+  auto next_u64 = [&]() noexcept {
+    rng += 0x9E3779B97F4A7C15ULL;
+    std::uint64_t z = rng;
+    z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31U);
+  };
+
+  for (int trial = 0; trial < 40; ++trial) {
+    const std::size_t n1 = static_cast<std::size_t>(next_u64() % 141U);
+    const std::size_t n2 = (trial % 4 == 0) ? n1 : static_cast<std::size_t>(next_u64() % 141U);
+    std::vector<Digest256> a(n1);
+    for (std::size_t i = 0U; i < n1; ++i) {
+      a[i] = HashLeaf(ToBytes("base-" + std::to_string(trial) + "-" + std::to_string(i)));
+    }
+    std::vector<Digest256> b(n2);
+    const std::size_t shared = std::min(n1, n2);
+    for (std::size_t i = 0U; i < shared; ++i) {
+      const bool mutate = ((next_u64() % 10U) == 0U);
+      b[i] = mutate ? HashLeaf(ToBytes("mut-" + std::to_string(trial) + "-" + std::to_string(i)))
+                    : a[i];
+    }
+    for (std::size_t i = shared; i < n2; ++i) {
+      b[i] = HashLeaf(ToBytes("tail-" + std::to_string(trial) + "-" + std::to_string(i)));
+    }
+
+    MerkleTree ta;
+    MerkleTree tb;
+    CHECK_VERDICT_EQ(MerkleTree::BuildFromLeafDigests(a, ta, err), Verdict::kClean);
+    CHECK_VERDICT_EQ(MerkleTree::BuildFromLeafDigests(b, tb, err), Verdict::kClean);
+
+    const MerkleDiffResult diff = MerkleTree::Diff(ta, tb, MakeDiffOptions(1024U));
+    CHECK_FALSE(diff.truncated);
+
+    std::vector<std::uint64_t> actual;
+    for (const auto& r : diff.ranges) {
+      for (std::uint64_t off = 0ULL; off < r.count; ++off) {
+        actual.push_back(r.start + off);
+      }
+    }
+    std::vector<std::uint64_t> expected;
+    const std::size_t max_n = std::max(n1, n2);
+    for (std::size_t i = 0U; i < max_n; ++i) {
+      if (i >= n1 || i >= n2 || !DigestEqual(a[i], b[i])) {
+        expected.push_back(static_cast<std::uint64_t>(i));
+      }
+    }
+    CHECK_EQ(actual, expected);
+    CHECK_EQ(diff.identical, expected.empty());
+  }
+}
+
+void TestChunkStoreDirectCorruptionAndBoundaries() {
+  // Note: ChunkStore does not expose mutable internal entry buffers; raw wire-level
+  // kChunkStore header/length/payload/CRC/framing corruptions are exercised in
+  // test_fold::chunk_store_wire_corruption.
+  Diagnostic err;
+  ChunkStore store(MakeChunkLimits(8U, 200000U, 65536U));
+  const std::array<std::size_t, 5> sizes = {0U, 1U, 4095U, 4096U, 65536U};
+  std::vector<Digest256> digests;
+  digests.reserve(sizes.size());
+
+  for (std::size_t sz : sizes) {
+    std::vector<std::uint8_t> payload(sz);
+    for (std::size_t i = 0U; i < sz; ++i) {
+      payload[i] = static_cast<std::uint8_t>((i * 37U + sz) & 0xFFU);
+    }
+    Digest256 d{};
+    CHECK_VERDICT_EQ(store.Put(payload, d, err), Verdict::kClean);
+    digests.push_back(d);
+
+    // Every single bit-flip in digest bytes must fail lookup cleanly (no silent acceptance).
+    for (std::size_t bi = 0U; bi < 32U; ++bi) {
+      Digest256 bad = d;
+      bad[bi] ^= 0x80U;
+      CHECK_FALSE(store.Contains(bad));
+      std::vector<std::uint8_t> out;
+      std::span<const std::uint8_t> view;
+      CHECK_VERDICT_EQ(store.Get(bad, out, err, true), Verdict::kMalformedInput);
+      CHECK_FALSE(err.code.empty());
+      CHECK_VERDICT_EQ(store.GetView(bad, view, err, false), Verdict::kMalformedInput);
+      CHECK_FALSE(store.Release(bad));
+    }
+  }
+
+  // Exact max_chunk_bytes + 1 rejected without mutating accounting.
+  const ChunkStoreStats before = store.Stats();
+  std::vector<std::uint8_t> too_big(65537U, 0x5AU);
+  Digest256 d_big{};
+  CHECK_VERDICT_EQ(store.Put(too_big, d_big, err), Verdict::kResourceExhaustion);
+  CHECK_EQ(store.Stats().unique_chunks, before.unique_chunks);
+  CHECK_EQ(store.Stats().unique_bytes, before.unique_bytes);
+  CHECK_EQ(store.Stats().total_refs, before.total_refs);
+  CHECK_EQ(store.Stats().logical_bytes, before.logical_bytes);
+
+  // Verify every valid chunk remains intact with verify_integrity=true and false.
+  for (std::size_t idx = 0U; idx < sizes.size(); ++idx) {
+    std::vector<std::uint8_t> out;
+    CHECK_VERDICT_EQ(store.Get(digests[idx], out, err, true), Verdict::kClean);
+    CHECK_EQ(out.size(), sizes[idx]);
+    CHECK_VERDICT_EQ(store.Get(digests[idx], out, err, false), Verdict::kClean);
+    CHECK_EQ(out.size(), sizes[idx]);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -962,7 +1070,10 @@ int main() {
   RunTest("cve_2012_2459_protection", TestCve20122459Protection);
   RunTest("inclusion_proofs_and_rejections", TestInclusionProofsAndRejections);
   RunTest("merkle_diff_sublinear_and_edge_cases", TestMerkleDiffSublinearAndEdgeCases);
+  RunTest("merkle_diff_randomized_brute_oracle", TestMerkleDiffRandomizedBruteOracle);
   RunTest("chunk_store_accounting_integrity_and_limits",
           TestChunkStoreAccountingIntegrityAndLimits);
+  RunTest("chunk_store_direct_corruption_and_boundaries",
+          TestChunkStoreDirectCorruptionAndBoundaries);
   return replayfold::test::SummarizeAndExitCode("test_merkle");
 }

@@ -302,6 +302,109 @@ class TestMerkleFoldOracle(unittest.TestCase):
             r_bad = self._run("unfold-cpg", str(bad_rftf), "--out", str(t / "bad_out.rftb"))
             self.assertEqual(r_bad.returncode, 2)
 
+    def test_edge_leaf_counts_and_large_odd_oracle(self) -> None:
+        sizes = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129, 257, 1003]
+
+        def make_events(count: int, mutate_idx: int | None = None) -> list[dict]:
+            out: list[dict] = []
+            actor_vc: dict[int, dict[int, int]] = {1: {}, 2: {}, 3: {}}
+            seq_by_actor: dict[int, int] = {1: 0, 2: 0, 3: 0}
+            for i in range(count):
+                actor = (i % 3) + 1
+                seq_by_actor[actor] += 1
+                vc = dict(actor_vc[actor])
+                vc[actor] = seq_by_actor[actor]
+                deps: list[int] = []
+                if i > 0 and i % 64 == 0:
+                    deps = [1]
+                    # Maintain valid vector-clock happens-before (ev 1 is actor 1, seq 1)
+                    # and intra-actor monotonicity on subsequent events.
+                    vc[1] = max(vc.get(1, 0), 1)
+                actor_vc[actor] = vc
+                vc_items = sorted(vc.items())
+                vc_bytes = struct.pack("<I", len(vc_items)) + b"".join(
+                    struct.pack("<QQ", a, c) for a, c in vc_items
+                )
+                ev: dict = {
+                    "event_id": i + 1,
+                    "actor_id": actor,
+                    "seq_in_actor": seq_by_actor[actor],
+                    "kind": 1,
+                    "clock_tag": 1,
+                    "clock_bytes": vc_bytes,
+                    "op_descriptor": f"edge_{i % 5}",
+                    "input_bytes": b"x" * ((i % 7) + 1),
+                    "output_bytes": b"MUT" if mutate_idx == i else b"y",
+                }
+                if deps:
+                    ev["deps"] = deps
+                out.append(ev)
+            return out
+
+        with tempfile.TemporaryDirectory(prefix="replayfold_fold_edges_") as tmp:
+            t = Path(tmp)
+            saved_paths: dict[int, tuple[Path, Path, str]] = {}
+            for n in sizes:
+                evs = make_events(n)
+                raw, leaves = build_rftb_file(evs, feature_flags=1 if n > 0 else 0, trace_id=1000 + n)
+                expected_root = rfc6962_root(leaves)
+                in_path = t / f"n_{n}.rftb"
+                fold_path = t / f"n_{n}.rftf"
+                unfold_path = t / f"n_{n}_out.rftb"
+                in_path.write_bytes(raw)
+
+                r_f = self._run("fold-cpg", str(in_path), "--out", str(fold_path), "--block-events", "64")
+                self.assertEqual(r_f.returncode, 0, f"fold n={n}: {r_f.stderr}")
+                jf = json.loads(r_f.stdout)
+                self.assertEqual(jf["original_events"], str(n), f"n={n}")
+                self.assertEqual(jf["folded_events"], str(n), f"n={n}")
+                self.assertEqual(jf["root_state_hash"], expected_root, f"n={n}")
+                expected_leaves = (n + 63) // 64 if n > 0 else 0
+                self.assertEqual(jf["leaf_blocks"], str(expected_leaves), f"n={n}")
+
+                r_u = self._run("unfold-cpg", str(fold_path), "--out", str(unfold_path))
+                self.assertEqual(r_u.returncode, 0, f"unfold n={n}: {r_u.stderr}")
+                ju = json.loads(r_u.stdout)
+                self.assertTrue(ju["merkle_verified"], f"n={n}")
+                self.assertEqual(ju["events_written"], str(n), f"n={n}")
+                self.assertEqual(ju["root_state_hash"], expected_root, f"n={n}")
+
+                r_v = self._run("verify-cpg", str(unfold_path), "--check-dag")
+                self.assertEqual(r_v.returncode, 0, f"verify n={n}: {r_v.stderr}")
+
+                saved_paths[n] = (in_path, fold_path, expected_root)
+
+            # Cross-check diff-cpg on boundary pairs and large odd single-leaf flip.
+            for a, b, exp_ranges in [
+                (0, 5, [{"start": "0", "count": "5"}]),
+                (5, 0, [{"start": "0", "count": "5"}]),
+                (63, 64, [{"start": "63", "count": "1"}]),
+                (64, 65, [{"start": "64", "count": "1"}]),
+                (128, 129, [{"start": "128", "count": "1"}]),
+                (257, 257, []),
+                (1003, 1003, []),
+            ]:
+                r_d = self._run("diff-cpg", str(saved_paths[a][1]), str(saved_paths[b][1]))
+                self.assertEqual(r_d.returncode, 0, f"diff ({a},{b}): {r_d.stderr}")
+                jd = json.loads(r_d.stdout)
+                self.assertEqual(jd["identical"], a == b)
+                self.assertFalse(jd["truncated"])
+                self.assertEqual(jd["ranges"], exp_ranges)
+                self.assertEqual(jd["baseline_root"], saved_paths[a][2])
+                self.assertEqual(jd["candidate_root"], saved_paths[b][2])
+
+            mut_evs = make_events(1003, mutate_idx=777)
+            raw_mut, leaves_mut = build_rftb_file(mut_evs, feature_flags=1, trace_id=2003)
+            mut_path = t / "n_1003_mut.rftb"
+            mut_path.write_bytes(raw_mut)
+            r_dm = self._run("diff-cpg", str(saved_paths[1003][1]), str(mut_path))
+            self.assertEqual(r_dm.returncode, 0, r_dm.stderr)
+            jdm = json.loads(r_dm.stdout)
+            self.assertFalse(jdm["identical"])
+            self.assertEqual(jdm["ranges"], [{"start": "777", "count": "1"}])
+            self.assertEqual(jdm["candidate_root"], rfc6962_root(leaves_mut))
+            self.assertGreater(int(jdm["subtrees_pruned"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

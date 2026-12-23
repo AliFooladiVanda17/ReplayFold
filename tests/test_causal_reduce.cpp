@@ -191,12 +191,18 @@ std::vector<std::size_t> OracleRemoveForward(std::span<const CpgEvent> events,
     for (auto& [actor, idxs] : by_actor) {
       (void)actor;
       std::sort(idxs.begin(), idxs.end(), [&](std::size_t a, std::size_t b) {
-        return events[a].seq_in_actor < events[b].seq_in_actor;
+        if (events[a].seq_in_actor != events[b].seq_in_actor) {
+          return events[a].seq_in_actor < events[b].seq_in_actor;
+        }
+        const bool ag = events[a].kind == CpgEventKind::kDiscontinuityGap;
+        const bool bg = events[b].kind == CpgEventKind::kDiscontinuityGap;
+        if (ag != bg) {
+          return ag;
+        }
+        return a < b;
       });
       for (std::size_t i = 1U; i < idxs.size(); ++i) {
-        if (events[idxs[i - 1U]].seq_in_actor < events[idxs[i]].seq_in_actor) {
-          fwd[idxs[i - 1U]].push_back(idxs[i]);
-        }
+        fwd[idxs[i - 1U]].push_back(idxs[i]);
       }
     }
   }
@@ -674,6 +680,250 @@ void TestStage5SkipsEmptyCandidate() {
   CHECK_TRUE(res.causal_one_minimal);
 }
 
+void TestRandomizedDagCausalReduction() {
+  auto next_rng = [](std::uint64_t& state) noexcept {
+    state += 0x9E3779B97F4A7C15ULL;
+    std::uint64_t z = state;
+    z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31U);
+  };
+
+  for (std::uint64_t seed = 1ULL; seed <= 30ULL; ++seed) {
+    std::uint64_t rng = seed * 0xA24BAED4963EE407ULL + 0x13579BDFULL;
+    const std::size_t n = 14U + static_cast<std::size_t>(next_rng(rng) % 52U);  // [14..65]
+    const std::size_t actors = 2U + static_cast<std::size_t>(next_rng(rng) % 6U);
+    const std::size_t topo = static_cast<std::size_t>(seed % 3U);  // chain, diamond, random DAG
+
+    std::vector<std::uint64_t> seq_by_actor(actors, 0ULL);
+    std::vector<CpgEvent> events;
+    events.reserve(n);
+    for (std::size_t i = 0U; i < n; ++i) {
+      const std::size_t a_idx = static_cast<std::size_t>(next_rng(rng) % actors);
+      const std::uint64_t seq = ++seq_by_actor[a_idx];
+      std::vector<EventId> deps;
+      if (i > 0U) {
+        if (topo == 0U) {
+          // Sparse chain + occasional cross-actor edge.
+          if ((next_rng(rng) % 2U) == 0U) {
+            deps.push_back(static_cast<EventId>(i));  // previous event
+          }
+          if (i >= 4U && (next_rng(rng) % 5U) == 0U) {
+            deps.push_back(static_cast<EventId>((next_rng(rng) % i) + 1U));
+          }
+        } else if (topo == 1U) {
+          // Wide fan-in / fan-out layers of width 4.
+          const std::size_t layer = i / 4U;
+          if (layer > 0U) {
+            const std::size_t prev_start = (layer - 1U) * 4U;
+            const std::size_t prev_end = std::min(i, prev_start + 4U);
+            for (std::size_t p = prev_start; p < prev_end; ++p) {
+              if ((next_rng(rng) % 2U) == 0U) {
+                deps.push_back(static_cast<EventId>(p + 1U));
+              }
+            }
+          }
+        } else {
+          // Random acyclic dependencies strictly referencing earlier indices.
+          const std::size_t want = static_cast<std::size_t>(next_rng(rng) % 4U);
+          for (std::size_t k = 0U; k < want; ++k) {
+            deps.push_back(static_cast<EventId>((next_rng(rng) % i) + 1U));
+          }
+        }
+        std::sort(deps.begin(), deps.end());
+        deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
+      }
+      events.push_back(MakeEvent(static_cast<EventId>(i + 1U), static_cast<ActorId>(a_idx + 1U),
+                                 seq, std::move(deps)));
+    }
+
+    // Choose a hidden minimal target motif of 2..4 distinct event IDs plus optional competing trap.
+    const std::size_t motif_sz = 2U + static_cast<std::size_t>(next_rng(rng) % 3U);
+    std::vector<EventId> motif;
+    while (motif.size() < motif_sz) {
+      const EventId pick = static_cast<EventId>((next_rng(rng) % n) + 1U);
+      if (std::find(motif.begin(), motif.end(), pick) == motif.end()) {
+        motif.push_back(pick);
+      }
+    }
+    std::sort(motif.begin(), motif.end());
+    const EventId trigger_id = (seed % 2U == 0U) ? motif.back() : 0ULL;
+    const EventId trap_id = static_cast<EventId>((next_rng(rng) % n) + 1U);
+    const bool use_trap = (std::find(motif.begin(), motif.end(), trap_id) == motif.end());
+
+    const ClosureMode mode =
+        (seed % 3U == 0U) ? ClosureMode::kCausalDepsOnly : ClosureMode::kCausalAndProgramOrder;
+    const std::string target_sig = "rnd_sig_" + std::to_string(seed);
+    const std::string competing_sig = "rnd_trap_" + std::to_string(seed);
+
+    auto raw_pred = [&](std::span<const std::size_t> kept) -> CausalPredicateResult {
+      const auto ids = KeptEventIds(events, kept);
+      bool all_motif = true;
+      for (EventId mid : motif) {
+        if (ids.count(mid) == 0U) {
+          all_motif = false;
+          break;
+        }
+      }
+      if (all_motif) {
+        return MakePredResult(Verdict::kTargetReproduced, target_sig, trigger_id);
+      }
+      if (use_trap && ids.count(trap_id) != 0U && ids.size() <= 4U) {
+        return MakePredResult(Verdict::kTargetReproduced, competing_sig, trap_id);
+      }
+      return MakePredResult(Verdict::kClean);
+    };
+
+    CausalIndexPredicate checked_pred = [&](std::span<const std::size_t> kept) {
+      // Every candidate evaluated by the reducer must be strictly sorted and happens-before closed.
+      AssertCandidateClosedAndSorted(events, kept, mode);
+      return raw_pred(kept);
+    };
+
+    CausalReduceOptions opts;
+    opts.closure_mode = mode;
+    opts.eval_budget = 2000U;
+
+    FoldedTrace folded;
+    if (seed % 2U == 0U) {
+      FoldOptions fopts;
+      fopts.mode = FoldMode::kBitIdentical;
+      fopts.limits.block_events = 64U;
+      fopts.limits.window_events = 64U;
+      Diagnostic ferr;
+      CHECK_VERDICT_EQ(FoldedTrace::FoldEvents(events, fopts, folded, ferr), Verdict::kClean);
+      opts.folded_hint = &folded;
+    }
+
+    const CausalReduceResult res = ReduceCausalTraceIndices(events, checked_pred, opts);
+    CHECK_VERDICT_EQ(res.verdict, Verdict::kTargetReproduced);
+    CHECK_EQ(res.target_signature, target_sig);
+    CHECK_TRUE(res.baseline_dag_valid);
+    CHECK_FALSE(res.cold_replay_verified);
+    CHECK_TRUE(res.retained_indices.size() <= events.size());
+    AssertCandidateClosedAndSorted(events, res.retained_indices, mode);
+    AssertIndependentlyCausalOneMinimal(events, res, raw_pred, mode);
+  }
+}
+
+void TestAuditEdgeGaps() {
+  // 1. Gap only on dropped actor: input_had_gaps=true, retained_has_gaps=false,
+  // provenance_incomplete=true.
+  {
+    std::vector<CpgEvent> events;
+    events.push_back(MakeEvent(1U, 1U, 1U, {}, CpgEventKind::kOp, "root"));
+    events.push_back(MakeEvent(2U, 1U, 2U, {1U}, CpgEventKind::kOp, "boom"));
+    CpgEvent gap = MakeEvent(3U, 2U, 5U, {}, CpgEventKind::kDiscontinuityGap, "gap");
+    gap.gap = MakeGap(5U, 1U, 5U, DropReason::kRingFull);
+    events.push_back(std::move(gap));
+    auto pred = [&](std::span<const std::size_t> kept) {
+      const auto ids = KeptEventIds(events, kept);
+      return (ids.count(1U) && ids.count(2U))
+                 ? MakePredResult(Verdict::kTargetReproduced, "g_sig", 2U)
+                 : MakePredResult(Verdict::kClean);
+    };
+    const CausalReduceResult res = ReduceCausalTraceIndices(events, pred);
+    CHECK_VERDICT_EQ(res.verdict, Verdict::kTargetReproduced);
+    CHECK_TRUE(res.input_had_gaps);
+    CHECK_FALSE(res.retained_has_gaps);
+    CHECK_TRUE(res.provenance_incomplete);
+    CHECK_EQ(res.retained_indices.size(), std::size_t{2});
+    CHECK_TRUE(res.causal_one_minimal);
+  }
+
+  // 2. Budget exhaustion during Stage 5 verify_interior leaves causal_one_minimal=false.
+  {
+    std::vector<CpgEvent> events;
+    events.push_back(MakeEvent(1U, 1U, 1U));
+    events.push_back(MakeEvent(2U, 1U, 2U, {1U}));
+    events.push_back(MakeEvent(3U, 1U, 3U, {2U}));
+    events.push_back(MakeEvent(4U, 1U, 4U, {3U}));
+    auto pred = [&](std::span<const std::size_t> kept) {
+      const auto ids = KeptEventIds(events, kept);
+      return (ids.count(1U) && ids.count(2U) && ids.count(3U) && ids.count(4U))
+                 ? MakePredResult(Verdict::kTargetReproduced, "int_sig", 4U)
+                 : MakePredResult(Verdict::kClean);
+    };
+    CausalReduceOptions base_opts;
+    base_opts.max_cache_entries = 0U;  // Force uncached Stage 5 frontier + interior checks
+    const CausalReduceResult full = ReduceCausalTraceIndices(events, pred, base_opts);
+    CHECK_VERDICT_EQ(full.verdict, Verdict::kTargetReproduced);
+    CHECK_TRUE(full.causal_one_minimal);
+    CHECK_TRUE(full.interior_events_checked >= 1U);
+    CHECK_TRUE(full.evals >= 2U);
+
+    CausalReduceOptions opts = base_opts;
+    opts.eval_budget = full.evals - 1U;  // Guaranteed exhaustion inside Stage 5 verify_interior
+    const CausalReduceResult res = ReduceCausalTraceIndices(events, pred, opts);
+    CHECK_VERDICT_EQ(res.verdict, Verdict::kBudgetExhausted);
+    CHECK_TRUE(res.frontier_one_minimal);
+    CHECK_FALSE(res.causal_one_minimal);
+    CHECK_TRUE(res.interior_events_checked >= 1U);
+    CHECK_EQ(res.evals, full.evals - 1U);
+    CHECK_EQ(res.error.code, std::string("eval_budget_exhausted"));
+  }
+
+  // 3. CandidateCache limit exhaustion (max_cache_entries = 2) still produces exact 1-minimal
+  // result.
+  {
+    std::vector<CpgEvent> events;
+    events.push_back(MakeEvent(1U, 1U, 1U));
+    events.push_back(MakeEvent(2U, 2U, 1U, {1U}));
+    for (std::size_t i = 0U; i < 8U; ++i) {
+      events.push_back(MakeEvent(static_cast<EventId>(10U + i), static_cast<ActorId>(10U + i), 1U));
+    }
+    auto pred = [&](std::span<const std::size_t> kept) {
+      const auto ids = KeptEventIds(events, kept);
+      return (ids.count(1U) && ids.count(2U))
+                 ? MakePredResult(Verdict::kTargetReproduced, "c_sig", 0U)
+                 : MakePredResult(Verdict::kClean);
+    };
+    CausalReduceOptions opts;
+    opts.max_cache_entries = 2U;
+    const CausalReduceResult res = ReduceCausalTraceIndices(events, pred, opts);
+    CHECK_VERDICT_EQ(res.verdict, Verdict::kTargetReproduced);
+    CHECK_EQ(res.retained_indices.size(), std::size_t{2});
+    AssertIndependentlyCausalOneMinimal(events, res, pred, opts.closure_mode);
+  }
+
+  // 4. Misleading folded_hint (has_fault set on noise block, false on failing block).
+  {
+    std::vector<CpgEvent> events;
+    events.reserve(128U);
+    for (std::size_t i = 0U; i < 128U; ++i) {
+      CpgEvent ev = MakeEvent(static_cast<EventId>(i + 1U), static_cast<ActorId>(i < 64U ? 1U : 2U),
+                              static_cast<std::uint64_t>((i % 64U) + 1U), {}, CpgEventKind::kOp,
+                              (i < 64U) ? "noise_marked_fault" : "real_bug");
+      if (i == 10U) {
+        ev.event_flags = replayfold::kCpgFlagInputTruncated;  // sets has_fault on noise block 0
+      }
+      events.push_back(std::move(ev));
+    }
+    FoldOptions fopts;
+    fopts.mode = FoldMode::kBitIdentical;
+    fopts.limits.block_events = 64U;
+    fopts.limits.window_events = 64U;
+    FoldedTrace folded;
+    Diagnostic ferr;
+    CHECK_VERDICT_EQ(FoldedTrace::FoldEvents(events, fopts, folded, ferr), Verdict::kClean);
+    CHECK_TRUE(folded.LeafSummary(0U).has_fault);
+    CHECK_FALSE(folded.LeafSummary(1U).has_fault);
+
+    auto pred = [&](std::span<const std::size_t> kept) {
+      const auto ids = KeptEventIds(events, kept);
+      return (ids.count(120U) && ids.count(121U))
+                 ? MakePredResult(Verdict::kTargetReproduced, "hint_sig", 0U)
+                 : MakePredResult(Verdict::kClean);
+    };
+    CausalReduceOptions opts;
+    opts.folded_hint = &folded;
+    const CausalReduceResult res = ReduceCausalTraceIndices(events, pred, opts);
+    CHECK_VERDICT_EQ(res.verdict, Verdict::kTargetReproduced);
+    CHECK_EQ(res.target_signature, std::string("hint_sig"));
+    AssertIndependentlyCausalOneMinimal(events, res, pred, opts.closure_mode);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -687,5 +937,7 @@ int main() {
   RunTest("budget_cancel_empty_sig_cycle_cache_and_parity",
           TestBudgetCancelEmptySigCycleCacheAndParity);
   RunTest("stage5_skips_empty_candidate", TestStage5SkipsEmptyCandidate);
+  RunTest("randomized_dag_causal_reduction", TestRandomizedDagCausalReduction);
+  RunTest("audit_edge_gaps", TestAuditEdgeGaps);
   return replayfold::test::SummarizeAndExitCode("test_causal_reduce");
 }

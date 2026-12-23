@@ -1433,6 +1433,444 @@ void TestAuditRemediations() {
       }
     }
   }
+
+  // 8. Medium fix: duplicate event_id across leaves must not produce spurious intra-leaf edges.
+  {
+    std::vector<CpgEvent> events;
+    events.reserve(128U);
+    for (std::size_t i = 0U; i < 128U; ++i) {
+      EventId id = static_cast<EventId>(i + 1U);
+      if (i == 0U || i == 64U) {
+        id = 10U;  // Duplicate event_id in leaf 0 (pos 0) and leaf 1 (pos 64)
+      }
+      CpgEvent ev = MakeEvent(id, 1U, static_cast<std::uint64_t>(i + 1U), CpgEventKind::kOp, "dup");
+      if (i == 65U) {
+        ev.causal_deps = {10U};  // Global first-seen id_map resolves 10 -> pos 0 (leaf 0)
+      }
+      events.push_back(std::move(ev));
+    }
+    FoldedTrace folded;
+    CHECK_VERDICT_EQ(
+        FoldedTrace::FoldEvents(events, MakeFoldOptions(FoldMode::kBitIdentical, 64U), folded, err),
+        Verdict::kClean);
+
+    bool has_ext = false;
+    CHECK_VERDICT_EQ(folded.HasExternalCausalEdge(64U, 1U, has_ext, err), Verdict::kClean);
+    CHECK_FALSE(has_ext);
+    std::vector<CrossEdge> edges;
+    CHECK_VERDICT_EQ(folded.QueryCrossingEdges(65U, 1U, false, edges, err), Verdict::kClean);
+    CHECK_EQ(edges.size(), std::size_t{1});
+    if (edges.size() == 1U) {
+      CHECK_EQ(edges[0].src_event_id, std::uint64_t{10});
+      CHECK_EQ(edges[0].src_pos, std::uint64_t{0});
+      CHECK_EQ(edges[0].dst_pos, std::uint64_t{65});
+    }
+  }
+
+  // 9. Medium fix: non-comparable mixed VC + kNone leaf clears min_vc_sum / max_vc_sum in memory.
+  {
+    std::vector<CpgEvent> events;
+    replayfold::VectorClock vc;
+    CHECK_EQ(vc.Tick(1U), ClockStatus::kOk);
+    CpgEvent e0 = MakeEvent(1U, 1U, 1U, CpgEventKind::kOp, "vc");
+    e0.clock_tag = ClockTag::kVectorClock;
+    e0.clock_bytes = vc.Encode();
+    CpgEvent e1 = MakeEvent(2U, 1U, 2U, CpgEventKind::kOp, "none");
+    events.push_back(std::move(e0));
+    events.push_back(std::move(e1));
+    FoldedTrace folded;
+    CHECK_VERDICT_EQ(
+        FoldedTrace::FoldEvents(events, MakeFoldOptions(FoldMode::kBitIdentical, 64U), folded, err),
+        Verdict::kClean);
+    CHECK_FALSE(folded.LeafSummary(0U).clock_summary.has_comparable_bounds);
+    CHECK_EQ(folded.LeafSummary(0U).clock_summary.min_vc_sum, std::uint64_t{0});
+    CHECK_EQ(folded.LeafSummary(0U).clock_summary.max_vc_sum, std::uint64_t{0});
+  }
+}
+
+void WriteLe64Test(std::vector<std::uint8_t>& buf, std::size_t off, std::uint64_t v) {
+  for (std::size_t i = 0U; i < 8U; ++i) {
+    buf[off + i] = static_cast<std::uint8_t>((v >> (i * 8U)) & 0xFFU);
+  }
+}
+
+std::uint64_t ReadLe64Test(const std::vector<std::uint8_t>& buf, std::size_t off) {
+  std::uint64_t v = 0ULL;
+  for (std::size_t i = 0U; i < 8U; ++i) {
+    v |= (static_cast<std::uint64_t>(buf[off + i]) << (i * 8U));
+  }
+  return v;
+}
+
+std::vector<std::uint8_t> MakePatternBytes(std::size_t len, std::uint8_t seed) {
+  std::vector<std::uint8_t> out(len);
+  for (std::size_t i = 0U; i < len; ++i) {
+    out[i] = static_cast<std::uint8_t>((i * 29U + seed * 13U + (i >> 8U)) & 0xFFU);
+  }
+  return out;
+}
+
+void TestResidualPayloadsOver4096() {
+  replayfold::test::ScopedTempDir tmp("replayfold_fold_res_pay");
+  const std::array<std::size_t, 5> sizes = {4095U, 4096U, 4097U, 65536U, 70001U};
+  std::vector<CpgEvent> events;
+  events.reserve(sizes.size() * 4U);
+  EventId eid = 1ULL;
+
+  for (std::size_t si = 0U; si < sizes.size(); ++si) {
+    const std::size_t sz = sizes[si];
+    // Event A: input_bytes at size sz.
+    CpgEvent ea = MakeEvent(eid, 1U, eid, CpgEventKind::kOp, "pay_in");
+    ea.input_bytes = MakePatternBytes(sz, static_cast<std::uint8_t>(si + 1U));
+    events.push_back(std::move(ea));
+    ++eid;
+
+    // Event B: same template structure as A (for >4096 B residual path), distinct payload bytes.
+    CpgEvent eb = MakeEvent(eid, 1U, eid, CpgEventKind::kOp, "pay_in");
+    eb.input_bytes = MakePatternBytes(sz, static_cast<std::uint8_t>(si + 51U));
+    events.push_back(std::move(eb));
+    ++eid;
+
+    // Event C: output_bytes at size sz.
+    CpgEvent ec = MakeEvent(eid, 2U, eid, CpgEventKind::kOp, "pay_out");
+    ec.output_bytes = MakePatternBytes(sz, static_cast<std::uint8_t>(si + 101U));
+    events.push_back(std::move(ec));
+    ++eid;
+
+    // Event D: state_snapshot_bytes at size sz with snapshot flag set.
+    CpgEvent ed = MakeEvent(eid, 3U, eid, CpgEventKind::kCheckpoint, "pay_snap");
+    ed.event_flags = replayfold::kCpgFlagHasStateSnapshot;
+    ed.state_snapshot_bytes = MakePatternBytes(sz, static_cast<std::uint8_t>(si + 151U));
+    events.push_back(std::move(ed));
+    ++eid;
+  }
+
+  // Raise input/output limits above 64 KiB so 70,001 B odd residual payloads pass validation too.
+  FoldOptions opts = MakeFoldOptions(FoldMode::kBitIdentical, 64U);
+  opts.limits.cpg_limits.max_input_bytes = 128ULL * 1024ULL;
+  opts.limits.cpg_limits.max_output_bytes = 128ULL * 1024ULL;
+  opts.limits.cpg_limits.max_snapshot_bytes = 128ULL * 1024ULL;
+
+  FoldedTrace folded;
+  ExpectBitIdenticalRoundTrip(events, opts, tmp.path() / "residual_payloads.rftf", folded);
+
+  // Verify random access and range unfold preserve every byte verbatim.
+  Diagnostic err;
+  for (std::size_t i = 0U; i < events.size(); ++i) {
+    CpgEvent got;
+    CHECK_VERDICT_EQ(folded.EventAt(static_cast<std::uint64_t>(i), got, err), Verdict::kClean);
+    CHECK_TRUE(got == events[i]);
+  }
+  std::vector<CpgEvent> slice;
+  CHECK_VERDICT_EQ(folded.RangeUnfold(8U, 8U, slice, err), Verdict::kClean);
+  CHECK_EQ(slice.size(), std::size_t{8});
+  for (std::size_t i = 0U; i < slice.size(); ++i) {
+    CHECK_TRUE(slice[i] == events[8U + i]);
+  }
+}
+
+void TestResidualCausalDepsOver8() {
+  replayfold::test::ScopedTempDir tmp("replayfold_fold_res_deps");
+
+  // Default CpgLimits (max_deps = 64): fan-ins of 9, 16, and 64 deps.
+  {
+    std::vector<CpgEvent> events;
+    events.reserve(140U);
+    for (std::size_t i = 0U; i < 130U; ++i) {
+      events.push_back(MakeEvent(static_cast<EventId>(i + 1U), static_cast<ActorId>((i % 4U) + 1U),
+                                 static_cast<std::uint64_t>(i + 1U), CpgEventKind::kOp, "src"));
+    }
+    auto add_join = [&](EventId id, std::vector<EventId> deps, std::string_view op) {
+      CpgEvent ev = MakeEvent(id, 5U, id, CpgEventKind::kSyncRecv, op);
+      ev.causal_deps = std::move(deps);
+      events.push_back(std::move(ev));
+    };
+
+    // 9 deps (unsorted, cross-leaf).
+    add_join(131U, {65U, 1U, 66U, 2U, 67U, 3U, 68U, 4U, 69U}, "join_9");
+    // 16 deps sharing same template shape as another 16-dep event with different residual deps.
+    std::vector<EventId> deps16a;
+    std::vector<EventId> deps16b;
+    for (EventId k = 1U; k <= 16U; ++k) {
+      deps16a.push_back(k);
+      deps16b.push_back(70U + k);
+    }
+    add_join(132U, deps16a, "join_16");
+    add_join(133U, deps16b, "join_16");
+    // 64 deps including a dangling dep and a duplicate dep (preserved verbatim in kBitIdentical).
+    std::vector<EventId> deps64;
+    for (EventId k = 1U; k <= 62U; ++k) {
+      deps64.push_back(129U - k);
+    }
+    deps64.push_back(129U - 1U);  // duplicate
+    deps64.push_back(999999ULL);  // dangling
+    add_join(134U, deps64, "join_64");
+
+    FoldOptions opts = MakeFoldOptions(FoldMode::kBitIdentical, 64U);
+    FoldedTrace folded;
+    ExpectBitIdenticalRoundTrip(events, opts, tmp.path() / "deps_default.rftf", folded);
+
+    Diagnostic err;
+    for (std::size_t idx = 130U; idx < events.size(); ++idx) {
+      CpgEvent got;
+      CHECK_VERDICT_EQ(folded.EventAt(static_cast<std::uint64_t>(idx), got, err), Verdict::kClean);
+      CHECK_TRUE(got == events[idx]);
+    }
+    bool has_ext = false;
+    CHECK_VERDICT_EQ(folded.HasExternalCausalEdge(130U, 4U, has_ext, err), Verdict::kClean);
+    CHECK_TRUE(has_ext);
+    std::vector<CrossEdge> cross;
+    CHECK_VERDICT_EQ(folded.QueryCrossingEdges(130U, 4U, false, cross, err), Verdict::kClean);
+    // deps64 contains 1 duplicate dep (preserved verbatim in EventAt above); QueryCrossingEdges
+    // deduplicates identical (src_pos, dst_pos) pairs -> 9 + 16 + 16 + 63 = 104.
+    CHECK_EQ(cross.size(), std::size_t{9U + 16U + 16U + 63U});
+  }
+
+  // Raised max_deps = 256: 200-dep fan-in stress across 4 leaf blocks.
+  {
+    std::vector<CpgEvent> events;
+    events.reserve(205U);
+    for (std::size_t i = 0U; i < 200U; ++i) {
+      events.push_back(MakeEvent(static_cast<EventId>(i + 1U), static_cast<ActorId>((i % 8U) + 1U),
+                                 static_cast<std::uint64_t>(i + 1U), CpgEventKind::kOp, "fan"));
+    }
+    CpgEvent join200 = MakeEvent(201U, 9U, 201U, CpgEventKind::kSyncRecv, "join_200");
+    for (EventId k = 200U; k >= 1U; --k) {
+      join200.causal_deps.push_back(k);
+    }
+    events.push_back(std::move(join200));
+
+    FoldOptions opts = MakeFoldOptions(FoldMode::kBitIdentical, 64U);
+    opts.limits.cpg_limits.max_deps = 256U;
+    FoldedTrace folded;
+    ExpectBitIdenticalRoundTrip(events, opts, tmp.path() / "deps_200.rftf", folded);
+
+    Diagnostic err;
+    CpgEvent got;
+    CHECK_VERDICT_EQ(folded.EventAt(200U, got, err), Verdict::kClean);
+    CHECK_TRUE(got == events[200]);
+  }
+}
+
+void TestChunkStoreWireCorruption() {
+  // Build a 2-leaf (128-event) RFTF buffer containing kChunkStore entries (128 B and 4096 B),
+  // kTemplates, kRules, kBlocks, and a cross-leaf edge so kCrossEdges (0x0106) is emitted too.
+  std::vector<CpgEvent> events;
+  events.reserve(128U);
+  for (std::size_t i = 0U; i < 128U; ++i) {
+    CpgEvent ev = MakeEvent(static_cast<EventId>(i + 1U), 1U, static_cast<std::uint64_t>(i + 1U),
+                            CpgEventKind::kOp, (i % 2U == 0U) ? "small_cs" : "big_cs");
+    ev.input_bytes =
+        MakePatternBytes((i % 2U == 0U) ? 128U : 4096U, static_cast<std::uint8_t>((i % 2U) + 7U));
+    if (i == 65U) {
+      ev.causal_deps = {1U};
+    }
+    events.push_back(std::move(ev));
+  }
+
+  FoldOptions opts = MakeFoldOptions(FoldMode::kBitIdentical, 64U);
+  FoldedTrace folded;
+  Diagnostic err;
+  CHECK_VERDICT_EQ(FoldedTrace::FoldEvents(events, opts, folded, err), Verdict::kClean);
+  std::vector<std::uint8_t> good;
+  CHECK_VERDICT_EQ(folded.EncodeBytes(good, err), Verdict::kClean);
+
+  // Locate kChunkStore (0x0101) chunk framing.
+  std::size_t cs_start = 0U;
+  std::uint32_t cs_plen = 0U;
+  std::uint32_t cs_rcount = 0U;
+  bool found = false;
+  std::size_t scan = kRftfHeaderBytes;
+  while (scan + 20U <= good.size()) {
+    const std::uint16_t ct = ReadLe16(good, scan);
+    const std::uint32_t pl = ReadLe32Test(good.data() + scan + 4U);
+    if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kChunkStore)) {
+      cs_start = scan;
+      cs_plen = pl;
+      cs_rcount = ReadLe32Test(good.data() + scan + 8U);
+      found = true;
+      break;
+    }
+    scan += 16U + pl + 4U;
+  }
+  CHECK_TRUE(found);
+  CHECK_TRUE(cs_rcount >= 2U);
+  const std::size_t cs_total = 16U + cs_plen + 4U;
+  const std::size_t pay = cs_start + 16U;
+
+  auto expect_rejected = [&](const std::vector<std::uint8_t>& buf, bool verify_merkle = true,
+                             std::string_view expected_code = "") {
+    FoldedTrace out;
+    Diagnostic dec_err;
+    const Verdict v = FoldedTrace::DecodeBytes(buf, opts.limits, verify_merkle, out, dec_err);
+    CHECK_NE(v, Verdict::kClean);
+    CHECK_FALSE(dec_err.code.empty());
+    if (!expected_code.empty()) {
+      CHECK_EQ(dec_err.code, std::string(expected_code));
+    }
+  };
+
+  // 1. Header bit-flips (type, flags, length, record_count, reserved) raw & with recomputed CRC.
+  for (std::size_t off :
+       {std::size_t{0}, std::size_t{2}, std::size_t{4}, std::size_t{8}, std::size_t{12}}) {
+    auto raw = good;
+    raw[cs_start + off] ^= 0x01U;
+    expect_rejected(raw, true, "rftf_chunk_crc_mismatch");
+
+    if (off == 0U || off == 4U || off == 8U || off == 12U) {
+      auto recrc = good;
+      recrc[cs_start + off] ^= 0x01U;
+      if (off != 4U) {
+        RecomputeChunkCrc(recrc, cs_start, cs_total);
+      }
+      expect_rejected(recrc);
+    }
+  }
+  // Mismatched chunk flags on all known mandatory chunks AND optional kCrossEdges with valid CRC.
+  {
+    std::size_t pos = kRftfHeaderBytes;
+    bool saw_cs = false;
+    bool saw_tmpl = false;
+    bool saw_rules = false;
+    bool saw_blocks = false;
+    bool saw_cross = false;
+    while (pos + 20U <= good.size()) {
+      const std::uint16_t ct = ReadLe16(good, pos);
+      const std::uint32_t pl = ReadLe32Test(good.data() + pos + 4U);
+      const std::size_t total = 16U + pl + 4U;
+      if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kChunkStore)) {
+        auto b = good;
+        WriteLe16(b, pos + 2U, 0x0001U);
+        RecomputeChunkCrc(b, pos, total);
+        expect_rejected(b, true, "invalid_rftf_chunk_header");
+        saw_cs = true;
+      } else if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kTemplates)) {
+        auto b = good;
+        WriteLe16(b, pos + 2U, 0x0001U);
+        RecomputeChunkCrc(b, pos, total);
+        expect_rejected(b, true, "invalid_rftf_chunk_header");
+        saw_tmpl = true;
+      } else if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kRules)) {
+        auto b = good;
+        WriteLe16(b, pos + 2U, 0x0001U);
+        RecomputeChunkCrc(b, pos, total);
+        expect_rejected(b, true, "invalid_rftf_chunk_header");
+        saw_rules = true;
+      } else if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kBlocks)) {
+        auto b = good;
+        WriteLe16(b, pos + 2U, 0x0001U);
+        RecomputeChunkCrc(b, pos, total);
+        expect_rejected(b, true, "invalid_rftf_block");
+        saw_blocks = true;
+      } else if (ct == static_cast<std::uint16_t>(replayfold::RftfChunkType::kCrossEdges)) {
+        auto b = good;
+        WriteLe16(b, pos + 2U, 0x0002U);  // unknown flag bit on optional kCrossEdges
+        RecomputeChunkCrc(b, pos, total);
+        expect_rejected(b, true, "invalid_rftf_cross_edges_header");
+        saw_cross = true;
+      }
+      pos += total;
+    }
+    CHECK_TRUE(saw_cs);
+    CHECK_TRUE(saw_tmpl);
+    CHECK_TRUE(saw_rules);
+    CHECK_TRUE(saw_blocks);
+    CHECK_TRUE(saw_cross);
+  }
+
+  // 2. Stored 32-byte digest bit-flip (with valid chunk CRC32C -> chunk_digest_mismatch).
+  {
+    auto b = good;
+    b[pay + 5U] ^= 0x40U;
+    RecomputeChunkCrc(b, cs_start, cs_total);
+    expect_rejected(b, false, "chunk_digest_mismatch");  // must fail even with verify_merkle=false
+  }
+
+  // 3. Stored chunk payload bit-flip (raw CRC mismatch & valid CRC -> chunk_digest_mismatch).
+  {
+    auto raw = good;
+    raw[pay + 36U + 17U] ^= 0x80U;
+    expect_rejected(raw, true, "rftf_chunk_crc_mismatch");
+
+    auto recrc = good;
+    recrc[pay + 36U + 17U] ^= 0x80U;
+    RecomputeChunkCrc(recrc, cs_start, cs_total);
+    expect_rejected(recrc, false, "chunk_digest_mismatch");
+  }
+
+  // 4. Mutated entry length blen (blen-1, blen+1, max_chunk_bytes+1, UINT32_MAX, trailing byte).
+  const std::uint32_t orig_blen = ReadLe32Test(good.data() + pay + 32U);
+  for (std::uint32_t bad_blen :
+       {orig_blen - 1U, orig_blen + 1U,
+        static_cast<std::uint32_t>(opts.limits.chunk_store_limits.max_chunk_bytes + 1U),
+        std::numeric_limits<std::uint32_t>::max()}) {
+    auto b = good;
+    WriteLe32(b, pay + 32U, bad_blen);
+    RecomputeChunkCrc(b, cs_start, cs_total);
+    expect_rejected(b, false);
+  }
+  {
+    // Append a trailing zero byte inside kChunkStore payload and update chunk length + trailer.
+    auto b = good;
+    b.insert(b.begin() + static_cast<std::ptrdiff_t>(cs_start + 16U + cs_plen), 0x00U);
+    WriteLe32(b, cs_start + 4U, cs_plen + 1U);
+    RecomputeChunkCrc(b, cs_start, cs_total + 1U);
+    const std::size_t tr = b.size() - kRftfTrailerBytes;
+    WriteLe64Test(b, tr + 16U + 56U, ReadLe64Test(b, tr + 16U + 56U) + 1ULL);
+    RecomputeChunkCrc(b, tr, kRftfTrailerBytes);
+    expect_rejected(b, false);
+  }
+
+  // 5. Truncated tails inside and around kChunkStore.
+  for (std::size_t rel :
+       {std::size_t{0}, std::size_t{1}, std::size_t{8}, std::size_t{15}, std::size_t{16},
+        std::size_t{17}, std::size_t{32}, std::size_t{48}, std::size_t{52}, std::size_t{64},
+        static_cast<std::size_t>(16U + cs_plen - 1U), static_cast<std::size_t>(16U + cs_plen),
+        static_cast<std::size_t>(16U + cs_plen + 3U)}) {
+    const std::size_t trunc_len = cs_start + rel;
+    if (trunc_len < good.size()) {
+      const std::vector<std::uint8_t> trunc(good.begin(),
+                                            good.begin() + static_cast<std::ptrdiff_t>(trunc_len));
+      expect_rejected(trunc, false);
+    }
+  }
+
+  // 6. Mismatched chunk framing: rcount+1, rcount-1, duplicate kChunkStore, unknown mandatory
+  // chunk.
+  for (std::uint32_t bad_rc : {cs_rcount + 1U, cs_rcount - 1U}) {
+    auto b = good;
+    WriteLe32(b, cs_start + 8U, bad_rc);
+    RecomputeChunkCrc(b, cs_start, cs_total);
+    expect_rejected(b, false);
+  }
+  {
+    // Duplicate kChunkStore inserted directly after original with updated trailer counts/offset.
+    auto b = good;
+    const std::vector<std::uint8_t> dup_chunk(
+        b.begin() + static_cast<std::ptrdiff_t>(cs_start),
+        b.begin() + static_cast<std::ptrdiff_t>(cs_start + cs_total));
+    b.insert(b.begin() + static_cast<std::ptrdiff_t>(cs_start + cs_total), dup_chunk.begin(),
+             dup_chunk.end());
+    const std::size_t tr = b.size() - kRftfTrailerBytes;
+    WriteLe64Test(b, tr + 16U + 16U, ReadLe64Test(b, tr + 16U + 16U) + 1ULL);      // total_chunks
+    WriteLe64Test(b, tr + 16U + 56U, ReadLe64Test(b, tr + 16U + 56U) + cs_total);  // trailer_offset
+    RecomputeChunkCrc(b, tr, kRftfTrailerBytes);
+    expect_rejected(b, false);
+  }
+  {
+    // Unknown mandatory chunk (type 0x0999, flags 0) inserted before trailer.
+    auto b = good;
+    std::vector<std::uint8_t> unk(20U, 0U);
+    WriteLe16(unk, 0U, 0x0999U);
+    RecomputeChunkCrc(unk, 0U, unk.size());
+    const std::size_t tr_old = b.size() - kRftfTrailerBytes;
+    b.insert(b.begin() + static_cast<std::ptrdiff_t>(tr_old), unk.begin(), unk.end());
+    const std::size_t tr = b.size() - kRftfTrailerBytes;
+    WriteLe64Test(b, tr + 16U + 16U, ReadLe64Test(b, tr + 16U + 16U) + 1ULL);
+    WriteLe64Test(b, tr + 16U + 56U, ReadLe64Test(b, tr + 16U + 56U) + unk.size());
+    RecomputeChunkCrc(b, tr, kRftfTrailerBytes);
+    expect_rejected(b, false);
+  }
 }
 
 }  // namespace
@@ -1449,5 +1887,8 @@ int main() {
   RunTest("untrusted_rftf_decoder_and_no_clobber", TestUntrustedRftfDecoderAndNoClobber);
   RunTest("dictionary_saturation", TestDictionarySaturation);
   RunTest("audit_remediations", TestAuditRemediations);
+  RunTest("residual_payloads_over_4096", TestResidualPayloadsOver4096);
+  RunTest("residual_causal_deps_over_8", TestResidualCausalDepsOver8);
+  RunTest("chunk_store_wire_corruption", TestChunkStoreWireCorruption);
   return replayfold::test::SummarizeAndExitCode("test_fold");
 }
