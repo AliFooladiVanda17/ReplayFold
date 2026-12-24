@@ -1,0 +1,26 @@
+{
+  "spec_version": 1,
+  "spec_id": "legacy_ledger_v1",
+  "description": "Legacy C99 ledger conservation and non-negativity invariant",
+  "rules": [
+    {
+      "id": "total_conservation",
+      "kind": "conservation",
+      "scope": "state",
+      "lhs_keys": ["acct_a", "acct_b"],
+      "rhs_keys": [],
+      "constant": 1000
+    },
+    {
+      "id": "non_negative_accounts",
+      "kind": "state_invariant",
+      "expr": {
+        "op": "and",
+        "args": [
+          {"op": "ge", "args": [{"op": "field", "scope": "state", "key": "acct_a"}, {"op": "int", "value": 0}]},
+          {"op": "ge", "args": [{"op": "field", "scope": "state", "key": "acct_b"}, {"op": "int", "value": 0}]}
+        ]
+      }
+    }
+  ]
+}
