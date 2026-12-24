@@ -191,10 +191,11 @@ jobs:
       - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
         with:
           python-version: "3.12"
-      - name: Check Python compilation and JS syntax
+      - name: Check Python compilation, JS syntax, and Studio unit tests
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
-          node --check web/viewer.js
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          node --check web/viewer.js web/studio/studio_core.js web/studio/studio.js
+          node --test tests/test_studio_core.mjs
       - name: Check C/C++ formatting (clang-format)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
