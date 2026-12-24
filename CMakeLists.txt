@@ -56,6 +56,10 @@ add_library(
   src/merkle.cpp
   src/fold.cpp
   src/causal_reduce.cpp
+  src/monitor.cpp
+  src/formal_export.cpp
+  src/proof_bundle.cpp
+  src/safe_io.cpp
 )
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
 target_include_directories(

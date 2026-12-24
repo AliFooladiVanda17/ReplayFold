@@ -1,0 +1,138 @@
+{
+  "spec_version": 1,
+  "spec_id": "bounded_queue_v1",
+  "description": "Bounded concurrent FIFO queue safety, conservation, monotonicity, contracts, and bounded liveness",
+  "rules": [
+    {
+      "id": "queue_bounds",
+      "kind": "state_invariant",
+      "description": "0 <= size <= cap",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ge",
+            "args": [
+              {"op": "field", "scope": "state", "key": "size"},
+              {"op": "int", "value": 0}
+            ]
+          },
+          {
+            "op": "le",
+            "args": [
+              {"op": "field", "scope": "state", "key": "size"},
+              {"op": "field", "scope": "state", "key": "cap"}
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "queue_conservation",
+      "kind": "conservation",
+      "description": "enqueued - dequeued - size == 0",
+      "scope": "state",
+      "lhs_keys": ["enqueued"],
+      "rhs_keys": ["dequeued", "size"],
+      "constant": 0,
+      "require_all_keys": true
+    },
+    {
+      "id": "enqueued_monotonic",
+      "kind": "monotonic",
+      "scope": "state",
+      "key": "enqueued",
+      "strict": false
+    },
+    {
+      "id": "dequeued_monotonic",
+      "kind": "monotonic",
+      "scope": "state",
+      "key": "dequeued",
+      "strict": false
+    },
+    {
+      "id": "enqueue_contract",
+      "kind": "action_contract",
+      "op": "enqueue",
+      "pre": {
+        "op": "lt",
+        "args": [
+          {"op": "field", "scope": "state", "key": "size"},
+          {"op": "field", "scope": "state", "key": "cap"}
+        ]
+      },
+      "post": {
+        "op": "gt",
+        "args": [
+          {"op": "field", "scope": "state", "key": "size"},
+          {"op": "int", "value": 0}
+        ]
+      }
+    },
+    {
+      "id": "dequeue_contract",
+      "kind": "action_contract",
+      "op": "dequeue",
+      "pre": {
+        "op": "gt",
+        "args": [
+          {"op": "field", "scope": "state", "key": "size"},
+          {"op": "int", "value": 0}
+        ]
+      },
+      "post": {
+        "op": "ge",
+        "args": [
+          {"op": "field", "scope": "state", "key": "size"},
+          {"op": "int", "value": 0}
+        ]
+      }
+    },
+    {
+      "id": "fifo_order",
+      "kind": "fifo",
+      "enqueue_op": "enqueue",
+      "dequeue_op": "dequeue",
+      "value_key": "item"
+    },
+    {
+      "id": "dequeue_after_enqueue",
+      "kind": "precedes",
+      "trigger": {
+        "op": "eq",
+        "args": [
+          {"op": "field", "scope": "meta", "key": "op"},
+          {"op": "string", "value": "enqueue"}
+        ]
+      },
+      "target": {
+        "op": "eq",
+        "args": [
+          {"op": "field", "scope": "meta", "key": "op"},
+          {"op": "string", "value": "dequeue"}
+        ]
+      },
+      "allow_same_step": false
+    },
+    {
+      "id": "enqueue_drained_within",
+      "kind": "eventually_within",
+      "window_steps": 16,
+      "trigger": {
+        "op": "eq",
+        "args": [
+          {"op": "field", "scope": "meta", "key": "op"},
+          {"op": "string", "value": "enqueue"}
+        ]
+      },
+      "target": {
+        "op": "eq",
+        "args": [
+          {"op": "field", "scope": "state", "key": "size"},
+          {"op": "int", "value": 0}
+        ]
+      }
+    }
+  ]
+}
