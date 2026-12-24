@@ -1,0 +1,164 @@
+"""Generate real C++ artifacts for ReplayFold Studio demos and verification."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "tests"))
+
+from test_cpg_oracle import (  # noqa: E402
+    CHUNK_ACTOR_TABLE,
+    CHUNK_EOF_TRAILER,
+    CHUNK_EVENTS,
+    DROP_RING_FULL,
+    KIND_DISCONTINUITY_GAP,
+    crc32c,
+    pack_chunk,
+    pack_event,
+)
+
+
+def write_rftb(out_path: Path, events: list[bytes], actors: list[tuple[int, str]], trace_id: int, gap_count: int = 0) -> None:
+    hdr_wo_crc = struct.pack(
+        "<4sHHHHHHIHHQQQI8x",
+        b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, trace_id, 17, 0, 65536
+    )
+    header = hdr_wo_crc + struct.pack("<I", crc32c(hdr_wo_crc))
+    actor_payload = bytearray()
+    for aid, lbl in actors:
+        lb = lbl.encode("utf-8")
+        actor_payload.extend(struct.pack("<QH", aid, len(lb)))
+        actor_payload.extend(lb)
+    actor_chunk = pack_chunk(CHUNK_ACTOR_TABLE, 0, len(actors), bytes(actor_payload))
+    events_chunk = pack_chunk(CHUNK_EVENTS, 0, len(events), b"".join(events))
+    off_trailer = len(header) + len(actor_chunk) + len(events_chunk)
+    trailer_payload = struct.pack("<QQQQQ4s", len(events), gap_count, 2, 0, off_trailer, b"RFTE")
+    trailer_chunk = pack_chunk(CHUNK_EOF_TRAILER, 0, 0, trailer_payload)
+    out_path.write_bytes(header + actor_chunk + events_chunk + trailer_chunk)
+
+
+def run_cli(cli: Path, *args: str) -> None:
+    res = subprocess.run([str(cli), *args], capture_output=True, text=True, encoding="utf-8")
+    if res.returncode != 0:
+        raise RuntimeError(f"CLI failed ({res.returncode}): {args}\n{res.stdout}\n{res.stderr}")
+
+
+def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> dict[str, str]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bq_spec = REPO_ROOT / "examples" / "bounded_queue_case" / "bounded_queue_spec.json"
+    legacy_spec = REPO_ROOT / "examples" / "legacy_integration" / "legacy_spec.json"
+    (out_dir / "bounded_queue_spec.json").write_bytes(bq_spec.read_bytes())
+    (out_dir / "legacy_spec.json").write_bytes(legacy_spec.read_bytes())
+
+    # 1. Bounded-queue passing trace + bundle (satisfies all 9 rules in bounded_queue_spec.json)
+    bq_pass = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0}'),
+        pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", input_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0}'),
+        pack_event(3, 2, 1, 1, event_flags=1, causal_deps=[2], op_descriptor="enqueue", input_bytes=b'{"item":"B"}', snapshot_bytes=b'{"size":2,"cap":4,"enqueued":2,"dequeued":0}'),
+        pack_event(4, 2, 2, 1, event_flags=1, causal_deps=[3], op_descriptor="dequeue", output_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":2,"dequeued":1}'),
+        pack_event(5, 2, 3, 1, event_flags=1, causal_deps=[4], op_descriptor="dequeue", output_bytes=b'{"item":"B"}', snapshot_bytes=b'{"size":0,"cap":4,"enqueued":2,"dequeued":2}'),
+    ]
+    bq_pass_rftb = out_dir / "bounded_queue_pass.rftb"
+    bq_pass_bundle = out_dir / "bounded_queue_pass.rfbundle"
+    write_rftb(bq_pass_rftb, bq_pass, [(1, "prod"), (2, "cons")], trace_id=101)
+    run_cli(cli, "fold-cpg", str(bq_pass_rftb), "--out", str(out_dir / "bounded_queue_pass.rftf"), "--force")
+    run_cli(cli, "bundle-create", str(bq_pass_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
+            "--out", str(bq_pass_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+
+    # 2. Bounded-queue failing trace + bundle (lost dequeue update breaks conservation & bounds)
+    bq_fail = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0}'),
+        pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", input_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0}'),
+        pack_event(3, 2, 1, 1, event_flags=1, causal_deps=[2], op_descriptor="enqueue", input_bytes=b'{"item":"B"}', snapshot_bytes=b'{"size":5,"cap":4,"enqueued":2,"dequeued":0}'),
+        pack_event(4, 2, 2, 1, event_flags=1, causal_deps=[3], op_descriptor="dequeue", output_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":2,"dequeued":1}'),
+        pack_event(5, 2, 3, 1, event_flags=1, causal_deps=[4], op_descriptor="dequeue", output_bytes=b'{"item":"B"}', snapshot_bytes=b'{"size":0,"cap":4,"enqueued":2,"dequeued":2}'),
+    ]
+    bq_fail_rftb = out_dir / "bounded_queue_fail.rftb"
+    bq_fail_bundle = out_dir / "bounded_queue_fail.rfbundle"
+    write_rftb(bq_fail_rftb, bq_fail, [(1, "prod"), (2, "cons")], trace_id=102)
+    run_cli(cli, "fold-cpg", str(bq_fail_rftb), "--out", str(out_dir / "bounded_queue_fail.rftf"), "--force")
+    run_cli(cli, "bundle-create", str(bq_fail_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
+            "--out", str(bq_fail_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+
+    # 3. Gap-obscured inconclusive trace
+    gap_evs = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"acct_a":500,"acct_b":500}'),
+        pack_event(2, 1, 4, KIND_DISCONTINUITY_GAP, op_descriptor="gap", gap=(3, 2, 4, DROP_RING_FULL)),
+        pack_event(3, 1, 5, 6, event_flags=1, causal_deps=[1], op_descriptor="after_gap", snapshot_bytes=b'{"acct_a":500,"acct_b":500}'),
+    ]
+    gap_rftb = out_dir / "gap_inconclusive.rftb"
+    write_rftb(gap_rftb, gap_evs, [(1, "ledger")], trace_id=103, gap_count=1)
+
+    # 4. Legacy integration conservation fault trace + bundle
+    leg_evs = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="ledger_cp", snapshot_bytes=b'{"acct_a":490,"acct_b":510,"tx":1}'),
+        pack_event(2, 2, 1, 6, event_flags=1, causal_deps=[1], op_descriptor="ledger_cp", snapshot_bytes=b'{"acct_a":480,"acct_b":520,"tx":2}'),
+        pack_event(3, 1, 2, 6, event_flags=1, causal_deps=[2], op_descriptor="ledger_cp", snapshot_bytes=b'{"acct_a":470,"acct_b":520,"tx":3}'),
+    ]
+    leg_rftb = out_dir / "legacy_fault.rftb"
+    leg_bundle = out_dir / "legacy_fault.rfbundle"
+    write_rftb(leg_rftb, leg_evs, [(1, "os_worker_1"), (2, "os_worker_2")], trace_id=2002)
+    run_cli(cli, "bundle-create", str(leg_rftb), "--spec", str(out_dir / "legacy_spec.json"),
+            "--out", str(leg_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+
+    # 5. Real 100k+ folded RFTF trace (131,072 events, multi-actor repetitive pattern)
+    if large_events > 0:
+        large_rftb = out_dir / f"large_{large_events}.rftb"
+        large_rftf = out_dir / f"large_{large_events}.rftf"
+        hdr_wo_crc = struct.pack(
+            "<4sHHHHHHIHHQQQI8x",
+            b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, 99999, 7, 0, 65536
+        )
+        header = hdr_wo_crc + struct.pack("<I", crc32c(hdr_wo_crc))
+        actors = [(1, "w1"), (2, "w2"), (3, "w3"), (4, "w4")]
+        ap = bytearray()
+        for aid, lbl in actors:
+            lb = lbl.encode("utf-8")
+            ap.extend(struct.pack("<QH", aid, len(lb)))
+            ap.extend(lb)
+        actor_chunk = pack_chunk(CHUNK_ACTOR_TABLE, 0, len(actors), bytes(ap))
+        seqs = [0, 0, 0, 0]
+        chunks = [header, actor_chunk]
+        total_chunks = 1
+        batch: list[bytes] = []
+        for i in range(1, large_events + 1):
+            a_idx = (i - 1) & 3
+            aid = a_idx + 1
+            seqs[a_idx] += 1
+            deps = [i - 1] if (i > 1 and (i % 257 == 0)) else []
+            batch.append(pack_event(i, aid, seqs[a_idx], 1, causal_deps=deps, op_descriptor="tick"))
+            if len(batch) == 4096:
+                chunks.append(pack_chunk(CHUNK_EVENTS, 0, len(batch), b"".join(batch)))
+                total_chunks += 1
+                batch.clear()
+        if batch:
+            chunks.append(pack_chunk(CHUNK_EVENTS, 0, len(batch), b"".join(batch)))
+            total_chunks += 1
+        off_trailer = sum(len(c) for c in chunks)
+        trailer_payload = struct.pack("<QQQQQ4s", large_events, 0, total_chunks, 0, off_trailer, b"RFTE")
+        chunks.append(pack_chunk(CHUNK_EOF_TRAILER, 0, 0, trailer_payload))
+        large_rftb.write_bytes(b"".join(chunks))
+        run_cli(cli, "fold-cpg", str(large_rftb), "--out", str(large_rftf), "--block-events", "4096", "--force")
+
+    return {"out_dir": str(out_dir), "large_events": str(large_events)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--cli", default=str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe"))
+    ap.add_argument("--large-events", type=int, default=131072)
+    args = ap.parse_args()
+    print(json.dumps(generate_samples(Path(args.out_dir), Path(args.cli), args.large_events)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

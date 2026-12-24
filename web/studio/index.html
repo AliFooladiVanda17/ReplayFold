@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReplayFold Studio — Causal DAG, Diff &amp; Proof Inspector</title>
+  <link rel="stylesheet" href="/studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">RF</span>
+      <div>
+        <h1>ReplayFold Studio</h1>
+        <p class="subtitle">Local-only causal trace, Merkle diff &amp; <code>.rfbundle</code> inspector</p>
+      </div>
+    </div>
+    <div class="controls-row">
+      <label>Trace
+        <select id="traceSelect" aria-label="Select trace artifact"></select>
+      </label>
+      <label>Spec
+        <select id="specSelect" aria-label="Select monitor spec JSON"></select>
+      </label>
+      <label>Bundle
+        <select id="bundleSelect" aria-label="Select proof bundle artifact"></select>
+      </label>
+      <label>Diff Baseline
+        <select id="diffBaseSelect" aria-label="Select baseline trace for diff"></select>
+      </label>
+      <button id="loadBtn" type="button" class="btn-primary">Load</button>
+      <button id="themeBtn" type="button" aria-label="Toggle dark or light theme">Light</button>
+      <button id="helpBtn" type="button" aria-label="Show keyboard shortcuts">?</button>
+    </div>
+  </header>
+
+  <section id="verdictBanner" class="verdict-banner tone-muted" role="status" aria-live="polite">
+    <span id="verdictBadge" class="badge">NO_MONITOR</span>
+    <span id="verdictText">Select a trace or verified .rfbundle artifact to begin inspection.</span>
+    <div class="banner-actions">
+      <button id="jumpViolationBtn" type="button" disabled>Jump to First Violation (v)</button>
+      <button id="collapseFoldBtn" type="button" disabled>Collapsed LOD View (c)</button>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Studio views">
+    <button role="tab" aria-selected="true" data-tab="timeline" id="tab-timeline">1. Folded DAG &amp; Timeline</button>
+    <button role="tab" aria-selected="false" data-tab="cause" id="tab-cause">2. First-Violation &amp; Causal Cone</button>
+    <button role="tab" aria-selected="false" data-tab="diff" id="tab-diff">3. Merkle Trace Diff</button>
+    <button role="tab" aria-selected="false" data-tab="bundle" id="tab-bundle">4. Replay, Seams &amp; .rfbundle</button>
+  </nav>
+
+  <main class="workspace">
+    <section id="panel-timeline" class="panel active" role="tabpanel" aria-labelledby="tab-timeline">
+      <div class="panel-toolbar">
+        <span id="lodLabel" class="mono">LOD: blocks</span>
+        <div class="jump-group">
+          <label>Event/Pos <input id="jumpInput" type="text" placeholder="0" size="10" aria-label="Jump to event position"></label>
+          <button id="jumpPosBtn" type="button">Go</button>
+          <button id="zoomOutBtn" type="button" aria-label="Zoom out">-</button>
+          <button id="zoomInBtn" type="button" aria-label="Zoom in">+</button>
+          <button id="prevPageBtn" type="button">Prev Blocks</button>
+          <button id="nextPageBtn" type="button">Next Blocks</button>
+        </div>
+      </div>
+      <div class="canvas-shell">
+        <canvas id="timelineCanvas" tabindex="0" aria-label="Interactive folded causal DAG and multi-thread swimlane timeline"></canvas>
+      </div>
+      <div id="timelineMeta" class="detail-strip mono">Click a fold block to expand its events on demand. Drag or use Arrow keys to pan, +/- to zoom.</div>
+    </section>
+
+    <section id="panel-cause" class="panel" role="tabpanel" aria-labelledby="tab-cause">
+      <div class="split-grid">
+        <div class="card">
+          <h2>Monitor Verdict &amp; Discontinuity Honesty</h2>
+          <dl id="monitorSummary" class="kv-list mono"></dl>
+        </div>
+        <div class="card">
+          <h2>Backward Causal Cone</h2>
+          <div id="coneNotice" class="detail-strip mono">No active violation cone loaded.</div>
+          <ul id="coneList" class="list-box mono"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-diff" class="panel" role="tabpanel" aria-labelledby="tab-diff">
+      <div class="panel-toolbar">
+        <span id="diffStats" class="mono">Select a Diff Baseline and click Run Diff.</span>
+        <div class="jump-group">
+          <button id="runDiffBtn" type="button" class="btn-primary">Run Merkle Diff</button>
+          <button id="prevDiffBtn" type="button" disabled>Prev (p)</button>
+          <button id="nextDiffBtn" type="button" disabled>Next (n)</button>
+        </div>
+      </div>
+      <div class="canvas-shell short">
+        <canvas id="diffCanvas" aria-label="Merkle trace diff heatmap"></canvas>
+      </div>
+      <div class="split-grid">
+        <div class="card">
+          <h2>Divergent Ranges</h2>
+          <ul id="diffRangesList" class="list-box mono"></ul>
+        </div>
+        <div class="card">
+          <h2>First Divergent State Snapshot (Before / After)</h2>
+          <div class="side-by-side">
+            <div>
+              <h3>Baseline</h3>
+              <pre id="diffBaseSnapshot" class="code-box">—</pre>
+            </div>
+            <div>
+              <h3>Candidate</h3>
+              <pre id="diffCandSnapshot" class="code-box">—</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-bundle" class="panel" role="tabpanel" aria-labelledby="tab-bundle">
+      <div class="split-grid">
+        <div class="card">
+          <h2>Selected Event &amp; Seam Payload</h2>
+          <dl id="eventDetail" class="kv-list mono"></dl>
+          <h3>Input / Output / State</h3>
+          <pre id="eventPayloadBox" class="code-box">Select an event in the timeline view.</pre>
+        </div>
+        <div class="card">
+          <h2>.rfbundle v1 Proof Certificate</h2>
+          <dl id="bundleDetail" class="kv-list mono"></dl>
+          <h3>Embedded TLA+ Preview</h3>
+          <pre id="tlaPreviewBox" class="code-box">—</pre>
+          <h3>Embedded SMT-LIB2 Preview</h3>
+          <pre id="smtPreviewBox" class="code-box">—</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar mono">
+    <span id="statNodes">DOM nodes: 0</span>
+    <span id="statCanvas">Canvas primitives: 0</span>
+    <span id="statEvents">Events: 0</span>
+    <span id="statLatency">Last query: 0 ms</span>
+    <span id="statRender">Render: 0 ms</span>
+  </footer>
+
+  <dialog id="helpDialog">
+    <h2>Keyboard Shortcuts</h2>
+    <ul class="mono">
+      <li><code>1–4</code>: Switch Studio views</li>
+      <li><code>ArrowLeft / ArrowRight / A / D</code>: Pan timeline</li>
+      <li><code>+ / -</code>: Zoom in / out</li>
+      <li><code>Home / End</code>: Jump to start / end of window</li>
+      <li><code>v</code>: Jump to first violation</li>
+      <li><code>c</code>: Collapse expanded event slice back to LOD blocks</li>
+      <li><code>n / p</code>: Next / previous divergent range in Diff view</li>
+      <li><code>?</code>: Toggle shortcuts dialog</li>
+    </ul>
+    <button id="closeHelpBtn" type="button" class="btn-primary">Close</button>
+  </dialog>
+
+  <script type="module" src="/studio.js"></script>
+</body>
+</html>
