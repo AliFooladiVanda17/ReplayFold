@@ -32,3 +32,89 @@ replayfold_add_test_executable(test_causal_reduce test_causal_reduce.cpp)
 replayfold_add_test_executable(test_monitor test_monitor.cpp)
 replayfold_add_test_executable(test_formal_and_bundle test_formal_and_bundle.cpp)
 target_compile_definitions(test_formal_and_bundle PRIVATE REPLAYFOLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+
+# --- Milestone 5: C99 Embeddable SDK & Legacy Integration Tests ---
+
+# Strip CMake's default /EHsc locally so test_c_sdk_cpp11_noexc compiles with
+# /EHs-c- without D9025; all C++20 tests still receive /EHsc via replayfold_warnings.
+if(MSVC)
+  string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
+set(rf_c99_extra_sources "")
+if(WIN32)
+  list(APPEND rf_c99_extra_sources "${CMAKE_SOURCE_DIR}/examples/legacy_interposition/win_hook_table.c")
+endif()
+
+add_executable(test_c_sdk_c99 test_c_sdk_c99.c ${rf_c99_extra_sources})
+set_target_properties(
+  test_c_sdk_c99
+  PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+target_include_directories(
+  test_c_sdk_c99
+  PRIVATE "${CMAKE_SOURCE_DIR}/examples/legacy_interposition"
+)
+target_link_libraries(test_c_sdk_c99 PRIVATE replayfold_c_static replayfold_c_warnings)
+if(MSVC)
+  target_compile_options(test_c_sdk_c99 PRIVATE /TC /W4 /WX)
+else()
+  target_compile_options(test_c_sdk_c99 PRIVATE -pedantic-errors -Werror)
+endif()
+add_test(NAME test_c_sdk_c99 COMMAND test_c_sdk_c99)
+
+add_executable(test_c_sdk_disabled test_c_sdk_disabled.c)
+set_target_properties(
+  test_c_sdk_disabled
+  PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+target_compile_definitions(test_c_sdk_disabled PRIVATE REPLAYFOLD_DISABLE=1)
+target_include_directories(test_c_sdk_disabled PRIVATE "${CMAKE_SOURCE_DIR}/include")
+target_link_libraries(test_c_sdk_disabled PRIVATE replayfold_c_warnings)
+if(MSVC)
+  target_compile_options(test_c_sdk_disabled PRIVATE /TC /W4 /WX)
+else()
+  target_compile_options(test_c_sdk_disabled PRIVATE -pedantic-errors -Werror)
+endif()
+add_test(NAME test_c_sdk_disabled COMMAND test_c_sdk_disabled)
+
+add_executable(test_c_sdk_cpp11_noexc test_c_sdk_cpp11_noexc.cpp)
+set_target_properties(
+  test_c_sdk_cpp11_noexc
+  PROPERTIES
+    CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+target_link_libraries(test_c_sdk_cpp11_noexc PRIVATE replayfold_c_static)
+if(MSVC)
+  target_compile_options(test_c_sdk_cpp11_noexc PRIVATE /W4 /WX /utf-8 /EHs-c- /GR-)
+else()
+  target_compile_options(
+    test_c_sdk_cpp11_noexc
+    PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Wsign-conversion -Werror
+  )
+endif()
+add_test(NAME test_c_sdk_cpp11_noexc COMMAND test_c_sdk_cpp11_noexc)
+
+# Shared-library (DLL/.so) ABI & host-safety test suite.
+add_executable(test_c_sdk_abi test_c_sdk_abi.cpp)
+target_compile_features(test_c_sdk_abi PRIVATE cxx_std_20)
+target_include_directories(test_c_sdk_abi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_c_sdk_abi PRIVATE replayfold_c replayfold_warnings replayfold_sanitizers Threads::Threads)
+if(WIN32)
+  add_custom_command(
+    TARGET test_c_sdk_abi
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      $<TARGET_FILE:replayfold_c>
+      $<TARGET_FILE_DIR:test_c_sdk_abi>
+  )
+endif()
+add_test(NAME test_c_sdk_abi COMMAND test_c_sdk_abi)
