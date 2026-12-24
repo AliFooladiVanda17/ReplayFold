@@ -1,4 +1,5 @@
 #include "replayfold/replayfold_c.h"
+#include "pal.hpp"
 
 #include "replayfold/cpg_format.hpp"
 #include "replayfold/fold.hpp"
@@ -26,16 +27,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace {
 
@@ -87,33 +78,7 @@ std::atomic<std::uint32_t>& GlobalActiveFlag() noexcept {
   return g_active;
 }
 
-class ErrnoGuard {
-public:
-  ErrnoGuard() noexcept
-      : saved_errno_(errno)
-#ifdef _WIN32
-        ,
-        saved_gle_(GetLastError())
-#endif
-  {
-  }
-
-  ~ErrnoGuard() noexcept {
-    errno = saved_errno_;
-#ifdef _WIN32
-    SetLastError(saved_gle_);
-#endif
-  }
-
-  ErrnoGuard(const ErrnoGuard&) = delete;
-  ErrnoGuard& operator=(const ErrnoGuard&) = delete;
-
-private:
-  int saved_errno_;
-#ifdef _WIN32
-  DWORD saved_gle_;
-#endif
-};
+using ErrnoGuard = replayfold::pal::ErrnoGleGuard;
 
 bool IsValidAbiStruct(std::uint32_t struct_size, std::uint32_t abi_version,
                       std::size_t expected_size) noexcept {
@@ -249,13 +214,7 @@ rf_status_t CopyStringToCaller(std::string_view src, char* out_buf, std::size_t 
 }
 
 std::filesystem::path Utf8PathFromC(const char* utf8) {
-  const std::string_view sv(utf8);
-  std::u8string u8;
-  u8.reserve(sv.size());
-  for (char ch : sv) {
-    u8.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
-  }
-  return std::filesystem::path(u8);
+  return replayfold::pal::Utf8ToPath(utf8);
 }
 
 class MemorySpanStreambuf final : public std::streambuf {

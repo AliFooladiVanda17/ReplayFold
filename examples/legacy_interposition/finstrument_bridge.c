@@ -3,9 +3,9 @@
  * Strictly isolated from replayfold_core and replayfold_c.
  *
  * NOT async-signal-safe: invokes rf_recorder_record_op(), which is forbidden
- * inside async signal handlers. Quiesce all instrumented threads before calling
- * rf_finstrument_attach(NULL, NULL), rf_recorder_close(), or
- * rf_context_destroy().
+ * inside async signal handlers. Quiesce all instrumented threads before any
+ * re-attach, rf_finstrument_attach(NULL, NULL), rf_recorder_close(), or
+ * rf_context_destroy() (ctx and rec are stored via separate atomics).
  *
  * Compile legacy TUs with: -finstrument-functions
  * Compile this bridge WITHOUT -finstrument-functions!

@@ -9,7 +9,8 @@
  *
  * Note: uses link-time --wrap / __real_* symbols (NOT LD_PRELOAD).
  * Build on Linux (NOT built/verified on Windows hosts):
- *   cc -std=c99 -Wall -Wextra -Werror -c posix_wrap_bridge.c -I../../include
+ *   cc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -c posix_wrap_bridge.c \
+ *      -I../../include
  *   cc app.o posix_wrap_bridge.o -Wl,--wrap=open -Wl,--wrap=write \
  *      -L../../build/linux-gcc-release -lreplayfold_c -o app
  */

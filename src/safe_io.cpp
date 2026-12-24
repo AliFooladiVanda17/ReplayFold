@@ -1,4 +1,5 @@
 #include "safe_io.hpp"
+#include "pal.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -8,15 +9,7 @@
 #include <limits>
 #include <string>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
+#if !RF_PAL_WINDOWS
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,10 +20,7 @@ namespace {
 
 std::atomic<std::uint64_t> g_tmp_counter{0ULL};
 
-std::string PathToUtf8Safe(const std::filesystem::path& path) {
-  const std::u8string u8 = path.u8string();
-  return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-}
+using pal::PathToUtf8Safe;
 
 Verdict SetIoErr(Verdict v, Diagnostic& error, std::string code, std::string msg) {
   error.code = std::move(code);
@@ -44,11 +34,7 @@ Verdict SetIoErr(Verdict v, Diagnostic& error, std::string code, std::string msg
 std::filesystem::path MakeTempSiblingPath(const std::filesystem::path& target,
                                           std::uint64_t attempt) {
   const std::uint64_t seq = g_tmp_counter.fetch_add(1ULL, std::memory_order_relaxed);
-#ifdef _WIN32
-  const std::uint64_t pid = static_cast<std::uint64_t>(GetCurrentProcessId());
-#else
-  const std::uint64_t pid = static_cast<std::uint64_t>(::getpid());
-#endif
+  const std::uint64_t pid = pal::CurrentProcessId();
   std::filesystem::path tmp = target;
   tmp +=
       ".rf_tmp_" + std::to_string(pid) + "_" + std::to_string(seq) + "_" + std::to_string(attempt);

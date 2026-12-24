@@ -17,9 +17,9 @@ Large, long-lived C and C++ production systems often cannot upgrade to C++20, en
 3. **Host-Safety Guarantees:**
    - Every probe, toggle, seam, and recording call saves and restores `errno` (and `GetLastError()` on Windows) via RAII.
    - Process-wide state uses trivially/constinit-initialized atomics and immortal function-local statics so probes during global constructors, destructors, or `atexit` handlers never crash, deadlock, or dereference destroyed globals.
-   - Async-signal-safety boundaries are explicitly documented: only relaxed-atomic active-flag queries (and `errno`/`GetLastError()` save/restore) are signal-safe; recording/registration/flush/monitor/replay/bundle APIs are forbidden in signal handlers.
+   - Async-signal-safety boundaries are explicitly documented: only `rf_abi_version()`, `rf_version_string()`, `rf_global_is_active()`, and `rf_context_is_active(ctx)` (with a valid non-null `ctx`) are signal-safe; recording/registration/flush/monitor/replay/bundle APIs and locking/allocating seams are forbidden in signal handlers.
 4. **Isolated Optional Interposition Bridges (`examples/legacy_interposition/`):**
-   - POSIX `--wrap` / `LD_PRELOAD`, GCC/Clang `-finstrument-functions`, and Windows hook-table redirection stay isolated outside `replayfold_core` and `replayfold_c`, keeping the core SDK lean and dependency-free.
+   - POSIX link-time `--wrap` (NOT `LD_PRELOAD`), GCC/Clang `-finstrument-functions`, and Windows hook-table redirection stay isolated outside `replayfold_core` and `replayfold_c`, keeping the core SDK lean and dependency-free.
 
 ## Alternatives Considered
 - **Exposing `replayfold::Recorder` directly as a DLL:** Violates C++ ABI stability across compilers, standard libraries, build flags, and exception/RTTI settings.
@@ -27,5 +27,5 @@ Large, long-lived C and C++ production systems often cannot upgrade to C++20, en
 - **Using `reinterpret_cast<std::atomic<uint32_t>*>` on a C `uint32_t*` in C++11:** Undefined behavior under strict aliasing; the C++ wrapper maintains its own `std::atomic<std::uint32_t>` mirrored with `rf_context_set_active`.
 
 ## Trade-offs & Limitations
-- POSIX `--wrap` / `LD_PRELOAD` and GCC/Clang `-finstrument-functions` examples are CI/source-provided and unverified on Windows MSVC hosts.
+- POSIX link-time `--wrap` and GCC/Clang `-finstrument-functions` examples are CI/source-provided and unverified on Windows MSVC hosts.
 - Custom `rf_allocator_t` covers the four SDK handle objects only; C-API scratch buffers and internal C++ core containers (`std::vector`, `std::string`, `std::unordered_map`) use standard C++ heap allocation outside the hot path.

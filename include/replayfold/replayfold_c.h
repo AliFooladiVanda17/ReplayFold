@@ -37,7 +37,14 @@ extern "C" {
 #else
 #define RF_API __declspec(dllimport)
 #endif
+#if defined(_MSC_VER)
+#define RF_CALL __cdecl
+#elif (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__i386__) || defined(_M_IX86) || defined(__x86_64__) || defined(_M_X64))
+#define RF_CALL __attribute__((cdecl))
+#else
 #define RF_CALL
+#endif
 #else
 #if !defined(RF_STATIC) && (defined(__GNUC__) || defined(__clang__))
 #define RF_API __attribute__((visibility("default")))
