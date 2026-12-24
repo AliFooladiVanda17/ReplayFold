@@ -14,6 +14,7 @@
 #include "safe_io.hpp"
 #include "scheduler.hpp"
 #include "stream.hpp"
+#include "studio_query.hpp"
 #include "timetravel.hpp"
 #include "trace_internal.hpp"
 
@@ -175,7 +176,12 @@ void PrintUsage(std::ostream& os) {
         "--out <path.rfbundle> [--include-tla] [--include-smt] [--minimized] "
         "[--original-root <hex>] [--enforce-causal-order] [--force]\n"
      << "  replayfold bundle-verify <path.rfbundle> [--expected-spec-hash <hex>] "
-        "[--expected-root <hex>] [--require-causal-order] [--no-recheck-monitor]\n";
+        "[--expected-root <hex>] [--require-causal-order] [--no-recheck-monitor]\n"
+     << "  replayfold studio-summary [<trace.rftb|trace.rftf>] [--spec <spec.json>] "
+        "[--bundle <path.rfbundle>] [--enforce-causal-order]\n"
+     << "  replayfold studio-blocks <trace.rftb|trace.rftf> [--start-leaf <u64>] "
+        "[--limit <1..1024>]\n"
+     << "  replayfold studio-range <trace.rftb|trace.rftf> [--start <u64>] [--count <1..512>]\n";
 }
 
 bool MatchFlagValue(const std::vector<std::string_view>& args, std::size_t& idx,
@@ -2874,6 +2880,15 @@ int RunCli(const std::vector<std::string>& args_owned) {
   }
   if (cmd == "bundle-verify") {
     return HandleBundleVerify(rest);
+  }
+  if (cmd == "studio-summary") {
+    return replayfold::studio::HandleStudioSummary(rest);
+  }
+  if (cmd == "studio-blocks") {
+    return replayfold::studio::HandleStudioBlocks(rest);
+  }
+  if (cmd == "studio-range") {
+    return replayfold::studio::HandleStudioRange(rest);
   }
 
   PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,

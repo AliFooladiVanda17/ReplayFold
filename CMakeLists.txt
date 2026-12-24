@@ -187,7 +187,7 @@ elseif(UNIX)
   )
 endif()
 
-add_executable(replayfold src/main.cpp)
+add_executable(replayfold src/main.cpp src/studio_query.cpp)
 target_compile_features(replayfold PRIVATE cxx_std_20)
 target_include_directories(replayfold PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(replayfold PRIVATE replayfold_core replayfold_warnings)
