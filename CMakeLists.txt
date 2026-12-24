@@ -7,6 +7,7 @@ include(CMakePackageConfigHelpers)
 
 option(REPLAYFOLD_BUILD_TESTS "Build ReplayFold test suite" ${PROJECT_IS_TOP_LEVEL})
 option(REPLAYFOLD_BUILD_EXAMPLES "Build ReplayFold example targets" ${PROJECT_IS_TOP_LEVEL})
+option(REPLAYFOLD_BUILD_BENCHMARKS "Build Milestone 8 benchmark harness" OFF)
 option(REPLAYFOLD_ENABLE_INSTALL "Generate ReplayFold install and package rules" ${PROJECT_IS_TOP_LEVEL})
 option(REPLAYFOLD_ENABLE_SANITIZERS "Enable ASan and UBSan on supported compilers" OFF)
 
@@ -281,6 +282,27 @@ endif()
 
 if(REPLAYFOLD_BUILD_TESTS)
   enable_testing()
+endif()
+
+if(REPLAYFOLD_BUILD_BENCHMARKS)
+  add_executable(
+    replayfold_m8_bench
+    benchmarks/m8_bench.cpp
+    benchmarks/m8_bench_disabled.cpp
+  )
+  target_compile_features(replayfold_m8_bench PRIVATE cxx_std_20)
+  target_include_directories(
+    replayfold_m8_bench
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  )
+  target_link_libraries(
+    replayfold_m8_bench
+    PRIVATE
+      replayfold_core
+      replayfold_c_static
+      replayfold_warnings
+      Threads::Threads
+  )
 endif()
 
 if(REPLAYFOLD_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/legacy_integration/CMakeLists.txt")
