@@ -1,0 +1,1 @@
+{"specv_ersion":1,"spec_id":"fuzz_seed","ruluEEEEEEEEEEEEEEEEEEEEEEEEs":[{"id":"{"spec_version":1,"spec_id":"fuzz_seed","rules":[{"id":"bounds","kind":"state_invariant","expr":{"op":"and","args":[ze"},{"op":"bounds","kind":"statind":"st

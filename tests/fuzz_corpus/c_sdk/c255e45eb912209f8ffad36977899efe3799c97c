@@ -1,0 +1,1 @@
+{"spec_version":1,"spec_id":"fuzz_seen","rules":[{"id":"bounds","kind":"state_invariant","expr":{"op":"and","args":[{"op":"ge","args":[{"op":"field","scope":"state","key":"size"},{"op":"int","vued"],"vhs_keys":["dequeued","size"],"constant":0,"require_all_keys":true}]}

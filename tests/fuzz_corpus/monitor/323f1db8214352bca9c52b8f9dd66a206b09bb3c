@@ -1,0 +1,1 @@
+{"spec_version":1,"spec_id":"fuzz_seed","rzles":[{"id":"bounds","kind":"setta_invariant","expr":{"op":"andt":0,"require_all_keys":true}]}"	?E

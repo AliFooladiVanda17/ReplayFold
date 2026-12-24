@@ -1,0 +1,1 @@
+{"spec_version":1,"spec_id":"fu_zzseed","rules":[{"id":"bounds","kicope":"state","key":"size"},{"op":"int","value":0}]pe":"statekind"e_invariant","expr":{"op":"and","args":[{"op":"ge",0:,require_all_keys":true}]}"	?E

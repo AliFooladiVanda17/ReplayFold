@@ -20,3 +20,6 @@
 *.tar binary
 *.gz binary
 *.sha256 text eol=lf
+
+# Raw fuzz seed and regression corpus bytes (preserve exact bytes)
+tests/fuzz_corpus/** binary

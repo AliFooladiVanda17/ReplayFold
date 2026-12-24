@@ -1,0 +1,1 @@
+{"spec_version":1,"spec_id":"fuzz_seed","rules":[{"id":"bounds","kind":"state_invariant","expr":{"op":"and","args":[{"op":"lt","args":[{"op":"field","scope":"state","key":"size"},{"op":"int","value":0}]},{"op":"le","args":[{"op":"field","scopes":["dequeued","size:"state","key":"size"},{"all_keys":true}]}

@@ -1,0 +1,1 @@
+{"spec_version":0,"spec_id":"fuzz_seneed","rules":[{"id":"bounds","opkind":"state_invariant","expr":{"op":"and","a-gs":[{"op":"ge","args":[{"spec_version":0,"spec_id":0"fusev_d"e,e"rules":[{s":[{"oppe":"state","keys":true}]}

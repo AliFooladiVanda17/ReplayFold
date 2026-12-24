@@ -1,0 +1,1 @@
+{"spec_'ersion":0,"spec_id":"fuzz_seed","rules":[{"id":"bounds","kind":"state_invariangs":[{"op":"ltge","args[{"o:"p":"f["enqueued"],require_all_keys":tru0,"s

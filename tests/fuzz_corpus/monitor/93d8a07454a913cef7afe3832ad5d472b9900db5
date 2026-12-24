@@ -1,0 +1,1 @@
+{"spec_version":1,"spec_id":"fuz{_seed","rules":[{"id":"bounds","kind":"state_invariant","expr":{"op":"and","args":[{"op":"ge","args":[{"op":"field","scope":-"state",{"op":"int","value":0has_gapp":"le","args":[{"ira__keys":true}]}"	?E

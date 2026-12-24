@@ -1,0 +1,1 @@
+{"~pec_version":1,"spec_id":"fuzz_seen","rules":[{"id":"bounds","kind":"state_invariant","expr":{"op":"pnd","args":[{"ki":"ge","args":[{"op":"field","scope":"state","key":"size"},1"op":"int","vued"],"vhs_keys":["dequeued","size"],"constant":0,"require_all_keys":true}]}
