@@ -73,6 +73,7 @@ struct ProofBundleCreateOptions {
 
 struct ProofBundleVerifyOptions {
   bool recheck_monitor = true;
+  bool require_causal_order_checked = false;
   std::optional<Digest256> expected_spec_hash;
   std::optional<Digest256> expected_trace_root;
   ProofBundleLimits limits{};
@@ -90,7 +91,9 @@ struct ProofBundleSummary {
   Digest256 binding_hash{};
   bool saw_gap = false;
   bool saw_truncation = false;
+  bool causal_order_checked = false;
   bool minimized = false;
+  std::string original_merkle_root_hex;
   bool has_tla = false;
   bool has_smt = false;
   bool monitor_rechecked = false;

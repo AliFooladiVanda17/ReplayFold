@@ -76,13 +76,14 @@ struct MonitorLimits {
   std::size_t max_fifo_entries = 65536U;
   std::size_t max_tracked_keys = 65536U;
   std::size_t max_tracked_actors = 65536U;
+  std::size_t max_seen_event_ids = 1000000U;
   std::size_t max_spec_bytes = 1ULL * 1024ULL * 1024ULL;
   std::size_t max_json_payload_bytes = 256ULL * 1024ULL;
 };
 
 struct MonitorExpr {
   MonitorExprOp op = MonitorExprOp::kBoolConst;
-  MonitorScope scope = MonitorScope::kState;
+  MonitorScope scope = MonitorScope::kState;  // JSON kLinearizable defaults to kInput (I/O mode)
   std::string key;
   std::int64_t int_val = 0;
   bool bool_val = false;
@@ -98,28 +99,28 @@ struct MonitorRule {
   bool per_actor =
       false;            // Scope for kActionContract/kEventuallyWithin/kMonotonic/kSince/kPrecedes
   bool strict = false;  // For kMonotonic: cur > prev instead of cur >= prev
-  bool allow_same_step = false;       // For kPrecedes: trigger may occur at same event
-  std::uint64_t window_steps = 0ULL;  // For kEventuallyWithin
-  MonitorScope scope = MonitorScope::kState;
-  std::string key;                         // Primary field key (kMonotonic, kLinearizable key)
-  std::string version_key;                 // For kLinearizable
-  std::string value_key;                   // For kFifo / kLinearizable
-  std::string enqueue_op;                  // For kFifo
-  std::string dequeue_op;                  // For kFifo
-  std::string write_op;                    // For kLinearizable
-  std::string read_op;                     // For kLinearizable
-  std::vector<std::string> lhs_keys;       // For kConservation
-  std::vector<std::string> rhs_keys;       // For kConservation
-  std::int64_t constant = 0;               // For kConservation
-  bool require_all_keys = false;           // For kConservation
-  std::optional<MonitorExpr> expr;         // kStateInvariant / kAlways
-  std::optional<MonitorExpr> pre;          // kActionContract
-  std::optional<MonitorExpr> post;         // kActionContract
-  std::optional<MonitorExpr> trigger;      // kEventuallyWithin / kPrecedes
-  std::optional<MonitorExpr> target;       // kEventuallyWithin / kPrecedes
-  std::optional<MonitorExpr> p_expr;       // kSince: p S q
-  std::optional<MonitorExpr> q_expr;       // kSince: p S q
-  std::optional<MonitorExpr> assert_when;  // kSince: optional check guard
+  bool allow_same_step = false;               // For kPrecedes: trigger may occur at same event
+  std::uint64_t window_steps = 0ULL;          // For kEventuallyWithin
+  MonitorScope scope = MonitorScope::kState;  // JSON kLinearizable defaults to kInput (I/O mode)
+  std::string key;                            // Primary field key (kMonotonic, kLinearizable key)
+  std::string version_key;                    // For kLinearizable
+  std::string value_key;                      // For kFifo / kLinearizable
+  std::string enqueue_op;                     // For kFifo
+  std::string dequeue_op;                     // For kFifo
+  std::string write_op;                       // For kLinearizable
+  std::string read_op;                        // For kLinearizable
+  std::vector<std::string> lhs_keys;          // For kConservation
+  std::vector<std::string> rhs_keys;          // For kConservation
+  std::int64_t constant = 0;                  // For kConservation
+  bool require_all_keys = false;              // For kConservation
+  std::optional<MonitorExpr> expr;            // kStateInvariant / kAlways
+  std::optional<MonitorExpr> pre;             // kActionContract
+  std::optional<MonitorExpr> post;            // kActionContract
+  std::optional<MonitorExpr> trigger;         // kEventuallyWithin / kPrecedes
+  std::optional<MonitorExpr> target;          // kEventuallyWithin / kPrecedes
+  std::optional<MonitorExpr> p_expr;          // kSince: p S q
+  std::optional<MonitorExpr> q_expr;          // kSince: p S q
+  std::optional<MonitorExpr> assert_when;     // kSince: optional check guard
 };
 
 struct MonitorSpec {
