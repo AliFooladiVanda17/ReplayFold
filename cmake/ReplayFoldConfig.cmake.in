@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+include("${CMAKE_CURRENT_LIST_DIR}/ReplayFoldTargets.cmake")
+
+# All three exported targets (ReplayFold::core, ReplayFold::c_static,
+# ReplayFold::c_shared) are installed together; component selection is not used.

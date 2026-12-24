@@ -1,0 +1,10 @@
+prefix=@REPLAYFOLD_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=@REPLAYFOLD_PC_LIBDIR@
+includedir=@REPLAYFOLD_PC_INCLUDEDIR@
+
+Name: replayfold
+Description: ReplayFold deterministic C++20 replay, folding, and formal trace validation library
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lreplayfold_core
+@REPLAYFOLD_PC_LIBS_PRIVATE_LINE@Cflags: -I${includedir}

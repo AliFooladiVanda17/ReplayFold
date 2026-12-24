@@ -2,17 +2,25 @@ cmake_minimum_required(VERSION 3.24)
 
 project(ReplayFold VERSION 0.1.0 LANGUAGES C CXX)
 
-option(REPLAYFOLD_BUILD_TESTS "Build ReplayFold test suite" ON)
-option(REPLAYFOLD_BUILD_EXAMPLES "Build ReplayFold example targets" ON)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+option(REPLAYFOLD_BUILD_TESTS "Build ReplayFold test suite" ${PROJECT_IS_TOP_LEVEL})
+option(REPLAYFOLD_BUILD_EXAMPLES "Build ReplayFold example targets" ${PROJECT_IS_TOP_LEVEL})
+option(REPLAYFOLD_ENABLE_INSTALL "Generate ReplayFold install and package rules" ${PROJECT_IS_TOP_LEVEL})
 option(REPLAYFOLD_ENABLE_SANITIZERS "Enable ASan and UBSan on supported compilers" OFF)
 
-set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+# Only set global language standard defaults when ReplayFold is the top-level
+# project so FetchContent/add_subdirectory never pollutes a parent build.
+if(PROJECT_IS_TOP_LEVEL)
+  set(CMAKE_C_STANDARD 99)
+  set(CMAKE_C_STANDARD_REQUIRED ON)
+  set(CMAKE_C_EXTENSIONS OFF)
 
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+  set(CMAKE_CXX_STANDARD 20)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  set(CMAKE_CXX_EXTENSIONS OFF)
+endif()
 
 find_package(Threads REQUIRED)
 
@@ -76,68 +84,97 @@ add_library(
   src/proof_bundle.cpp
   src/safe_io.cpp
 )
+add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
 target_include_directories(
   replayfold_core
-  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(
   replayfold_core
-  PUBLIC replayfold_sanitizers Threads::Threads
-  PRIVATE replayfold_warnings
+  PUBLIC Threads::Threads
+  PRIVATE "$<BUILD_INTERFACE:replayfold_warnings>"
 )
-
+if(REPLAYFOLD_ENABLE_SANITIZERS)
+  target_link_libraries(replayfold_core PUBLIC "$<BUILD_INTERFACE:replayfold_sanitizers>")
+endif()
 set_target_properties(
   replayfold_core
   PROPERTIES
+    EXPORT_NAME core
     POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
 
 add_library(replayfold_c_static STATIC src/replayfold_c.cpp)
+add_library(ReplayFold::c_static ALIAS replayfold_c_static)
 target_compile_features(replayfold_c_static PRIVATE cxx_std_20)
 target_compile_definitions(replayfold_c_static PUBLIC RF_STATIC)
 target_include_directories(
   replayfold_c_static
-  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(
   replayfold_c_static
-  PUBLIC replayfold_sanitizers
-  PRIVATE replayfold_core replayfold_warnings
+  PRIVATE replayfold_core "$<BUILD_INTERFACE:replayfold_warnings>"
 )
+if(REPLAYFOLD_ENABLE_SANITIZERS)
+  target_link_libraries(replayfold_c_static PUBLIC "$<BUILD_INTERFACE:replayfold_sanitizers>")
+endif()
 set_target_properties(
   replayfold_c_static
   PROPERTIES
+    EXPORT_NAME c_static
     POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
 
 add_library(replayfold_c SHARED src/replayfold_c.cpp)
+add_library(ReplayFold::c_shared ALIAS replayfold_c)
 target_compile_features(replayfold_c PRIVATE cxx_std_20)
 target_compile_definitions(replayfold_c PRIVATE RF_EXPORTS)
 target_include_directories(
   replayfold_c
-  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(
   replayfold_c
-  PRIVATE replayfold_core replayfold_warnings replayfold_sanitizers
+  PRIVATE replayfold_core "$<BUILD_INTERFACE:replayfold_warnings>"
 )
+if(REPLAYFOLD_ENABLE_SANITIZERS)
+  target_link_libraries(replayfold_c PRIVATE "$<BUILD_INTERFACE:replayfold_sanitizers>")
+endif()
 set_target_properties(
   replayfold_c
   PROPERTIES
+    EXPORT_NAME c_shared
     C_VISIBILITY_PRESET hidden
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
     OUTPUT_NAME replayfold_c
 )
-if(UNIX AND NOT APPLE)
+if(APPLE)
+  target_link_options(
+    replayfold_c
+    PRIVATE
+      "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.exp"
+  )
+  set_target_properties(
+    replayfold_c
+    PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.exp"
+  )
+elseif(UNIX)
   target_link_options(
     replayfold_c
     PRIVATE
@@ -154,6 +191,93 @@ add_executable(replayfold src/main.cpp)
 target_compile_features(replayfold PRIVATE cxx_std_20)
 target_include_directories(replayfold PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(replayfold PRIVATE replayfold_core replayfold_warnings)
+
+if(REPLAYFOLD_ENABLE_INSTALL)
+  install(
+    TARGETS replayfold_core replayfold_c_static replayfold_c
+    EXPORT ReplayFoldTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+  )
+  install(
+    TARGETS replayfold
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+  )
+  install(
+    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/replayfold"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    FILES_MATCHING
+      PATTERN "*.h"
+      PATTERN "*.hpp"
+  )
+  install(
+    EXPORT ReplayFoldTargets
+    FILE ReplayFoldTargets.cmake
+    NAMESPACE ReplayFold::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ReplayFold"
+  )
+  configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReplayFoldConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/ReplayFoldConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ReplayFold"
+  )
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/ReplayFoldConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMinorVersion
+  )
+  install(
+    FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/ReplayFoldConfig.cmake"
+      "${CMAKE_CURRENT_BINARY_DIR}/ReplayFoldConfigVersion.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ReplayFold"
+  )
+
+  if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(REPLAYFOLD_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
+    set(REPLAYFOLD_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+  else()
+    file(
+      RELATIVE_PATH
+      REPLAYFOLD_PC_PREFIX_REL
+      "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+      "${CMAKE_INSTALL_PREFIX}"
+    )
+    if(REPLAYFOLD_PC_PREFIX_REL STREQUAL "")
+      set(REPLAYFOLD_PC_PREFIX "\${pcfiledir}")
+    else()
+      set(REPLAYFOLD_PC_PREFIX "\${pcfiledir}/${REPLAYFOLD_PC_PREFIX_REL}")
+    endif()
+    set(REPLAYFOLD_PC_LIBDIR "\${exec_prefix}/${CMAKE_INSTALL_LIBDIR}")
+  endif()
+  if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(REPLAYFOLD_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+  else()
+    set(REPLAYFOLD_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+  endif()
+  if(WIN32)
+    set(REPLAYFOLD_PC_LIBS_PRIVATE_LINE "")
+  else()
+    set(REPLAYFOLD_PC_LIBS_PRIVATE_LINE "Libs.private: -lpthread\n")
+  endif()
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold-c.pc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/replayfold-c.pc"
+    @ONLY
+  )
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold.pc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/replayfold.pc"
+    @ONLY
+  )
+  install(
+    FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/replayfold-c.pc"
+      "${CMAKE_CURRENT_BINARY_DIR}/replayfold.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+  )
+endif()
 
 if(REPLAYFOLD_BUILD_TESTS)
   enable_testing()

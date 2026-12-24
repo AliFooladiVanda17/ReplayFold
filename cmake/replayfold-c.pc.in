@@ -1,0 +1,10 @@
+prefix=@REPLAYFOLD_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=@REPLAYFOLD_PC_LIBDIR@
+includedir=@REPLAYFOLD_PC_INCLUDEDIR@
+
+Name: replayfold-c
+Description: ReplayFold ABI-stable C99 embeddable SDK
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lreplayfold_c
+Cflags: -I${includedir}
