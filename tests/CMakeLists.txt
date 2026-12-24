@@ -118,3 +118,46 @@ if(WIN32)
   )
 endif()
 add_test(NAME test_c_sdk_abi COMMAND test_c_sdk_abi)
+
+# --- Milestone 8: Fuzz Corpus Regression & Concurrency Chaos Stress ---
+
+add_executable(test_fuzz_corpus test_fuzz_corpus.cpp fuzz/fuzz_targets.cpp)
+target_compile_features(test_fuzz_corpus PRIVATE cxx_std_20)
+target_compile_definitions(
+  test_fuzz_corpus PRIVATE REPLAYFOLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+target_include_directories(
+  test_fuzz_corpus
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/src"
+)
+target_link_libraries(
+  test_fuzz_corpus
+  PRIVATE
+    replayfold_core
+    replayfold_c_static
+    replayfold_warnings
+    replayfold_sanitizers
+    Threads::Threads
+)
+add_test(NAME test_fuzz_corpus COMMAND test_fuzz_corpus)
+
+add_executable(test_concurrency_chaos test_concurrency_chaos.cpp)
+target_compile_features(test_concurrency_chaos PRIVATE cxx_std_20)
+target_include_directories(
+  test_concurrency_chaos
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/src"
+)
+target_link_libraries(
+  test_concurrency_chaos
+  PRIVATE
+    replayfold_core
+    replayfold_c_static
+    replayfold_warnings
+    replayfold_sanitizers
+    Threads::Threads
+)
+add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
