@@ -40,6 +40,24 @@ jobs:
         env:
           REPLAYFOLD_BIN: build/linux-gcc-release/replayfold
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Check ELF symbol export hygiene and POSIX interposition bridges
+        run: |
+          syms="$(nm -D --defined-only --format=posix build/linux-gcc-release/libreplayfold_c.so | awk '$2 ~ /^[TDBRWVGSui]$/ {print $1}')"
+          test "$(printf '%s\n' "$syms" | wc -l)" -eq 38
+          bad="$(printf '%s\n' "$syms" | grep -vE '^rf_' || true)"
+          test -z "$bad"
+          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/posix_wrap_bridge.c -Iinclude -o /tmp/posix_wrap_bridge.o
+          cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/finstrument_bridge.c -Iinclude -o /tmp/finstrument_bridge.o
+          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -x c -fsyntax-only -Iinclude include/replayfold/legacy_shims.h
+      - name: Install and verify out-of-tree CMake consumers and FetchContent
+        run: |
+          cmake --install build/linux-gcc-release --prefix /tmp/rf-install
+          cmake -S tests/consumer_cmake -B /tmp/rf-consumer -G Ninja -DCMAKE_PREFIX_PATH=/tmp/rf-install
+          cmake --build /tmp/rf-consumer
+          ctest --test-dir /tmp/rf-consumer --output-on-failure
+          cmake -S tests/consumer_fetchcontent -B /tmp/rf-fetch -G Ninja -DREPLAYFOLD_SOURCE_DIR="$PWD"
+          cmake --build /tmp/rf-fetch
+          ctest --test-dir /tmp/rf-fetch --output-on-failure
       - name: Check reproducible docs/index.html drift
         run: python3 tools/report.py --cli build/linux-gcc-release/replayfold --out docs/index.html --check-drift
 
@@ -113,6 +131,56 @@ jobs:
         run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Check reproducible docs/index.html drift
         run: python tools/report.py --cli build/win-msvc-release/replayfold.exe --out docs/index.html --check-drift
+      - name: Install and verify out-of-tree CMake consumers and FetchContent
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --install build/win-msvc-release --prefix "%TEMP%\rf-install" || exit /b 1
+          cmake -S tests/consumer_cmake -B "%TEMP%\rf-consumer" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DCMAKE_PREFIX_PATH="%TEMP%\rf-install" || exit /b 1
+          cmake --build "%TEMP%\rf-consumer" || exit /b 1
+          ctest --test-dir "%TEMP%\rf-consumer" --output-on-failure || exit /b 1
+          cmake -S tests/consumer_fetchcontent -B "%TEMP%\rf-fetch" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DREPLAYFOLD_SOURCE_DIR="%CD%" || exit /b 1
+          cmake --build "%TEMP%\rf-fetch" || exit /b 1
+          ctest --test-dir "%TEMP%\rf-fetch" --output-on-failure || exit /b 1
+
+  macos-clang:
+    name: macOS AppleClang (Debug, Release & Mach-O Exports)
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Configure, build, and test (Debug & Release)
+        run: |
+          cmake --preset macos-clang-debug
+          cmake --build --preset macos-clang-debug
+          ctest --preset macos-clang-debug
+          cmake --preset macos-clang-release
+          cmake --build --preset macos-clang-release
+          ctest --preset macos-clang-release
+      - name: Verify Mach-O symbol export hygiene
+        run: |
+          syms="$(nm -gU build/macos-clang-release/libreplayfold_c.dylib | awk '{print $3}')"
+          test "$(printf '%s\n' "$syms" | wc -l)" -eq 38
+          bad="$(printf '%s\n' "$syms" | grep -vE '^_rf_' || true)"
+          test -z "$bad"
+      - name: Run Python oracle and cross-platform golden suite
+        env:
+          REPLAYFOLD_BIN: build/macos-clang-release/replayfold
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Install and verify out-of-tree CMake consumers and FetchContent
+        run: |
+          cmake --install build/macos-clang-release --prefix /tmp/rf-install-macos
+          cmake -S tests/consumer_cmake -B /tmp/rf-consumer-macos -G Ninja -DCMAKE_PREFIX_PATH=/tmp/rf-install-macos
+          cmake --build /tmp/rf-consumer-macos
+          ctest --test-dir /tmp/rf-consumer-macos --output-on-failure
+          cmake -S tests/consumer_fetchcontent -B /tmp/rf-fetch-macos -G Ninja -DREPLAYFOLD_SOURCE_DIR="$PWD"
+          cmake --build /tmp/rf-fetch-macos
+          ctest --test-dir /tmp/rf-fetch-macos --output-on-failure
 
   docs-and-static-checks:
     name: Format, Schema & JS Syntax Checks
@@ -125,12 +193,12 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation and JS syntax
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py
           node --check web/viewer.js
-      - name: Check C++ formatting (clang-format)
+      - name: Check C/C++ formatting (clang-format)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
-          clang-format --dry-run --Werror include/replayfold/*.hpp src/*.hpp src/*.cpp tests/*.hpp tests/*.cpp
+          clang-format --dry-run --Werror include/replayfold/*.h include/replayfold/*.hpp src/*.hpp src/*.cpp tests/*.hpp tests/*.cpp tests/*.c examples/legacy_integration/*.h examples/legacy_integration/*.hpp examples/legacy_integration/*.c examples/legacy_integration/*.cpp examples/legacy_interposition/*.h examples/legacy_interposition/*.c tests/consumer_cmake/*.c tests/consumer_cmake/*.cpp tests/consumer_fetchcontent/*.cpp
       - name: Validate checked-in JSON schemas parse cleanly
         run: |
           python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"
