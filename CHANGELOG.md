@@ -1,28 +1,47 @@
 # Changelog
 
-All notable changes to this project will be documented in this file. The project follows Semantic Versioning `0.x.y` while pre-1.0; no public releases or Git tags have been published.
+All notable changes to this project will be documented in this file.
 
-## [Unreleased] — 0.1.0 Release Candidate (Local Only)
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`0.x.y` pre-1.0; no public release tags have been published yet).
+
+## [Unreleased]
 
 ### Added
-- Strict zero-dependency RFC 8259 / UTF-8 JSON Lines parser and validator (`replayfold.trace`, `schema_version = 1`) with canonical decimal string encoding for 64-bit integers, duplicate-key rejection after unescaping, and documented resource limits.
-- Case A (`retry`, "One command, two moves") deterministic simulator, faulty/fixed policies, independent observer, SplitMix64 generator, golden 4-event trace, and 512-event noise fixture.
-- Case B (`dispatch`, "Two rovers believe they hold the same loading bay") deterministic simulator, separate dispatcher ownership and multi-claim observer, golden 5-event trace, 100-rover warehouse generator, and competing-failure (`competing`), `clean`, `drop`, `interrupted`, and `overflow` profiles.
-- Deterministic simulated queue limit sweep (`CheckSimulatedQueueLimit`) enforcing half-open `[emit_tick, tick)` bounds without exhausting host memory.
-- Time-travel session (`TimeTravelSession`) with full runtime/observer/pending-queue checkpoints and verified LRU `PrefixCheckpointCache` (exact full prefix equality).
-- Generic, model-independent trace reduction library (`src/reduce.hpp`) supporting `single_delete`, `ddmin`, `hierarchical`, and `dependency` (advisory `DependencyHint` + model-rule CLI provider), bounded monotonicity tracking, evaluation budgets, cancellation, cold-replay verification, and `verification.v1` JSON records.
-- CLI (`replayfold`) supporting `generate`, `replay`, `reduce`, `compare`, `export-test`, and `report`, with Windows `wmain` Unicode path support, atomic non-overwriting output, and portable regression export (`test_regression.py`).
-- Offline self-contained HTML trace viewer (`web/`, `tools/view.html`, `tools/report.py`, `docs/index.html`) targeting WCAG 2.2 AA.
-- Reproducible release-mode benchmark harness (`benchmarks/run_benchmarks.py`, `benchmarks/analyze_benchmarks.py`, `docs/benchmarks/`).
-- Independent blind Python specification oracle (`tests/spec_oracle.py`), 6 C++20 CTest suites, and end-to-end Python CLI tests.
-- Paper-grounded deterministic `probdd` (`ProbDD`, Wang et al., ESEC/FSE 2021) and `wprobdd` (`WProbDD`, Zhou et al., ICSE 2025) strategies in `src/reduce.hpp`, wired into `replayfold reduce`, `schemas/verification.v1.schema.json`, and head-to-head Release benchmarks (`wprobdd`: `712` evals / `117.56 ms` / `7.66x` vs `ddmin` on dense coupled `dispatch_interdep_512`; `probdd`: `868` evals / `138.22 ms` / `6.52x` vs `ddmin`).
-- Literature survey ([docs/RESEARCH.md](docs/RESEARCH.md)) covering `ProbDD` (ESEC/FSE 2021), `WDD` (ICSE 2025), `Pisco` (PVLDB 2026), and FoundationDB DST (SIGMOD 2021).
-- Reusable live headless-Chrome animated GIF89a demo recorder ([tools/record_demo.py](tools/record_demo.py)) and embedded demo GIF ([docs/assets/replayfold-demo.gif](docs/assets/replayfold-demo.gif), `680 KiB`, `960x768`, `13` frames, `20s` loop).
-- Bounded-memory `--stream` mode (`src/stream.hpp/.cpp`) supporting `generate` and `replay` up to `1,000,000` ordered events / `512 MiB` (verified on 1M-event `retry` and `dispatch` benchmarks).
-- Optimized `PrefixCheckpointCache` v2 (hash-bucketed O(1) lookup with exact full-prefix verification and `max_total_events` cap) and sorted-vector `DispatchMachine::future_release_ids_`.
-- Deterministic mutation fuzz smoke suite (`tests/test_fuzz_smoke.cpp`, 25k mutated + 5k random inputs), standalone libFuzzer harness (`tests/fuzz_trace.cpp`), automated `tools/report.py` tests (`tests/test_report.py`), and `clang-format` compliance across all first-party C++ files.
-- Verified Windows Clang 21 ASan (`7/7`) and UBSan (`7/7`), `win-clang-release` (`7/7`), live headless Chrome CDP audit (`30/30`), automated WCAG 2.2 AA contrast checks (min enabled `4.99:1`), and real viewer PNG screenshots under `docs/assets/`.
-- Design documentation, ADRs, v1 JSON Schemas, GitHub Actions CI workflow (not yet executed remotely), and Debian bookworm-slim Linux `Containerfile` (unpinned tag; unverified locally).
+- Interactive Studio UX overhaul (`web/studio/`): 1-click sample/artifact switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic badges with iconography, collapsible right-hand Inspector drawer (`i`), `?` Keyboard Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
+- Theme-friendly vector architecture diagram (`docs/assets/architecture.svg`) and high-DPI Studio screenshots (`docs/assets/studio-overview.png`, `docs/assets/studio-causal-cone.png`, `docs/assets/studio-diff.png`).
+- Open-source governance files: `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, expanded `.gitattributes` LF rules, and updated `CONTRIBUTING.md`, `SECURITY.md`, and `.github/PULL_REQUEST_TEMPLATE.md`.
+
+### Changed
+- Re-aligned `README.md` with 3-path quick navigation, installation/embedding guides, architecture SVG, and Studio screenshots.
+- Refreshed Release benchmarks (`docs/BENCHMARKS.md` and `docs/benchmarks/m8_raw_{msvc,clang}.json`) on a clean (`dirty=false`) working tree.
+
+## [0.1.0] - 2026-12-25 (Local Release Candidate)
+
+### Added
+- **Discrete-event simulation & reduction core (Milestones 0–3, Phase 2):**
+  - Strict zero-dependency RFC 8259 / UTF-8 JSON Lines v1 parser and validator, bounded-memory `--stream` mode (up to `1M` events).
+  - Case A (`retry`, 4-event golden + 512-event noise fixture) and Case B (`dispatch`, 5-event golden + 100-rover warehouse + deterministic fault profiles), `TimeTravelSession`, and `PrefixCheckpointCache` v2.
+  - Generic trace reducer (`src/reduce.hpp`): `single_delete`, `ddmin`, `hierarchical`, `dependency`, `probdd`, and `wprobdd` with `verification.v1` JSON records and `1`-minimality checks.
+  - Accessible offline single-file HTML trace viewer (`docs/index.html`, `tools/report.py`, WCAG 2.2 AA), live-Chrome animated demo GIF (`docs/assets/replayfold-demo.gif`), literature survey (`docs/RESEARCH.md`), and optional disabled-by-default local mock AI adapter (`tools/ai_adapter.py`).
+- **Causal recording core (`RFTB` v1):** endian-normalized Castagnoli CRC32C binary format, `VectorClock` and Almeida–Shoker–Baquero `IntervalTreeClock`, tri-state consistent cut checks, and lock-free per-thread 512 B SPSC ring buffers with explicit `kDiscontinuityGap` markers.
+- **Equivalence-preserving folding, Merkle & causal reduction (`RFTF` v1):** bit-identical hierarchical loop-RLE + bounded Re-Pair folding, RFC 6962 odd-promotion SHA-256 Merkle commitments, `ChunkStore` deduplication, sublinear `O(k log N)` `Diff`, and happens-before-closed causal HDD `ddmin` reducer.
+- **Formal validation & proof bundles (`.rfbundle` v1):** 10 composable 3-valued monitor rule kinds (`satisfied` / `violated` / `inconclusive_due_to_gap`), `safe_io` handle/atomic I/O, TLA+ / TLC structural exporter, QF_LIA SMT-LIB2 exporter, domain-`0x08` bound `.rfbundle` v1 archives, and bounded-queue passing/failing case study.
+- **ABI-stable C99 SDK & legacy integration:** `include/replayfold/replayfold_c.h` (`struct_size`/`abi_version`, 38 `rf_*` exports, `errno`/`GetLastError()` preservation, zero leaked C++ symbols), `replayfold.hpp` C++11–C++23 no-exc/no-RTTI RAII wrapper with `REPLAYFOLD_DISABLE=1`, `legacy_shims.h`, isolated interposition bridges (`examples/legacy_interposition/`), and mixed C99/C++11 `examples/legacy_integration/` testbed.
+- **Portability & packaging:** internal PAL (`src/pal.hpp`), relocatable `cmake --install` (`ReplayFold::core`, `ReplayFold::c_static`, `ReplayFold::c_shared`), LF-only `pkg-config` `.pc` files, `FetchContent` subproject guards, starter `vcpkg`/`Conan 2` manifests, macOS Mach-O `src/replayfold_c.exp`, out-of-tree consumer tests, and cross-platform golden equivalence tests.
+- **Interactive Canvas2D Studio:** bounded C++ `studio-summary`/`studio-blocks`/`studio-range` CLI endpoints, hardened loopback-only `127.0.0.1` bridge (`tools/studio_server.py`), and zero-dependency Canvas2D UI (`web/studio/`).
+- **Fuzzing, chaos stress & benchmarks:** 5 `LLVMFuzzerTestOneInput` targets + `558`-input CTest regression corpus (`tests/fuzz_corpus/`), concurrency chaos + `1,600`-seed determinism suite (`tests/test_concurrency_chaos.cpp`), and controlled MSVC/Clang Release benchmarks (`docs/BENCHMARKS.md`).
+- **Release documentation:** `docs/LEGACY_INTEGRATION_GUIDE.md`, `docs/FORMAL_MODEL.md`, `docs/ENGINEERING_PROCESS.md`, and `docs/VERIFICATION_MATRIX.md`.
+
+### Fixed
+- Eliminated AB-BA lock-order deadlock between `Recorder::Flush()` (`flush_mutex`) and `ConsumerLoop()` (`wake->mutex -> flush_mutex`) in `src/recorder.cpp`, and documented the complete acyclic DAG including `stop_mutex -> wake->mutex`.
+- Added process ID (`_getpid()` / `getpid()`) to `ScopedTempDir` naming in `tests/test_harness.hpp`.
+- Closed partial temp-file streams before deletion in `tests/fuzz/fuzz_targets.cpp` and preserved standalone `/` and `C:/` roots in `.pc` trailing-slash stripping.
+- Removed stale pre-Phase-2 `dist/replayfold-0.1.0-rc-windows-x64.zip` archive.
+
+### Security
+- Designated GitHub Private Vulnerability Reporting in `SECURITY.md`.
+- Kept `studio_server.py` bound strictly to `127.0.0.1` with strict CSP (no `'unsafe-inline'`), duplicate `Host`/`Origin` rejection, traversal/encoding/symlink/reparse rejection, and streaming subprocess caps.
 
 ### License
 - Licensed under the MIT License ([LICENSE](LICENSE)).

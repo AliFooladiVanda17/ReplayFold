@@ -10,31 +10,38 @@ export function shortDigest(hex, n = 10) {
   return hex.slice(0, n);
 }
 
-export function verdictPresentation(status, sawGap = false, sawTruncation = false) {
+export function verdictPresentation(status, sawGap = false, sawTruncation = false, lossy = false) {
   if (status === "violated") {
     return {
       key: "violated",
       label: "VIOLATED",
+      icon: "✕",
       tone: "danger",
       detail: sawGap
         ? "Counterexample witnessed (note: discontinuity gap also present)."
-        : "Concrete invariant counterexample witnessed.",
+        : lossy
+          ? "Counterexample witnessed (note: trace is lossy-folded)."
+          : "Concrete invariant counterexample witnessed.",
     };
   }
-  if (status === "inconclusive_due_to_gap" || sawGap || sawTruncation) {
+  if (status === "inconclusive_due_to_gap" || sawGap || sawTruncation || lossy) {
     return {
       key: "inconclusive_due_to_gap",
       label: "INCONCLUSIVE_DUE_TO_GAP",
+      icon: "▲",
       tone: "warn",
       detail: sawGap
         ? "Dropped-event discontinuity gap prevents complete certification."
-        : "Truncated payload prevents complete certification.",
+        : lossy
+          ? "Lossy-folded trace prevents complete certification."
+          : "Truncated payload prevents complete certification.",
     };
   }
   if (status === "satisfied") {
     return {
       key: "satisfied",
       label: "SATISFIED",
+      icon: "✓",
       tone: "ok",
       detail: "Zero violations, zero gaps, and zero relevant truncations.",
     };
@@ -42,6 +49,7 @@ export function verdictPresentation(status, sawGap = false, sawTruncation = fals
   return {
     key: "unknown",
     label: "NO_MONITOR",
+    icon: "○",
     tone: "muted",
     detail: "Select a monitor spec JSON or verified .rfbundle to evaluate invariants.",
   };
@@ -58,10 +66,10 @@ export function clampViewport(panX, zoom, totalUnits, viewWidth, unitW = 28) {
 }
 
 export function computeBlockLayout(blocks, actors, opts = {}) {
-  const laneH = opts.laneHeight ?? 48;
-  const topPad = opts.topPad ?? 38;
-  const leftPad = opts.leftPad ?? 112;
-  const baseUnitW = opts.baseUnitW ?? 110;
+  const laneH = opts.laneHeight ?? 62;
+  const topPad = opts.topPad ?? 52;
+  const leftPad = opts.leftPad ?? 120;
+  const baseUnitW = opts.baseUnitW ?? 116;
   const zoom = opts.zoom ?? 1;
   const panX = opts.panX ?? 0;
   const width = opts.width ?? 1000;
@@ -90,8 +98,8 @@ export function computeBlockLayout(blocks, actors, opts = {}) {
     } else if (safeActors.length > 1) {
       lastLane = safeActors.length - 1;
     }
-    const y = topPad + firstLane * laneH + 6;
-    const h = Math.max(28, (lastLane - firstLane + 1) * laneH - 12);
+    const y = topPad + firstLane * laneH + 8;
+    const h = Math.max(36, (lastLane - firstLane + 1) * laneH - 16);
     rects.push({
       index: i,
       leafIndex: String(b.leaf_index ?? i),
@@ -103,7 +111,7 @@ export function computeBlockLayout(blocks, actors, opts = {}) {
       hasFault: Boolean(b.has_fault),
       x,
       y,
-      w: Math.max(20, cellW - 8),
+      w: Math.max(22, cellW - 10),
       h,
       raw: b,
     });
@@ -119,13 +127,13 @@ export function computeBlockLayout(blocks, actors, opts = {}) {
 }
 
 export function computeEventLayout(events, monitor, opts = {}) {
-  const laneH = opts.laneHeight ?? 48;
-  const topPad = opts.topPad ?? 38;
-  const leftPad = opts.leftPad ?? 112;
+  const laneH = opts.laneHeight ?? 62;
+  const topPad = opts.topPad ?? 52;
+  const leftPad = opts.leftPad ?? 120;
   const zoom = opts.zoom ?? 1;
   const panX = opts.panX ?? 0;
   const width = opts.width ?? 1000;
-  const stepW = Math.max(18, 44 * zoom);
+  const stepW = Math.max(18, 72 * zoom);
 
   const actorSet = new Set();
   for (const ev of events) {
@@ -211,4 +219,20 @@ export function escapePreviewText(value) {
     return "";
   }
   return String(value);
+}
+
+export function buildCliCommand(tracePath, specPath, bundlePath, diffBasePath = "", activeTab = "timeline") {
+  if (activeTab === "diff" && diffBasePath && tracePath) {
+    return `replayfold diff-cpg ${diffBasePath} ${tracePath}`;
+  }
+  if (bundlePath) {
+    return `replayfold bundle-verify ${bundlePath} --require-causal-order`;
+  }
+  if (tracePath && specPath) {
+    return `replayfold check-cpg ${tracePath} --spec ${specPath} --enforce-causal-order`;
+  }
+  if (tracePath) {
+    return `replayfold studio-summary ${tracePath}`;
+  }
+  return "";
 }
