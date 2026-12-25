@@ -4,7 +4,13 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — active branch `polish/v0.1-ux-docs-standards` (branched off `main` at `c5ce0a9`; commits `5593086..bee8364` + audit remediation local pending user push; `origin/main` at `53c3e3d`; no release tags created).
+- **Release status: Release-Candidate Ready (Local Verified)** — active branch `release/v0.1` (branched atop `polish/v0.1-ux-docs-standards` `81980e5`; `main` untouched at `c5ce0a9`; `origin/main` at `53c3e3d`; no remote push, no tags, no published release).
+- Release engineering (`release/v0.1`, read-only audit Verdict: GO — 0 Critical, 0 High, 0 Medium):
+  - **Deterministic packager (`scripts/package_release.py`):** stages `replayfold-<version>-<os>-<arch>/` (`bin/`, `include/replayfold/`, `lib/`, `studio/`, `examples/legacy_integration/`, `README.md`, `CHANGELOG.md`, `LICENSE`, `SECURITY.md`) with reproducible `.zip` / `.tar.gz` metadata + `SHA256SUMS.txt` and `--verify-package` (strict SHA-256 + zip-slip/tar-slip/symlink protections, `--version`, packaged `studio/generate_studio_samples.py` + `verify-cpg` + `bundle-verify --require-causal-order`, `studio_server.STUDIO_DIR` check, and external out-of-tree pure C99 CMake `find_package(ReplayFold)` consumer). Verified locally against `win-msvc-release` (`15,326,227 B`, SHA-256 `1bfe3d8ab3bd2dd09666c43464cb8f310d01d86b6f77ce8384f521d5f20550f0`, two independent runs byte-identical via `fc /b`), `.tar.gz` builder exercised (`15,080,984 B`), and negative zip-slip/tar-slip/symlink/reparse/FIFO/duplicate-SHA256/ADS/token tests passed.
+  - **Relocatable Studio tools (`tools/studio_server.py`, `tools/generate_studio_samples.py`):** work identically in both the source tree (`tools/`) and extracted release archives (`studio/`).
+  - **Automated Release workflow (`.github/workflows/release.yml`):** tag-triggered (`v*`), top-level `contents: read`, `contents: write` scoped strictly to `publish-release`, all 11 actions pinned to verified 40-char SHAs (matching `ci.yml` + `actions/download-artifact` `v4.2.1`), `TAG_NAME` passed via `env:` (no raw `${{ github.ref_name }}` in `run:`), builds/tests/packages/verifies Windows x64, Ubuntu x64, and macOS arm64, merges/checks `SHA256SUMS.txt`, and publishes via `gh release create` with automatic `--prerelease` for `-rc`/`-alpha`/`-beta` tags. **CI-configured; unexecuted remotely.**
+  - **Publication-ready notes (`docs/RELEASE_NOTES_v0.1.0.md`) & aligned `CHANGELOG.md`:** verbatim `ff17d55` (`dirty=false`) metrics, honest external solver (`z3`/`cvc5`/`tlc`) and CI-configured platform disclosures.
+  - **Release-prep verification gates:** `clang-format --dry-run --Werror`, `py_compile` (incl. `scripts/package_release.py`), `node --check`, `node --test tests/test_studio_core.mjs` (`7/7` in `69.0521ms`), all 6 local CTest configs (`23/23` each), and Python suite (`62/62` in `14.467s`).
 - UX, docs & governance branch (`polish/v0.1-ux-docs-standards`, `5593086..ff17d55` + this benchmark refresh):
   - **Studio UX overhaul (`5593086`, `web/studio/`, `tests/test_studio_core.mjs`):** 1-click sample switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic status badges with icons (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), collapsible right-hand Inspector drawer (`i`), `?` Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons (Merkle root, `.rfbundle` hash, CLI repro command, TLA+/SMT previews). Verified in live headless Chrome (`2×` HiDPI, `page_errors: []`, `collapsed_ok: true`, `help_open: true`, `131,072` events `257` DOM nodes / `2.4 ms` steady-state render).
   - **Architecture SVG & Studio screenshots (`d4636a7`, `docs/assets/`):** theme-friendly vector `architecture.svg` (valid XML) + visually inspected `studio-overview.png`, `studio-causal-cone.png`, and `studio-diff.png` (zero clipping after CSS/label pass).
@@ -203,6 +209,9 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 - `d4636a7` — `docs(assets): add architecture SVG and high-DPI Studio screenshots`
 - `39c9275` — `chore(governance): add CoC, YAML issue forms, LF rules, and changelog`
 - `ff17d55` — `docs(readme): align hero view, architecture SVG, and 3-path navigation`
+- `bee8364` — `perf(bench): refresh Release benchmarks on clean ff17d55 tree`
+- `435482a` — `fix(studio): guard lossy/mismatch badges, copy status, and key casing`
+- `81980e5` — `docs(audit): label SVG stage 04 and correct origin/main SHA in STATUS` (latest commit on `polish/v0.1-ux-docs-standards`, base for `release/v0.1`)
 
 ## Milestone Checklist
 
