@@ -10,7 +10,7 @@ export function shortDigest(hex, n = 10) {
   return hex.slice(0, n);
 }
 
-export function verdictPresentation(status, sawGap = false, sawTruncation = false) {
+export function verdictPresentation(status, sawGap = false, sawTruncation = false, lossy = false) {
   if (status === "violated") {
     return {
       key: "violated",
@@ -19,10 +19,12 @@ export function verdictPresentation(status, sawGap = false, sawTruncation = fals
       tone: "danger",
       detail: sawGap
         ? "Counterexample witnessed (note: discontinuity gap also present)."
-        : "Concrete invariant counterexample witnessed.",
+        : lossy
+          ? "Counterexample witnessed (note: trace is lossy-folded)."
+          : "Concrete invariant counterexample witnessed.",
     };
   }
-  if (status === "inconclusive_due_to_gap" || sawGap || sawTruncation) {
+  if (status === "inconclusive_due_to_gap" || sawGap || sawTruncation || lossy) {
     return {
       key: "inconclusive_due_to_gap",
       label: "INCONCLUSIVE_DUE_TO_GAP",
@@ -30,7 +32,9 @@ export function verdictPresentation(status, sawGap = false, sawTruncation = fals
       tone: "warn",
       detail: sawGap
         ? "Dropped-event discontinuity gap prevents complete certification."
-        : "Truncated payload prevents complete certification.",
+        : lossy
+          ? "Lossy-folded trace prevents complete certification."
+          : "Truncated payload prevents complete certification.",
     };
   }
   if (status === "satisfied") {

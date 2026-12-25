@@ -15,7 +15,12 @@ test("verdictPresentation never hides gaps or truncations", () => {
   assert.equal(verdictPresentation("satisfied", false, false).label, "SATISFIED");
   assert.equal(verdictPresentation("satisfied", true, false).label, "INCONCLUSIVE_DUE_TO_GAP");
   assert.equal(verdictPresentation("satisfied", false, true).label, "INCONCLUSIVE_DUE_TO_GAP");
+  assert.equal(verdictPresentation("satisfied", false, false, true).label, "INCONCLUSIVE_DUE_TO_GAP");
+  assert.equal(verdictPresentation("satisfied", false, false, true).tone, "warn");
   assert.equal(verdictPresentation("inconclusive_due_to_gap", true, false).tone, "warn");
+  const vl = verdictPresentation("violated", false, false, true);
+  assert.equal(vl.label, "VIOLATED");
+  assert.match(vl.detail, /lossy/i);
   const v = verdictPresentation("violated", true, false);
   assert.equal(v.label, "VIOLATED");
   assert.match(v.detail, /gap/i);

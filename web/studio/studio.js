@@ -88,13 +88,16 @@ async function apiGet(url) {
 async function copyText(btn, text) {
   if (!text) return;
   const orig = btn.textContent;
+  let ok = false;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
-    } else {
-      throw new Error("clipboard unavailable");
+      ok = true;
     }
   } catch (_) {
+    ok = false;
+  }
+  if (!ok) {
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
@@ -103,11 +106,13 @@ async function copyText(btn, text) {
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand("copy");
-    } catch (_e) {}
+      ok = Boolean(document.execCommand("copy"));
+    } catch (_e) {
+      ok = false;
+    }
     document.body.removeChild(ta);
   }
-  btn.textContent = "Copied!";
+  btn.textContent = ok ? "Copied!" : "Copy failed";
   window.setTimeout(() => {
     btn.textContent = orig;
   }, 1200);
@@ -211,7 +216,8 @@ function renderBanner() {
   const status = mon?.status || bun?.monitor_status || "";
   const sawGap = Boolean(mon?.saw_gap || bun?.saw_gap || tr?.saw_gap);
   const sawTrunc = Boolean(mon?.saw_truncation || bun?.saw_truncation || tr?.saw_truncation);
-  const vp = verdictPresentation(status, sawGap, sawTrunc);
+  const isLossy = Boolean(tr?.lossy);
+  const vp = verdictPresentation(status, sawGap, sawTrunc, isLossy);
   let badgeLabel = `${vp.icon} ${vp.label}`;
   let tone = vp.tone;
   let detail = mon?.first_violation_reason
@@ -230,15 +236,24 @@ function renderBanner() {
     tone = "conflict";
     detail = `Monitor (${mon.status}) and .rfbundle (${bun.monitor_status}) disagree.`;
   } else if (hasMonitorBundleConflict) {
-    if (tone === "ok") tone = "warn";
+    if (tone !== "danger") {
+      badgeLabel = "◆ CONFLICT";
+      tone = "conflict";
+    }
     detail += " [Warning: monitor spec_hash differs from .rfbundle spec_hash.]";
   }
-  if (tr?.lossy) {
-    if (tone === "ok") tone = "warn";
+  if (isLossy) {
+    if (tone === "ok") {
+      badgeLabel = "▲ INCONCLUSIVE_DUE_TO_GAP";
+      tone = "warn";
+    }
     detail += " [Warning: trace is lossy-folded; monitor certification disallowed.]";
   }
   if (hasTraceBundleMismatch) {
-    if (tone === "ok") tone = "warn";
+    if (tone === "ok") {
+      badgeLabel = "◆ MISMATCH";
+      tone = "conflict";
+    }
     detail +=
       " [Warning: selected trace and .rfbundle do not match in trace_id/event_count/merkle_root.]";
   }
@@ -1218,21 +1233,22 @@ function bindEvents() {
 
   window.addEventListener("keydown", (e) => {
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+    const k = e.key.toLowerCase();
     if (e.key === "1") switchTab("timeline");
     else if (e.key === "2") switchTab("cause");
     else if (e.key === "3") switchTab("diff");
     else if (e.key === "4") switchTab("bundle");
-    else if (e.key === "i") toggleInspector();
-    else if (e.key === "t") toggleTheme();
+    else if (k === "i") toggleInspector();
+    else if (k === "t") toggleTheme();
     else if (e.key === "?") el("helpDialog").open ? el("helpDialog").close() : el("helpDialog").showModal();
-    else if (e.key === "v") jumpToFirstViolation();
-    else if (e.key === "c") collapseToBlocks();
-    else if (e.key === "n" && state.activeTab === "diff") selectDiffRange(state.diffIndex + 1);
-    else if (e.key === "p" && state.activeTab === "diff") selectDiffRange(state.diffIndex - 1);
-    else if (e.key === "ArrowRight" || e.key === "d") {
+    else if (k === "v") jumpToFirstViolation();
+    else if (k === "c") collapseToBlocks();
+    else if (k === "n" && state.activeTab === "diff") selectDiffRange(state.diffIndex + 1);
+    else if (k === "p" && state.activeTab === "diff") selectDiffRange(state.diffIndex - 1);
+    else if (e.key === "ArrowRight" || k === "d") {
       applyViewport(state.panX + 80, state.zoom);
       renderTimeline();
-    } else if (e.key === "ArrowLeft" || e.key === "a") {
+    } else if (e.key === "ArrowLeft" || k === "a") {
       applyViewport(state.panX - 80, state.zoom);
       renderTimeline();
     } else if (e.key === "+" || e.key === "=") {
