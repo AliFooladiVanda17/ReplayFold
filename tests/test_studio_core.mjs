@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   alignDiffSegments,
+  buildCliCommand,
   clampViewport,
   computeBlockLayout,
   computeEventLayout,
@@ -19,6 +20,29 @@ test("verdictPresentation never hides gaps or truncations", () => {
   assert.equal(v.label, "VIOLATED");
   assert.match(v.detail, /gap/i);
   assert.equal(verdictPresentation("", false, false).label, "NO_MONITOR");
+  assert.equal(verdictPresentation("satisfied", false, false).icon, "✓");
+  assert.equal(verdictPresentation("violated", false, false).icon, "✕");
+  assert.equal(verdictPresentation("inconclusive_due_to_gap", true, false).icon, "▲");
+});
+
+test("buildCliCommand selects deterministic CLI command per state", () => {
+  assert.equal(
+    buildCliCommand("fail.rftf", "spec.json", "", "pass.rftf", "diff"),
+    "replayfold diff-cpg pass.rftf fail.rftf"
+  );
+  assert.equal(
+    buildCliCommand("fail.rftf", "spec.json", "fail.rfbundle", "", "timeline"),
+    "replayfold bundle-verify fail.rfbundle --require-causal-order"
+  );
+  assert.equal(
+    buildCliCommand("fail.rftf", "spec.json", "", "", "timeline"),
+    "replayfold check-cpg fail.rftf --spec spec.json --enforce-causal-order"
+  );
+  assert.equal(
+    buildCliCommand("large.rftf", "", "", "", "timeline"),
+    "replayfold studio-summary large.rftf"
+  );
+  assert.equal(buildCliCommand("", "", "", "", "timeline"), "");
 });
 
 test("shortDigest and escapePreviewText handle edge cases", () => {
