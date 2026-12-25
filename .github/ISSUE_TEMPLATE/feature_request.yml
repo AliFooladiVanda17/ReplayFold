@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a new capability, monitor rule, exporter, or Studio workflow enhancement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What debugging, verification, or embedding task is difficult or unsupported today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design / Contract
+      description: Describe desired CLI flags, C99/C++ API shape, monitor semantics, or UI behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Determinism, ABI & Dependency Impact
+      description: Does this affect wire formats (`RFTB`/`RFTF`/`.rfbundle`), `RF_ABI_VERSION`, zero runtime dependencies, or gap-honesty invariants?
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Alignment Check
+      options:
+        - label: Keeps ReplayFold deterministic, offline-capable, and free of third-party C++ runtime dependencies.
+          required: false

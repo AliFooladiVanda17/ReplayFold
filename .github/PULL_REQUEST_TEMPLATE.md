@@ -1,15 +1,18 @@
 ## Summary
 - What changed and why:
-- Related contract/ADR updated (`docs/DESIGN.md`, `docs/TRACE.md`, `schemas/*.json`):
+- Related docs/ADRs/schemas updated (`docs/DESIGN.md`, `docs/TRACE.md`, `docs/C_SDK.md`, `docs/FORMAL_VALIDATION.md`, `schemas/*.json`):
 
 ## Verification Evidence
-List only commands actually run and their real outcomes (mark unavailable checks explicitly).
+List only commands actually executed and their exact observed outcomes. Mark unavailable platforms or tools explicitly.
 
-- [ ] Debug & Release build (`0` new warnings)
-- [ ] CTest (`test_json_trace`, `test_case_a`, `test_case_b`, `test_reduce`, `test_faults`, `test_timetravel`)
-- [ ] Python suite (`python -m unittest discover -s tests -p "test_*.py" -v`)
-- [ ] `docs/index.html` rebuilt & `--check-drift` passed (if engine/viewer changed)
-- [ ] No proprietary data, credentials, `.agents/` edits, or fabricated measurements
+- [ ] Built cleanly with zero new warnings (all applicable local presets / ASan / UBSan)
+- [ ] CTest passed (`23/23` per tested build configuration)
+- [ ] Python oracle & bridge suite passed (`python -m unittest discover -s tests -p "test_*.py" -v`)
+- [ ] Studio JS checks passed (`node --check web/studio/*.js` and `node --test tests/test_studio_core.mjs`)
+- [ ] `clang-format --dry-run --Werror` passed on edited C/C++ files
+- [ ] `python tools/report.py --check-drift` passed (if `web/` or offline viewer changed)
+- [ ] Live headless Chrome check completed (if `web/studio/` changed)
+- [ ] Synthetic data only — no proprietary traces, secrets, `dist/` archives, or `.agents/` edits
 
-## Notes / Remaining Risks
-- Unverified platforms or follow-up checks:
+## Notes / Unverified Platforms
+- List any CI-only or unavailable environments (e.g., Linux/TSan, macOS, `z3`/`cvc5`/`tlc`):

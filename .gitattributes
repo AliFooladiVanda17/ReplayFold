@@ -1,6 +1,22 @@
 # Default text normalization: UTF-8 with LF line endings
 * text=auto eol=lf
 
+# Explicit LF for portable scripts, schemas, configs, docs, and web assets
+*.sh text eol=lf
+*.py text eol=lf
+*.pc text eol=lf
+*.pc.in text eol=lf
+*.map text eol=lf
+*.exp text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.cmake text eol=lf
+*.md text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
+*.sha256 text eol=lf
+
 # Windows script line endings
 *.bat text eol=crlf
 *.cmd text eol=crlf
@@ -13,13 +29,11 @@
 *.webp binary
 *.gif binary
 *.ico binary
-*.svg text eol=lf
 *.woff2 binary
 *.pdf binary
 *.zip binary
 *.tar binary
 *.gz binary
-*.sha256 text eol=lf
 
 # Raw fuzz seed and regression corpus bytes (preserve exact bytes)
 tests/fuzz_corpus/** binary
