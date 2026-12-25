@@ -87,6 +87,7 @@
   <path d="M 632 216 L 664 226" class="arrow"/>
 
   <!-- Stage 4: Monitors / Replay / Reducer -->
+  <text x="674" y="83" class="tag">04 · ANALYZE</text>
   <rect x="670" y="92" width="194" height="50" rx="8" class="card-warn"/>
   <text x="684" y="113" class="hdr">3-Valued Monitors</text>
   <text x="684" y="130" class="body">10 rules · gap-honest</text>

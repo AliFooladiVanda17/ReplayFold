@@ -4,7 +4,7 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — active branch `polish/v0.1-ux-docs-standards` (branched off `main` at `c5ce0a9`; commits `5593086..ff17d55` + this clean-benchmark refresh local pending user push; `origin/main` at `7bde0a9`; no release tags created).
+- **Release status: Release-Candidate Ready (Local Verified)** — active branch `polish/v0.1-ux-docs-standards` (branched off `main` at `c5ce0a9`; commits `5593086..bee8364` + audit remediation local pending user push; `origin/main` at `53c3e3d`; no release tags created).
 - UX, docs & governance branch (`polish/v0.1-ux-docs-standards`, `5593086..ff17d55` + this benchmark refresh):
   - **Studio UX overhaul (`5593086`, `web/studio/`, `tests/test_studio_core.mjs`):** 1-click sample switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic status badges with icons (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), collapsible right-hand Inspector drawer (`i`), `?` Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons (Merkle root, `.rfbundle` hash, CLI repro command, TLA+/SMT previews). Verified in live headless Chrome (`2×` HiDPI, `page_errors: []`, `collapsed_ok: true`, `help_open: true`, `131,072` events `257` DOM nodes / `2.4 ms` steady-state render).
   - **Architecture SVG & Studio screenshots (`d4636a7`, `docs/assets/`):** theme-friendly vector `architecture.svg` (valid XML) + visually inspected `studio-overview.png`, `studio-causal-cone.png`, and `studio-diff.png` (zero clipping after CSS/label pass).
