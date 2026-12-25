@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 330" role="img" aria-labelledby="rfArchTitle rfArchDesc">
+  <title id="rfArchTitle">ReplayFold End-to-End Architecture Pipeline</title>
+  <desc id="rfArchDesc">Legacy C99, C++11-23, or C++20 applications record events via lock-free SPSC rings into RFTB v1 causal traces, fold into RFTF v1 with RFC 6962 Merkle commitments, feed monitors, deterministic replay, and causal ddmin reduction, and output tamper-evident .rfbundle v1 proof certificates, formal TLA+ and SMT-LIB2 exports, and the local-only Canvas2D Studio.</desc>
+  <style>
+    .bg { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .card { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.5; }
+    .card-accent { fill: #eff6ff; stroke: #0b5bd3; stroke-width: 2; }
+    .card-ok { fill: #ecfdf5; stroke: #0b6e4f; stroke-width: 1.8; }
+    .card-warn { fill: #fffbeb; stroke: #b45309; stroke-width: 1.6; }
+    .title { font: 700 18px "Segoe UI", system-ui, -apple-system, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px "Segoe UI", system-ui, -apple-system, sans-serif; fill: #475569; }
+    .hdr { font: 700 12.5px "Segoe UI", system-ui, -apple-system, sans-serif; fill: #0f172a; }
+    .body { font: 400 11px "Cascadia Code", Consolas, ui-monospace, monospace; fill: #334155; }
+    .tag { font: 600 10px "Cascadia Code", Consolas, ui-monospace, monospace; fill: #0b5bd3; }
+    .arrow { stroke: #475569; stroke-width: 2; fill: none; marker-end: url(#arr); }
+    .arrow-hi { stroke: #0b5bd3; stroke-width: 2; fill: none; marker-end: url(#arrHi); }
+    .footer { font: 500 11px "Cascadia Code", Consolas, ui-monospace, monospace; fill: #64748b; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .card { fill: #161b22; stroke: #48566a; }
+      .card-accent { fill: #132238; stroke: #56a3ff; }
+      .card-ok { fill: #0e2421; stroke: #2ec4b6; }
+      .card-warn { fill: #261f0d; stroke: #f5b700; }
+      .title { fill: #eaf0f6; }
+      .sub { fill: #9eb0c4; }
+      .hdr { fill: #eaf0f6; }
+      .body { fill: #c9d5e3; }
+      .tag { fill: #79b8ff; }
+      .arrow { stroke: #8b9bb0; }
+      .arrow-hi { stroke: #56a3ff; }
+      .footer { fill: #8b9bb0; }
+    }
+  </style>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrHi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#56a3ff"/>
+    </marker>
+  </defs>
+
+  <rect x="8" y="8" width="1104" height="314" rx="14" class="bg"/>
+
+  <text x="32" y="42" class="title">ReplayFold Deterministic Trace, Proof &amp; Replay Pipeline</text>
+  <text x="32" y="61" class="sub">Zero third-party C++ runtime dependencies · ABI-stable C99 SDK (38 rf_* exports) · strict 127.0.0.1 offline inspection</text>
+
+  <!-- Stage 1: App -->
+  <rect x="30" y="96" width="174" height="156" rx="10" class="card"/>
+  <text x="44" y="120" class="tag">01 · INSTRUMENT</text>
+  <text x="44" y="141" class="hdr">Legacy / C++20 App</text>
+  <text x="44" y="164" class="body">replayfold_c.h (C99)</text>
+  <text x="44" y="182" class="body">replayfold.hpp (C++11+)</text>
+  <text x="44" y="200" class="body">legacy_shims.h</text>
+  <text x="44" y="218" class="body">REPLAYFOLD_DISABLE=1</text>
+  <text x="44" y="236" class="body">Dormant hot-toggle</text>
+
+  <!-- Arrow 1->2 -->
+  <path d="M 204 174 L 228 174" class="arrow-hi"/>
+
+  <!-- Stage 2: Lock-free CPG -->
+  <rect x="234" y="96" width="184" height="156" rx="10" class="card-accent"/>
+  <text x="248" y="120" class="tag">02 · RECORD</text>
+  <text x="248" y="141" class="hdr">Lock-Free CPG (RFTB)</text>
+  <text x="248" y="164" class="body">Per-thread SPSC ring</text>
+  <text x="248" y="182" class="body">512 B inline slots</text>
+  <text x="248" y="200" class="body">Vector / ITC clocks</text>
+  <text x="248" y="218" class="body">CRC32C + LE framing</text>
+  <text x="248" y="236" class="body">Explicit gap markers</text>
+
+  <!-- Arrow 2->3 -->
+  <path d="M 418 174 L 442 174" class="arrow-hi"/>
+
+  <!-- Stage 3: Folding & Merkle -->
+  <rect x="448" y="96" width="184" height="156" rx="10" class="card-accent"/>
+  <text x="462" y="120" class="tag">03 · FOLD &amp; COMMIT</text>
+  <text x="462" y="141" class="hdr">RFTF v1 + Merkle</text>
+  <text x="462" y="164" class="body">Bit-identical unfold</text>
+  <text x="462" y="182" class="body">Loop RLE + Re-Pair</text>
+  <text x="462" y="200" class="body">RFC 6962 SHA-256</text>
+  <text x="462" y="218" class="body">ChunkStore dedup</text>
+  <text x="462" y="236" class="body">Sublinear Diff O(k lg N)</text>
+
+  <!-- Arrows 3->4 (three stacked boxes) -->
+  <path d="M 632 132 L 664 122" class="arrow"/>
+  <path d="M 632 174 L 664 174" class="arrow"/>
+  <path d="M 632 216 L 664 226" class="arrow"/>
+
+  <!-- Stage 4: Monitors / Replay / Reducer -->
+  <rect x="670" y="92" width="194" height="50" rx="8" class="card-warn"/>
+  <text x="684" y="113" class="hdr">3-Valued Monitors</text>
+  <text x="684" y="130" class="body">10 rules · gap-honest</text>
+
+  <rect x="670" y="150" width="194" height="50" rx="8" class="card"/>
+  <text x="684" y="171" class="hdr">Deterministic Replay</text>
+  <text x="684" y="188" class="body">Seam hooks · Case A/B</text>
+
+  <rect x="670" y="208" width="194" height="50" rx="8" class="card"/>
+  <text x="684" y="229" class="hdr">Causal ddmin Reducer</text>
+  <text x="684" y="246" class="body">Closure + 1-minimality</text>
+
+  <!-- Arrows 4->5 -->
+  <path d="M 864 117 L 896 140" class="arrow-hi"/>
+  <path d="M 864 175 L 896 175" class="arrow"/>
+  <path d="M 864 233 L 896 210" class="arrow"/>
+
+  <!-- Stage 5: Outputs -->
+  <rect x="902" y="92" width="188" height="78" rx="10" class="card-ok"/>
+  <text x="916" y="115" class="tag">05 · PROOF ARTIFACT</text>
+  <text x="916" y="135" class="hdr">.rfbundle v1 + Formal</text>
+  <text x="916" y="154" class="body">Domain 0x08 · TLA+ / SMT2</text>
+
+  <rect x="902" y="180" width="188" height="78" rx="10" class="card-ok"/>
+  <text x="916" y="203" class="tag">06 · INSPECT</text>
+  <text x="916" y="223" class="hdr">Canvas2D Studio UI</text>
+  <text x="916" y="242" class="body">127.0.0.1 · 131k–1M LOD</text>
+
+  <!-- Bottom trust boundary note -->
+  <line x1="30" y1="278" x2="1090" y2="278" stroke="#94a3b8" stroke-dasharray="5 4" stroke-width="1"/>
+  <text x="32" y="299" class="footer">Trust &amp; Honesty Contracts:   unfold(fold(T)) == T (bit-identical)   ·   kDiscontinuityGap forbids false SATISFIED   ·   Domain tags 0x00–0x08   ·   MIT License</text>
+</svg>
