@@ -706,8 +706,12 @@ struct Recorder::Impl {
   std::atomic<std::uint64_t> delivered_gap_events_atomic{0ULL};
   std::atomic<std::uint64_t> chunks_written_atomic{0ULL};
 
-  // Lock ordering: stop_mutex -> reg_mutex -> stats_mutex.
-  // flush_mutex, error_mutex, wake->mutex are strict leaf locks.
+  // Lock ordering (strict DAG):
+  //   stop_mutex -> reg_mutex -> stats_mutex
+  //   wake->mutex -> reg_mutex -> stats_mutex
+  //   wake->mutex -> flush_mutex
+  //   error_mutex, init_mutex, stats_mutex, flush_mutex are leaf locks.
+  // Never call ForceSignalWake/SignalWake while holding flush_mutex or reg_mutex.
   mutable std::mutex stop_mutex;
   bool stop_done = false;
   Verdict stop_verdict = Verdict::kClean;
@@ -1624,13 +1628,18 @@ Verdict Recorder::Flush(bool sync_storage, Diagnostic& error) {
   }
   std::uint64_t req = 0ULL;
   {
-    std::unique_lock<std::mutex> lock(impl_->flush_mutex);
+    std::lock_guard<std::mutex> lock(impl_->flush_mutex);
     if (impl_->consumer_exited) {
       return impl_->GetLastError(error);
     }
     req = ++impl_->flush_requested_seq;
     impl_->flush_sync_requested = impl_->flush_sync_requested || sync_storage;
-    ForceSignalWake(*impl_->wake);
+  }
+  // Signal outside flush_mutex to avoid AB-BA inversion with ConsumerLoop
+  // (wake->mutex -> flush_mutex).
+  ForceSignalWake(*impl_->wake);
+  {
+    std::unique_lock<std::mutex> lock(impl_->flush_mutex);
     impl_->flush_cv.wait(
         lock, [&] { return impl_->flush_completed_seq >= req || impl_->consumer_exited; });
   }
