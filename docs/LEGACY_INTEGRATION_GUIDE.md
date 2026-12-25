@@ -11,7 +11,7 @@ See [C_SDK.md](C_SDK.md) for the authoritative ABI contract and [examples/legacy
 1. Link against `ReplayFold::c_shared` (recommended for huge multi-module binaries so the core stays isolated behind 38 `rf_*` exports) or `ReplayFold::c_static`.
 2. Create a single process `rf_context_t` (or `replayfold_sdk::Context`) with `start_active = 0`:
    - Under Clang `-O3`, a dormant probe measures **`0.164 ns/op`** (matching the native baseline; see [BENCHMARKS.md](BENCHMARKS.md)).
-   - Under MSVC `/O2`, a dormant probe measures **`1.032 ns/op`**.
+   - Under MSVC `/O2`, a dormant probe measures **`1.028 ns/op`**.
    - Define `REPLAYFOLD_DISABLE=1` per target for a zero-instruction compile-out build while preserving host side effects via `RF_EVAL_WITH_PROBE(expr, probe_expr)` or `RF_CPP_PRESERVE(expr)`.
 3. Confirm host builds pass cleanly with `/W4 /WX /EHs-c- /GR-` (MSVC) or `-Wall -Wextra -Werror -fno-exceptions -fno-rtti` (GCC/Clang).
 

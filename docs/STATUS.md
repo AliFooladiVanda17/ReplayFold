@@ -4,7 +4,13 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — branch `main` (`origin/main` at `7bde0a9`; Milestones 4–9 `b2a3894..635cd13` and this status update local pending user push; no release tags created).
+- **Release status: Release-Candidate Ready (Local Verified)** — branch `main` (`origin/main` at `7bde0a9`; Milestones 4–9 `b2a3894..0e9cb55` and this clean-benchmark update local pending user push; no release tags created).
+- Pre-push polish (`0e9cb55` + this benchmark update):
+  - Designated GitHub Private Vulnerability Reporting in [SECURITY.md](../SECURITY.md) (`https://github.com/AliFooladiVanda17/ReplayFold/security/advisories/new`).
+  - Closed the two remaining Low hygiene items: added `stop_mutex -> wake->mutex` to the lock-DAG comment in `src/recorder.cpp`, and added process ID (`_getpid()` / `getpid()`) to `ScopedTempDir` in `tests/test_harness.hpp`.
+  - Removed the stale pre-Phase-2 `dist/replayfold-0.1.0-rc-windows-x64.zip` archive and its `dist/SHA256SUMS.txt` (gitignored).
+  - Re-verified all 6 local configs (`23/23` each, `--timeout 60`), Node Studio tests (`6/6`), Python suite (`62/62` in `16.085s`), and `clang-format --dry-run --Werror`, then committed `0e9cb55`.
+  - Re-ran Release benchmarks (`m8-msvc-rel`, `m8-clang-rel`) sequentially on the **clean** `0e9cb55` working tree (`git_dirty=false`, raw JSONs written to scratch before copying into `docs/benchmarks/`), and regenerated [BENCHMARKS.md](BENCHMARKS.md) + `README.md` §4–§5 + `LEGACY_INTEGRATION_GUIDE.md` verbatim (`16T` `5.54M` MSVC / `7.51M` Clang `ev/s`, `4,000,000` deliv / `0` drop; `100k` monitor `526.5k` / `550.2k ev/s`; `1M` `Diff` `8.990–10.637 ms`).
 - Milestone 9 additions (`625f7d6`..`635cd13`):
   - **AB-BA deadlock fix (`625f7d6`, `src/recorder.cpp`):** Caught during Milestone 9 `win-msvc-debug` verification (`test_concurrency_chaos` hung >3m50s). Released `flush_mutex` before calling `ForceSignalWake(*impl_->wake)` in `Recorder::Flush()`, breaking the lock-order cycle with `ConsumerLoop()` (`wake->mutex -> flush_mutex`). Verified acyclic global DAG (`stop_mutex < wake->mutex < reg_mutex < stats_mutex` and `wake->mutex < flush_mutex`) and zero hangs across `10/10` chaos repeats on both `win-msvc-debug` and `win-clang-asan-rel`. Note: raw `docs/BENCHMARKS.md` numbers were measured at `7b39323` (`dirty=true`) before this `Flush()` fix (`Record()` hot path unchanged).
   - **Build/CI/test hygiene (`c912cb4`, `CMakeLists.txt`, `.github/workflows/ci.yml`, `tests/fuzz/fuzz_targets.cpp`, `tests/test_harness.hpp`):** Preserved declared `cmake_minimum_required(VERSION 3.24)` (`$<BUILD_INTERFACE:replayfold_warnings>`), guarded `.pc` trailing-slash stripping to preserve `/` and `C:/` roots + `NEWLINE_STYLE LF`, added `|| exit /b 1` on `ci.yml` `vcvars64.bat`, added `mon == nullptr` guard & `out.close()` before removing failed temp files in `fuzz_targets.cpp`, and made `ScopedTempDir` counter `std::atomic<std::uint64_t>`.
@@ -29,10 +35,7 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
   | Repo hygiene | `ReplayFold-Production-Prompt.md` untracked & absent from Git history; `.agents/` untouched; MIT `LICENSE`; no push/tags |
   | Final read-only `verification-engineer` Release Audit | **`Verdict: GO`** (`0` Critical, `0` High, `0` Medium; `1` comment-only Low nit on `src/recorder.cpp:710-712`) |
 - Intentionally deferred non-blocking Low notes:
-  - `src/recorder.cpp:710-712`: lock-DAG comment omits the valid acyclic edge `stop_mutex -> wake->mutex` (`Stop:1239` -> `ForceSignalWake:1254`).
-  - `tests/test_harness.hpp:139-142`: `ScopedTempDir` uses atomic counter + steady-clock timestamp without PID.
   - `ReplayFoldTargets.cmake`: CMake `4.0.1` emits two harmless empty `\$<LINK_ONLY:>` placeholders for `PRIVATE` static-lib `$<BUILD_INTERFACE:replayfold_warnings>`.
-  - `dist/replayfold-0.1.0-rc-windows-x64.zip` is from `a98ff3b` (pre-Phase-2/Causal/Folding/SDK/Studio); rebuild before public release.
   - Prior non-blocking Low notes from Milestones 4–8 (listed below) remain deferred as documented.
 - Milestone 8 additions (`d19882c`..`ac5c245`):
   - Adversarial fuzzing & regression corpus (`tests/fuzz/{fuzz_targets.hpp,fuzz_targets.cpp,fuzz_cpg.cpp,fuzz_rftf.cpp,fuzz_rfbundle.cpp,fuzz_monitor.cpp,fuzz_c_sdk.cpp}`, `tests/test_fuzz_corpus.cpp`, `tests/fuzz_corpus/{cpg,rftf,rfbundle,monitor,c_sdk}/`, `.gitattributes`): 5 `LLVMFuzzerTestOneInput`-compatible targets covering raw `RFTB` v1/clocks/cuts, folded `RFTF` v1/`ChunkStore`/Merkle/`Diff`, `.rfbundle` v1, monitor JSON spec/evaluator (enforcing gap-honesty contract & canonical round-trip hash), and C99 ABI boundary (adversarial `struct_size`/`abi_version`, tiny buffers, wrapper-level `rf_allocator_t` failure injection + leak check, PID-scoped `data + 16` file-mode probing); portable seeded mutation runner wired into CTest (`test_fuzz_corpus`) replaying **`558`** checked-in corpus inputs (`67` `cpg`, `47` `rftf`, `35` `rfbundle`, `214` `monitor`, `195` `c_sdk` incl. full untruncated `RFTB`/`RFBD` payloads) + `2,500` deterministic smoke mutations; `tests/fuzz_corpus/** binary` in `.gitattributes` preserves exact bytes
@@ -187,6 +190,8 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 - `c912cb4` — `chore(build): normalize pc files, preserve CMake 3.24, and fix nits`
 - `81fdf49` — `docs(readme): overhaul README with embedding guide and M8 metrics`
 - `635cd13` — `docs(release): add legacy guide, formal model, process, and matrix`
+- `53c3e3d` — `docs(status): finalize Milestone 9 release-candidate readiness`
+- `0e9cb55` — `chore(release): set security reporting, add test PID, and note lock edge`
 
 ## Milestone Checklist
 
@@ -222,6 +227,6 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 
 ## Remaining External / Owner Items Before Public Release
 
-- **Owner decisions required:** designate a public security contact (`SECURITY.md`), push `main` to `origin` when ready, and create a release tag if desired. (MIT `LICENSE` added.)
+- **Owner decisions required:** ensure GitHub Private Vulnerability Reporting is enabled in repository settings (and optionally add a contact email to `SECURITY.md`), push `main` to `origin` when ready, and create a release tag if desired. (MIT `LICENSE` added; stale `dist/` zip removed.)
 - **Unverified environments & external tools (unavailable locally — probed honestly):** **No WSL2 distributions installed** (`wsl --list --verbose`), and no `gcc`/`g++`/`mingw32-make`/`pkg-config`/`docker`/`vcpkg`/`conan` on PATH. Unexecuted locally: Linux/ELF `replayfold_c` shared build (`-Wl,--exclude-libs,ALL` + `src/replayfold_c.map`), macOS `macos-14` AppleClang build (`-Wl,-exported_symbols_list` + `src/replayfold_c.exp` + `nm -gU`), POSIX compilation paths (`legacy_shims.h`, `posix_wrap_bridge.c` `--wrap` bridge, Linux `finstrument_bridge.c`), `pkg-config` CLI resolution, `vcpkg` port execution (`REF`/`SHA512` release placeholders intentional), `conan` build, 32-bit targets (`max_chunk_bytes > SIZE_MAX` runtime branch), ARM64 Windows/MinGW, **`z3`, `cvc5`, `tlc` / `tla2tools.jar`, and Python `z3` bindings** (`java.exe` only), **ThreadSanitizer (`linux-clang-tsan` — CI-configured only)**, Linux ASan+UBSan, `Makefile`, Docker `Containerfile` (unpinned `debian:bookworm-slim` base tag), remote GitHub Actions execution, and `win-vs-msvc` preset. (Note: Clang `21.1.8` Windows `clang_rt.fuzzer-x86_64.lib` *is* installed and was executed locally across all 5 Milestone 8 libFuzzer targets with `detect_container_overflow=0`.) Note also that Clang/LLVM TSan does not fully model standalone `std::atomic_thread_fence` edges used in the Boehm seqlock and Dekker shutdown handshake; verify on Linux CI and ARM64 hardware before claiming weak-memory-model runtime validation.
 - **Optional manual items:** NVDA/VoiceOver screen-reader narration, demo video recording (`docs/DEMO_SCRIPT.md`), and keeping `--checkpoint-cache` opt-in unless future hash-free delta snapshots make it beat `ddmin` at `N <= 2048`.
