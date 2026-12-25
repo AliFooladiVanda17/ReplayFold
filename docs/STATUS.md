@@ -4,7 +4,13 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — branch `main` (`origin/main` at `7bde0a9`; Milestones 4–9 `b2a3894..0e9cb55` and this clean-benchmark update local pending user push; no release tags created).
+- **Release status: Release-Candidate Ready (Local Verified)** — active branch `polish/v0.1-ux-docs-standards` (branched off `main` at `c5ce0a9`; commits `5593086..ff17d55` + this clean-benchmark refresh local pending user push; `origin/main` at `7bde0a9`; no release tags created).
+- UX, docs & governance branch (`polish/v0.1-ux-docs-standards`, `5593086..ff17d55` + this benchmark refresh):
+  - **Studio UX overhaul (`5593086`, `web/studio/`, `tests/test_studio_core.mjs`):** 1-click sample switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic status badges with icons (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), collapsible right-hand Inspector drawer (`i`), `?` Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons (Merkle root, `.rfbundle` hash, CLI repro command, TLA+/SMT previews). Verified in live headless Chrome (`2×` HiDPI, `page_errors: []`, `collapsed_ok: true`, `help_open: true`, `131,072` events `257` DOM nodes / `2.4 ms` steady-state render).
+  - **Architecture SVG & Studio screenshots (`d4636a7`, `docs/assets/`):** theme-friendly vector `architecture.svg` (valid XML) + visually inspected `studio-overview.png`, `studio-causal-cone.png`, and `studio-diff.png` (zero clipping after CSS/label pass).
+  - **Governance & hygiene (`39c9275`, `ff17d55`):** expanded `.gitattributes` explicit LF rules, Keep-a-Changelog `CHANGELOG.md` (`[Unreleased]` & `[0.1.0]`), updated `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `.github/ISSUE_TEMPLATE/{bug_report,feature_request}.yml` (replaced `bug_report.md`), updated `.github/PULL_REQUEST_TEMPLATE.md`, and polished `README.md` with hero screenshot, architecture SVG, 3-path quick navigation, Installation, and Embedding guides.
+  - **Branch verification gates:** `clang-format --dry-run --Werror`, `py_compile`, `node --check`, `node --test tests/test_studio_core.mjs` (`7/7` in `65.6229ms`), all 6 local CTest configs (`23/23` each, `--timeout 60`), and Python suite (`62/62` in `14.613s`).
+  - **Clean-tree benchmarks (`ff17d55`, `git_dirty=false`):** re-ran `m8-msvc-rel` & `m8-clang-rel` sequentially on clean `ff17d55` (raw JSONs written to scratch before copying in) and synced `docs/BENCHMARKS.md`, `README.md` §6–§7, and `LEGACY_INTEGRATION_GUIDE.md` verbatim (`16T` `5.37M` MSVC / `7.39M` Clang `ev/s`, `4,000,000` deliv / `0` drop; `100k` monitor `524.7k` / `586.4k ev/s`; `1M` `Diff` `8.522–10.706 ms`).
 - Pre-push polish (`0e9cb55` + this benchmark update):
   - Designated GitHub Private Vulnerability Reporting in [SECURITY.md](../SECURITY.md) (`https://github.com/AliFooladiVanda17/ReplayFold/security/advisories/new`).
   - Closed the two remaining Low hygiene items: added `stop_mutex -> wake->mutex` to the lock-DAG comment in `src/recorder.cpp`, and added process ID (`_getpid()` / `getpid()`) to `ScopedTempDir` in `tests/test_harness.hpp`.
@@ -192,6 +198,11 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 - `635cd13` — `docs(release): add legacy guide, formal model, process, and matrix`
 - `53c3e3d` — `docs(status): finalize Milestone 9 release-candidate readiness`
 - `0e9cb55` — `chore(release): set security reporting, add test PID, and note lock edge`
+- `c5ce0a9` — `perf(bench): refresh Release benchmarks on clean 0e9cb55 tree`
+- `5593086` — `feat(studio): add preset switcher, inspector drawer, legend, and copy` (branch `polish/v0.1-ux-docs-standards`)
+- `d4636a7` — `docs(assets): add architecture SVG and high-DPI Studio screenshots`
+- `39c9275` — `chore(governance): add CoC, YAML issue forms, LF rules, and changelog`
+- `ff17d55` — `docs(readme): align hero view, architecture SVG, and 3-path navigation`
 
 ## Milestone Checklist
 

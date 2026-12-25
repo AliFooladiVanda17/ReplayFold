@@ -238,7 +238,7 @@ For the classic discrete-event failure case studies (`retry` Case A and `dispatc
 
 ## 6. End-to-End Workflow: From Legacy Bug to Verified `.rfbundle` Proof
 
-1. **Instrument minimally & deploy dormant:** Embed `replayfold_c.h` / `replayfold.hpp` with `start_active = 0` (`~0.164 ns` Clang / `~1.028 ns` MSVC hot-toggle check).
+1. **Instrument minimally & deploy dormant:** Embed `replayfold_c.h` / `replayfold.hpp` with `start_active = 0` (`~0.164 ns` Clang / `~1.088 ns` MSVC hot-toggle check).
 2. **Capture on trigger:** Call `rf_context_set_active(ctx, 1)` to emit an append-only `RFTB` v1 trace via lock-free per-thread SPSC ring buffers (`kDropWithMarker` ensures drops emit explicit gap records).
 3. **Detect invariant violations:** Run `replayfold check-cpg trace.rftb --spec spec.json --enforce-causal-order` (or online `MonitorEngine`). Any dropped-event gap prevents false `satisfied` certification (`inconclusive_due_to_gap`, exit `3`).
 4. **Fold & minimize causally:** Run `fold-cpg` for `RFTF` v1 storage/diffing and `ReduceCausalTraceIndices` (or `reduce` on discrete-event JSONL traces) to isolate a causally-closed failing slice.
@@ -249,23 +249,23 @@ For the classic discrete-event failure case studies (`retry` Case A and `dispatc
 
 ## 7. Measured Performance Highlights
 
-Copied verbatim from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (raw artifacts: [m8_raw_msvc.json](docs/benchmarks/m8_raw_msvc.json), [m8_raw_clang.json](docs/benchmarks/m8_raw_clang.json)). Measured on Windows 11 `x64`, 13th Gen Intel(R) Core(TM) i7-13650HX (`20` logical CPUs), MSVC `19.44` (`/O2 /Ob2 /DNDEBUG`) and Clang `21.1.8` (`-O3 -DNDEBUG`), Git SHA `0e9cb55` (`dirty=false`).
+Copied verbatim from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (raw artifacts: [m8_raw_msvc.json](docs/benchmarks/m8_raw_msvc.json), [m8_raw_clang.json](docs/benchmarks/m8_raw_clang.json)). Measured on Windows 11 `x64`, 13th Gen Intel(R) Core(TM) i7-13650HX (`20` logical CPUs), MSVC `19.44` (`/O2 /Ob2 /DNDEBUG`) and Clang `21.1.8` (`-O3 -DNDEBUG`), Git SHA `ff17d55` (`dirty=false`).
 
 | Metric | MSVC Release (`m8-msvc-rel`) | Clang Release (`m8-clang-rel`) |
 | --- | ---: | ---: |
-| Hot-path native baseline (p50 `ns/op`) | `0.514` | `0.164` |
-| Hot-path runtime-disabled hot-toggle (p50 `ns/op`) | `1.028` | `0.164` |
-| Hot-path active C99 `rf_recorder_record_op` (p50 `ns/op`, `300,000` deliv / `0` drop) | `551.025` | `394.030` |
-| Hot-path active C++ `Recorder::RecordOp` (p50 `ns/op`, `300,000` deliv / `0` drop) | `551.460` | `390.210` |
-| `16`-thread `NullSink` recording (p50 `ev/s`, `4,000,000` deliv / `0` drop) | `5,541,862.537` | `7,511,652.451` |
-| `1M` `tight_loop` fold (`70,078,268 B` → `67,530 B`) | `1037.735x` (`2832.022 ms`) | `1037.735x` (`2714.311 ms`) |
-| `1M` `rpc_messaging` fold (`79,765,768 B` → `1,414,718 B`) | `56.383x` (`2505.760 ms`) | `56.383x` (`2478.178 ms`) |
-| `1M` `concurrent_sm` fold (`89,936,964 B` → `51,560,874 B`) | `1.744x` (`4739.480 ms`) | `1.744x` (`4750.513 ms`) |
-| Sublinear Merkle `Diff` on `1M` (`1` mutated event, `47` comps / `24` pruned) | `9.203–10.637 ms` p50 | `8.990–10.136 ms` p50 |
-| Causal reduction (`1,024 → 6`, `7` evals, `causal_one_minimal=true`) | `0.236 ms` p50 | `0.225 ms` p50 |
-| Monitor throughput (`100k` bounded-queue events, p50 `ev/s`) | `526,502.837` | `550,168.792` |
-| `.rfbundle` v1 verify (`1k` ev, `recheck=true`, p50 `ms`) | `7.785` | `7.639` |
-| Cold CLI `studio-summary` (`131,072` ev / `1,000,000` ev, p50 `ms`) | `161.583` / `1838.963` | `159.301` / `1842.738` |
+| Hot-path native baseline (p50 `ns/op`) | `0.557` | `0.164` |
+| Hot-path runtime-disabled hot-toggle (p50 `ns/op`) | `1.088` | `0.164` |
+| Hot-path active C99 `rf_recorder_record_op` (p50 `ns/op`, `300,000` deliv / `0` drop) | `515.075` | `393.750` |
+| Hot-path active C++ `Recorder::RecordOp` (p50 `ns/op`, `300,000` deliv / `0` drop) | `503.560` | `406.850` |
+| `16`-thread `NullSink` recording (p50 `ev/s`, `4,000,000` deliv / `0` drop) | `5,374,595.898` | `7,386,724.579` |
+| `1M` `tight_loop` fold (`70,078,268 B` → `67,530 B`) | `1037.735x` (`2848.507 ms`) | `1037.735x` (`2714.222 ms`) |
+| `1M` `rpc_messaging` fold (`79,765,768 B` → `1,414,718 B`) | `56.383x` (`2511.575 ms`) | `56.383x` (`2478.209 ms`) |
+| `1M` `concurrent_sm` fold (`89,936,964 B` → `51,560,874 B`) | `1.744x` (`4705.944 ms`) | `1.744x` (`4725.274 ms`) |
+| Sublinear Merkle `Diff` on `1M` (`1` mutated event, `47` comps / `24` pruned) | `9.236–10.706 ms` p50 | `8.522–10.143 ms` p50 |
+| Causal reduction (`1,024 → 6`, `7` evals, `causal_one_minimal=true`) | `0.216 ms` p50 | `0.214 ms` p50 |
+| Monitor throughput (`100k` bounded-queue events, p50 `ev/s`) | `524,717.059` | `586,405.364` |
+| `.rfbundle` v1 verify (`1k` ev, `recheck=true`, p50 `ms`) | `7.931` | `7.439` |
+| Cold CLI `studio-summary` (`131,072` ev / `1,000,000` ev, p50 `ms`) | `161.207` / `1821.464` | `158.017` / `1793.291` |
 
 See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / min / max` tables, warmup disclosures, and `100 ns` timer quantization notes. Prior reducer strategy benchmarks (`probdd` / `wprobdd` / `1M --stream`) remain in [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md).
 
