@@ -2,39 +2,29 @@
 
 **Deterministic causal trace recording, equivalence-preserving folding, fault minimization, formal invariant verification, and replay inspection — embeddable into both greenfield C++20 and huge legacy C/C++ codebases via an ABI-stable C99 SDK.**
 
-![ReplayFold offline viewer interactive walkthrough: Case B conflict, stale release, 1-minimality proof, and Case A double move](docs/assets/replayfold-demo.gif)
+*`0.1.0` Release Candidate · [MIT License](LICENSE) · ISO C++20 · ABI-Stable C99 SDK (`38` `rf_*` exports) · Zero Third-Party C++ Runtime Dependencies · Zero Telemetry or External Network Calls*
 
-*`0.1.0` Release Candidate — MIT licensed, zero third-party C++ runtime dependencies, zero telemetry or network calls.*
+![ReplayFold Studio displaying a real 131,072-event folded RFTF trace with 257 DOM nodes, collapsible Inspector, and one-click sample switcher](docs/assets/studio-overview.png)
 
----
+### Quick Navigation
 
-## 1. What ReplayFold Does
-
-ReplayFold connects six deterministic stages into one reproducible verification pipeline:
-
-```text
-Legacy C/C++ or C++20 Host
-  │  (lock-free per-thread SPSC ring buffers, zero hot-path heap allocs, dormant hot-toggle)
-  ▼
-RFTB v1 Causal Trace (little-endian, CRC32C, Vector Clocks / ITC, explicit discontinuity gaps)
-  │
-  ├──► RFTF v1 Folded Trace (bit-identical hierarchical folding + RFC 6962 Merkle tree + sublinear Diff)
-  │
-  ├──► Causal ddmin Reduction (happens-before-closed minimal failing slice + 1-minimality check)
-  │
-  ├──► Deterministic Seam Replay (Case A/B discrete-event engine + C SDK replay/rewind/seek)
-  │
-  ├──► Formal Validation & Proof Bundles
-  │      • 3-valued Monitors: satisfied / violated / inconclusive_due_to_gap (10 rule kinds)
-  │      • Exporters: TLA+ / TLC trace validation (trace.ndjson + TraceSpec.tla) & SMT-LIB2 (QF_LIA)
-  │      • .rfbundle v1: CRC32C + domain-0x08 Merkle-bound tamper-evident proof certificate
-  │
-  └──► Interactive Canvas2D Studio (127.0.0.1-only local bridge, 131k–1M folded traces, dark/light)
-```
+| Goal | Start Here |
+| --- | --- |
+| **Try CLI & Studio in 60s** | [§2 60-Second CLI & Studio Quickstart](#2-60-second-cli--studio-quickstart) · [Interactive Studio Views](#5-interactive-studio--classic-case-ab-viewer) |
+| **Embed in C/C++ or Legacy Code** | [§3 Installation](#3-installation) · [§4 Embedding Into Your Software](#4-embedding-into-your-software-tracing--fault-replay) · [Legacy Guide](docs/LEGACY_INTEGRATION_GUIDE.md) · [C SDK Spec](docs/C_SDK.md) |
+| **Verify Proofs & Formal Exports** | [§6 Bug-to-`.rfbundle` Workflow](#6-end-to-end-workflow-from-legacy-bug-to-verified-rfbundle-proof) · [Formal Model](docs/FORMAL_MODEL.md) · [Benchmarks](docs/BENCHMARKS.md) · [Changelog](CHANGELOG.md) |
 
 ---
 
-## 2. 5-Minute CLI & Interactive Studio Quickstart
+## 1. Architecture Overview
+
+![ReplayFold End-to-End Deterministic Trace, Proof, and Replay Pipeline](docs/assets/architecture.svg)
+
+Every stage preserves strict determinism, bounded memory/input limits, and honest gap/truncation accounting: no dropped-event gap (`kDiscontinuityGap`) or tainted payload scope can ever be silently certified as `satisfied`.
+
+---
+
+## 2. 60-Second CLI & Studio Quickstart
 
 ### Build (Windows MSVC — Verified Locally)
 
@@ -50,16 +40,16 @@ cmake --build --preset linux-gcc-release
 ctest --preset linux-gcc-release
 ```
 
-### Generate Real Artifacts, Fold, Verify, Bundle & Open Studio
+### Generate Real Artifacts, Verify, Export & Launch Studio
 
 ```powershell
 $cli = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
 $dir = Join-Path ([IO.Path]::GetTempPath()) "rf-quickstart"
 
-# 1. Generate realistic bounded-queue & legacy traces + passing/failing .rfbundle pair + 131k folded trace
+# 1. Generate realistic bounded-queue & legacy traces + .rfbundle pair + 131k folded trace
 python tools\generate_studio_samples.py --cli $cli --out-dir $dir --large-events 131072
 
-# 2. Fold, inspect, check invariants, and verify tamper-evident .rfbundle v1 proof certificates
+# 2. Verify, fold, diff, check invariants, and verify tamper-evident .rfbundle v1 proofs
 & $cli verify-cpg "$dir\bounded_queue_fail.rftb" --check-dag
 & $cli fold-cpg "$dir\bounded_queue_fail.rftb" --out "$dir\bq_fail.rftf" --mode bit-identical --force
 & $cli diff-cpg "$dir\bounded_queue_pass.rftf" "$dir\bounded_queue_fail.rftf"
@@ -67,7 +57,7 @@ python tools\generate_studio_samples.py --cli $cli --out-dir $dir --large-events
 & $cli bundle-verify "$dir\bounded_queue_pass.rfbundle" --require-causal-order
 & $cli bundle-verify "$dir\bounded_queue_fail.rfbundle" --require-causal-order
 
-# 3. Export formal artifacts (TLA+ structural harness + QF_LIA SMT-LIB2 query)
+# 3. Export formal verification artifacts (TLA+ structural harness + QF_LIA SMT-LIB2 query)
 & $cli export-tla "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue_spec.json" --out-dir "$dir\tla" --force
 & $cli export-smt "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue_spec.json" --out "$dir\bq.smt2" --force
 
@@ -76,31 +66,43 @@ python tools\studio_server.py --root $dir --cli $cli --port 8787
 # Open http://127.0.0.1:8787/ in your browser
 ```
 
-For the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B), open [docs/index.html](docs/index.html) offline via `file://` or run:
-
-```powershell
-& $cli generate --case retry --seed 17 --events 512 --out "$dir\retry512.jsonl" --force
-& $cli reduce "$dir\retry512.jsonl" --strategy ddmin --out "$dir\retry4.jsonl" --verification-out "$dir\retry4.verif.json" --force
-& $cli compare "examples\dispatch-golden.jsonl" --out "$dir\dispatch-compare.json" --force
-```
-
 ---
 
-## 3. Embedding ReplayFold Into Your Project
+## 3. Installation
 
-### 3.1 CMake `find_package(ReplayFold CONFIG REQUIRED)` (Installed Prefix)
+### Prebuilt Release Archives
 
-Install ReplayFold once to a relocatable staging prefix (Windows or Linux):
+No prebuilt binary archives are checked into Git (`dist/` is gitignored). Build cleanly from source using the commands below, or package a relocatable staging prefix via `cmake --install`.
+
+### CMake Build + Relocatable `cmake --install`
 
 ```bash
-# Windows (inside MSVC/Clang-CL dev shell) or Linux/macOS:
+cmake --preset win-msvc-release   # or win-clang-release / linux-gcc-release
+cmake --build --preset win-msvc-release
 cmake --install build/win-msvc-release --prefix /path/to/rf-prefix
 ```
 
-Consume any of the three exported namespaced targets:
-- **`ReplayFold::c_shared`** — ABI-stable C99 shared library (`replayfold_c.dll` / `libreplayfold_c.so` / `libreplayfold_c.dylib`); exports **only** the 38 `rf_*` C symbols.
+Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
+- **`ReplayFold::c_shared`** — ABI-stable C99 shared library (`replayfold_c.dll` / `libreplayfold_c.so` / `libreplayfold_c.dylib`); exports **only** the `38` `rf_*` C symbols.
 - **`ReplayFold::c_static`** — static C99 SDK (`RF_STATIC` defined automatically).
-- **`ReplayFold::core`** — ISO C++20 core library (direct access to folding, Merkle, monitors, causal reduction, and proof bundles).
+- **`ReplayFold::core`** — ISO C++20 core library (folding, Merkle, monitors, causal reduction, and proof bundles).
+
+### Multi-Platform & Package Manager Matrix
+
+| Platform / Channel | Toolchain / Manifest | Verification Status |
+| --- | --- | --- |
+| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`23/23` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `38/38` DLL exports) |
+| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`23/23` CTest on all 4 builds, `0` ASan/UBSan errors, `100k` libFuzzer runs) |
+| Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
+| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `src/replayfold_c.exp` (`38` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
+| `Conan 2` | [conanfile.py](conanfile.py) | **Starter recipe only** (unexecuted locally) |
+
+---
+
+## 4. Embedding Into Your Software (Tracing & Fault Replay)
+
+### 4.1 CMake `find_package(ReplayFold CONFIG REQUIRED)`
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
@@ -115,9 +117,9 @@ target_link_libraries(my_c_app PRIVATE ReplayFold::c_shared)
 
 Pass `-DCMAKE_PREFIX_PATH=/path/to/rf-prefix` when configuring your application. On Windows, copy `$<TARGET_FILE:ReplayFold::c_shared>` next to your executable (or onto `PATH`).
 
-### 3.2 CMake `FetchContent` Drop-In Subproject
+### 4.2 CMake `FetchContent` Drop-In Subproject
 
-`ReplayFold` guards global standard/option settings with `PROJECT_IS_TOP_LEVEL`, so it never pollutes your parent project's `CMAKE_CXX_STANDARD`, tests, examples, or install rules:
+`ReplayFold` guards global options and language standards with `PROJECT_IS_TOP_LEVEL`, so embedding it never pollutes your parent project:
 
 ```cmake
 include(FetchContent)
@@ -130,9 +132,9 @@ FetchContent_MakeAvailable(ReplayFold)
 target_link_libraries(my_app PRIVATE ReplayFold::c_static)
 ```
 
-### 3.3 Pure C99 Minimal Example (`replayfold_c.h`)
+### 4.3 Pure C99 Minimal Example (`replayfold_c.h`)
 
-Every option/descriptor struct starts with `struct_size` and `abi_version` initialized via `RF_INIT_STRUCT`. Zero C++ types or exceptions cross the ABI boundary, and `errno` / `GetLastError()` are preserved across probes.
+Every option/descriptor struct starts with `struct_size` and `abi_version` initialized via `RF_INIT_STRUCT`. Zero C++ types or exceptions cross `extern "C"`, and `errno` / `GetLastError()` are preserved across probes.
 
 ```c
 #include "replayfold/replayfold_c.h"
@@ -176,7 +178,7 @@ int main(void) {
 }
 ```
 
-### 3.4 Legacy C++11–C++23 Minimal Example (`replayfold.hpp`)
+### 4.4 Legacy C++11–C++23, No-Exceptions/No-RTTI & Compile-Out (`replayfold.hpp`)
 
 Works cleanly with `-std=c++11` through `-std=c++23`, **without exceptions or RTTI** (`-fno-exceptions -fno-rtti` on Clang/GCC, `/EHs-c- /GR-` on MSVC; note that on Windows against MSVC `14.44` STL headers, both `cl` and `clang++` enforce a C++14 STL floor via `/std:c++14` / `-std=c++14`, whereas `-std=c++11` is CI-configured on Linux/macOS). Compile with `-DREPLAYFOLD_DISABLE=1` to eliminate instrumentation probes completely (side effects wrapped in `RF_CPP_PRESERVE` / `RF_EVAL_WITH_PROBE` always execute).
 
@@ -197,7 +199,7 @@ int process_order(replayfold_sdk::Context& ctx, replayfold_sdk::Recorder& rec, i
 }
 ```
 
-### 3.5 Non-Invasive Legacy Shims (`legacy_shims.h`)
+### 4.5 Non-Invasive Legacy Shims (`legacy_shims.h`)
 
 Wrap OS time, PRNG, yield, or I/O sites one line at a time without refactoring legacy internals. When dormant or compiled out, calls fall through to host OS APIs while preserving `errno` / `GetLastError()`:
 
@@ -210,22 +212,31 @@ rf_shim_yield(ctx, 42u);                             /* Deterministic yield hook
 rf_shim_io_event(ctx, "write", fd, buf, len, rc);    /* Non-invasive I/O record hook */
 ```
 
-For link-time or compiler-assisted hooking without modifying core SDK targets, see the isolated optional adapters in [examples/legacy_interposition/](examples/legacy_interposition/) (`win_hook_table.c`, `posix_wrap_bridge.c`, and `finstrument_bridge.c`). On POSIX, define `-D_POSIX_C_SOURCE=200809L` before the first include of `legacy_shims.h`.
-
-### 3.6 Multi-Platform & Package Manager Matrix
-
-| Platform / Channel | Toolchain / Manifest | Verification Status |
-| --- | --- | --- |
-| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`23/23` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `38/38` DLL exports) |
-| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`23/23` CTest on all 4 builds, `0` ASan/UBSan errors, `100k` libFuzzer runs) |
-| Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
-| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `src/replayfold_c.exp` (`38` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
-| `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
-| `Conan 2` | [conanfile.py](conanfile.py) | **Starter recipe only** (unexecuted locally) |
+For isolated optional link-time or compiler-assisted hooking, see [examples/legacy_interposition/](examples/legacy_interposition/) (`win_hook_table.c`, `posix_wrap_bridge.c`, and `finstrument_bridge.c`). On POSIX, define `-D_POSIX_C_SOURCE=200809L` before the first include of `legacy_shims.h`.
 
 ---
 
-## 4. End-to-End Workflow: From Legacy Bug to Verified `.rfbundle` Proof
+## 5. Interactive Studio & Classic Case A/B Viewer
+
+The zero-dependency Canvas2D Studio (`web/studio/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with a 1-click sample switcher, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), a collapsible right-hand Inspector drawer (`i`), a `?` Keyboard Shortcuts & Visual Legend dialog, Dark/Light themes (`t`), and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
+
+| First-Violation & Backward Causal Cone (Dark Theme) | Sublinear Merkle Trace Diff (Light Theme) |
+| :---: | :---: |
+| ![ReplayFold Studio showing Bounded Queue violation e3 and highlighted backward causal cone e1 to e2 to e3](docs/assets/studio-causal-cone.png) | ![ReplayFold Studio light theme showing Merkle Trace Diff heatmap and side-by-side state snapshots](docs/assets/studio-diff.png) |
+
+For the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B), open [docs/index.html](docs/index.html) offline via `file://` or run:
+
+```powershell
+& $cli generate --case retry --seed 17 --events 512 --out "$dir\retry512.jsonl" --force
+& $cli reduce "$dir\retry512.jsonl" --strategy ddmin --out "$dir\retry4.jsonl" --verification-out "$dir\retry4.verif.json" --force
+& $cli compare "examples\dispatch-golden.jsonl" --out "$dir\dispatch-compare.json" --force
+```
+
+![ReplayFold offline viewer interactive walkthrough: Case B conflict, stale release, 1-minimality proof, and Case A double move](docs/assets/replayfold-demo.gif)
+
+---
+
+## 6. End-to-End Workflow: From Legacy Bug to Verified `.rfbundle` Proof
 
 1. **Instrument minimally & deploy dormant:** Embed `replayfold_c.h` / `replayfold.hpp` with `start_active = 0` (`~0.164 ns` Clang / `~1.028 ns` MSVC hot-toggle check).
 2. **Capture on trigger:** Call `rf_context_set_active(ctx, 1)` to emit an append-only `RFTB` v1 trace via lock-free per-thread SPSC ring buffers (`kDropWithMarker` ensures drops emit explicit gap records).
@@ -236,7 +247,7 @@ For link-time or compiler-assisted hooking without modifying core SDK targets, s
 
 ---
 
-## 5. Measured Performance Highlights
+## 7. Measured Performance Highlights
 
 Copied verbatim from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (raw artifacts: [m8_raw_msvc.json](docs/benchmarks/m8_raw_msvc.json), [m8_raw_clang.json](docs/benchmarks/m8_raw_clang.json)). Measured on Windows 11 `x64`, 13th Gen Intel(R) Core(TM) i7-13650HX (`20` logical CPUs), MSVC `19.44` (`/O2 /Ob2 /DNDEBUG`) and Clang `21.1.8` (`-O3 -DNDEBUG`), Git SHA `0e9cb55` (`dirty=false`).
 
@@ -260,7 +271,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / m
 
 ---
 
-## 6. Formal Guarantees & Explicit Non-Guarantees
+## 8. Formal Guarantees & Explicit Non-Guarantees
 
 | ReplayFold **Guarantees** | ReplayFold **Does NOT Guarantee** |
 | --- | --- |
@@ -273,7 +284,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / m
 
 ---
 
-## 7. Documentation Index
+## 9. Documentation Index
 
 | Guide | Purpose |
 | --- | --- |
@@ -289,4 +300,4 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / m
 | [docs/STATUS.md](docs/STATUS.md) | Persistent milestone ledger, commit log, and unverified external targets |
 | [examples/legacy_integration/](examples/legacy_integration/) | End-to-end legacy C99 + C++11 no-exc/no-RTTI testbed with fault capture, replay & `.rfbundle` |
 | [docs/DESIGN.md](docs/DESIGN.md) · [docs/TRACE.md](docs/TRACE.md) · [docs/LIMITATIONS.md](docs/LIMITATIONS.md) · [docs/RESEARCH.md](docs/RESEARCH.md) | Discrete-event Case A/B contracts, JSONL v1 format, limits, and literature survey |
-| [LICENSE](LICENSE) · [AI_USAGE.md](AI_USAGE.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) | MIT license, AI transparency, security & contribution policies |
+| [LICENSE](LICENSE) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md) · [AI_USAGE.md](AI_USAGE.md) | License, changelog, contributor guide, CoC, security reporting & AI transparency |
