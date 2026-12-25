@@ -1,10 +1,39 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-24 (Milestone 8: Adversarial Fuzzing, Concurrency Chaos Stress & Statistically Rigorous Benchmarks)
+Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local Verified)
 
 ## Current State
 
-- Branch: `main` (`origin/main` at `7bde0a9`; Milestone 4 `b2a3894..d3619ff`, Milestone 5 `78c0216..cb527e9`, Milestone 6 `5970fe4..6d89a1d`, Milestone 7 `aa0f3cf..7b39323`, Milestone 8 `d19882c..ac5c245` and this status update local pending user push)
+- **Release status: Release-Candidate Ready (Local Verified)** — branch `main` (`origin/main` at `7bde0a9`; Milestones 4–9 `b2a3894..635cd13` and this status update local pending user push; no release tags created).
+- Milestone 9 additions (`625f7d6`..`635cd13`):
+  - **AB-BA deadlock fix (`625f7d6`, `src/recorder.cpp`):** Caught during Milestone 9 `win-msvc-debug` verification (`test_concurrency_chaos` hung >3m50s). Released `flush_mutex` before calling `ForceSignalWake(*impl_->wake)` in `Recorder::Flush()`, breaking the lock-order cycle with `ConsumerLoop()` (`wake->mutex -> flush_mutex`). Verified acyclic global DAG (`stop_mutex < wake->mutex < reg_mutex < stats_mutex` and `wake->mutex < flush_mutex`) and zero hangs across `10/10` chaos repeats on both `win-msvc-debug` and `win-clang-asan-rel`. Note: raw `docs/BENCHMARKS.md` numbers were measured at `7b39323` (`dirty=true`) before this `Flush()` fix (`Record()` hot path unchanged).
+  - **Build/CI/test hygiene (`c912cb4`, `CMakeLists.txt`, `.github/workflows/ci.yml`, `tests/fuzz/fuzz_targets.cpp`, `tests/test_harness.hpp`):** Preserved declared `cmake_minimum_required(VERSION 3.24)` (`$<BUILD_INTERFACE:replayfold_warnings>`), guarded `.pc` trailing-slash stripping to preserve `/` and `C:/` roots + `NEWLINE_STYLE LF`, added `|| exit /b 1` on `ci.yml` `vcvars64.bat`, added `mon == nullptr` guard & `out.close()` before removing failed temp files in `fuzz_targets.cpp`, and made `ScopedTempDir` counter `std::atomic<std::uint64_t>`.
+  - **README overhaul (`81fdf49`, `README.md`):** Developer-first overview, 5-minute CLI + Studio quickstart, prominent embedding guide (`find_package(ReplayFold)` targets, `FetchContent`, pure C99 snippet, C++11–23 no-exc/no-RTTI + `REPLAYFOLD_DISABLE=1` snippet disclosing the Windows MSVC `14.44` C++14 STL floor, `legacy_shims.h`, multi-platform/package-manager matrix), bug-to-`.rfbundle` flow, verbatim Milestone 8 benchmark highlights (`50/50` values verified), formal guarantees vs. non-guarantees, and full docs index.
+  - **Technical docs suite (`635cd13`):** Added [LEGACY_INTEGRATION_GUIDE.md](LEGACY_INTEGRATION_GUIDE.md), [FORMAL_MODEL.md](FORMAL_MODEL.md), [ENGINEERING_PROCESS.md](ENGINEERING_PROCESS.md), and [VERIFICATION_MATRIX.md](VERIFICATION_MATRIX.md) (complete specification traceability matrix with honest local vs. CI-only / starter / stale-artifact labeling).
+- Milestone 9 final verification (exact observed results on final audited bytes):
+  | Gate | Result |
+  | --- | --- |
+  | `win-msvc-release` preset | **`23/23`** (`18.63s`, `0` warnings) |
+  | `win-msvc-debug` preset | **`23/23`** (`0` warnings) + `test_concurrency_chaos` **`10/10`** (`~8s`/run, `0` hangs) |
+  | `win-clang-release` preset | **`23/23`** (`0` warnings) |
+  | `win-clang-debug` preset | **`23/23`** (`0` warnings) |
+  | `win-clang-asan-rel` (local config) | **`23/23`** (`0` errors) + `test_concurrency_chaos` **`10/10`** (`0` hangs) |
+  | `win-clang-ubsan-mt` (local config) | **`23/23`** (`0` UB errors; 5 benign `LNK4217` in `clang_rt.ubsan_standalone`) |
+  | Installed `cmake --install` + `consumer_cmake` / `FetchContent` | MSVC & Clang: **`4/4`** + **`1/1`** each; `0` build-tree leaks; `.pc` LF-only (`CR=0`, `249`/`293 B`, no trailing `/`) |
+  | DLL symbol hygiene (`llvm-readobj --coff-exports`) | **`38/38`** `rf_*` exports on both MSVC & Clang DLLs (`0` leaked C++ symbols) |
+  | README snippets (C99, shims, C++14 no-exc/no-RTTI, `REPLAYFOLD_DISABLE=1`) | Clang & MSVC: **`0` warnings, `0` errors** (MSVC `14.44` STL C++14 floor disclosed) |
+  | README CLI quickstart (13 cmds incl. `generate_studio_samples.py`, `report.py --check-drift`) | All expected exit codes (`check-cpg` `1` violated, `compare` `10` reproduced, others `0`) |
+  | Python oracle & bridge suite (`REPLAYFOLD_BIN=build/win-msvc-release/replayfold.exe`) | **`62/62`** (`21.535s`) |
+  | Studio JS checks (`node --check` + `node --test tests/test_studio_core.mjs`) | **`6/6`** (`111.5644ms`) |
+  | Formatting & markdown link checks | `clang-format --dry-run --Werror` exit `0`; `55/55` links resolved (`0` broken) |
+  | Repo hygiene | `ReplayFold-Production-Prompt.md` untracked & absent from Git history; `.agents/` untouched; MIT `LICENSE`; no push/tags |
+  | Final read-only `verification-engineer` Release Audit | **`Verdict: GO`** (`0` Critical, `0` High, `0` Medium; `1` comment-only Low nit on `src/recorder.cpp:710-712`) |
+- Intentionally deferred non-blocking Low notes:
+  - `src/recorder.cpp:710-712`: lock-DAG comment omits the valid acyclic edge `stop_mutex -> wake->mutex` (`Stop:1239` -> `ForceSignalWake:1254`).
+  - `tests/test_harness.hpp:139-142`: `ScopedTempDir` uses atomic counter + steady-clock timestamp without PID.
+  - `ReplayFoldTargets.cmake`: CMake `4.0.1` emits two harmless empty `\$<LINK_ONLY:>` placeholders for `PRIVATE` static-lib `$<BUILD_INTERFACE:replayfold_warnings>`.
+  - `dist/replayfold-0.1.0-rc-windows-x64.zip` is from `a98ff3b` (pre-Phase-2/Causal/Folding/SDK/Studio); rebuild before public release.
+  - Prior non-blocking Low notes from Milestones 4–8 (listed below) remain deferred as documented.
 - Milestone 8 additions (`d19882c`..`ac5c245`):
   - Adversarial fuzzing & regression corpus (`tests/fuzz/{fuzz_targets.hpp,fuzz_targets.cpp,fuzz_cpg.cpp,fuzz_rftf.cpp,fuzz_rfbundle.cpp,fuzz_monitor.cpp,fuzz_c_sdk.cpp}`, `tests/test_fuzz_corpus.cpp`, `tests/fuzz_corpus/{cpg,rftf,rfbundle,monitor,c_sdk}/`, `.gitattributes`): 5 `LLVMFuzzerTestOneInput`-compatible targets covering raw `RFTB` v1/clocks/cuts, folded `RFTF` v1/`ChunkStore`/Merkle/`Diff`, `.rfbundle` v1, monitor JSON spec/evaluator (enforcing gap-honesty contract & canonical round-trip hash), and C99 ABI boundary (adversarial `struct_size`/`abi_version`, tiny buffers, wrapper-level `rf_allocator_t` failure injection + leak check, PID-scoped `data + 16` file-mode probing); portable seeded mutation runner wired into CTest (`test_fuzz_corpus`) replaying **`558`** checked-in corpus inputs (`67` `cpg`, `47` `rftf`, `35` `rfbundle`, `214` `monitor`, `195` `c_sdk` incl. full untruncated `RFTB`/`RFBD` payloads) + `2,500` deterministic smoke mutations; `tests/fuzz_corpus/** binary` in `.gitattributes` preserves exact bytes
   - Concurrency chaos & determinism stress (`tests/test_concurrency_chaos.cpp`, `tests/CMakeLists.txt`): thread spawn/join churn (`6` waves × `10` producers, tiny `ring_capacity=8`, `kDropWithMarker`/`kFlushAsync`), concurrent runtime hot-toggle flipping (`rf_context_set_active` / `rf_global_set_active`) + mid-stream `Flush`, `kBlock + Stop()` shutdown race, worker-thread atomic error counters (zero `CHECK()` calls on worker threads), full `VerifyRftbStreamConservation` verification (`non_gap + gap_events == delivered_events`, `gap_events == delivered_gap_events`, `dropped_sum == dropped_events`, `non_gap + dropped_events == produced`), and **`1,600` randomized determinism seeds** (`500` Case A + `500` Case B asserting `fixed_verdict == kClean`, non-zero reproduced/divergence counts, repeat parity + `600` bounded-queue monitor seeds covering clean/bug/gap/`bug + gap` precedence, exact violating IDs, `saw_gap`, and `causal_order_valid`)
@@ -153,6 +182,11 @@ Last updated: 2026-12-24 (Milestone 8: Adversarial Fuzzing, Concurrency Chaos St
 - `d19882c` — `test(fuzz): add 5 libFuzzer targets, mutation runner, and corpus`
 - `11ca06b` — `test(chaos): add concurrency chaos and 1600-seed determinism suite`
 - `ac5c245` — `perf(bench): add controlled M8 Release benchmarks and raw results`
+- `caa2465` — `docs(status): record verified Milestone 8 fuzzing, chaos, and benchmarks`
+- `625f7d6` — `fix(recorder): break AB-BA deadlock between Flush and ConsumerLoop`
+- `c912cb4` — `chore(build): normalize pc files, preserve CMake 3.24, and fix nits`
+- `81fdf49` — `docs(readme): overhaul README with embedding guide and M8 metrics`
+- `635cd13` — `docs(release): add legacy guide, formal model, process, and matrix`
 
 ## Milestone Checklist
 
@@ -171,6 +205,7 @@ Last updated: 2026-12-24 (Milestone 8: Adversarial Fuzzing, Concurrency Chaos St
 - [x] **Milestone 6 (Portability & Packaging). PAL boundary, relocatable CMake install, ecosystem manifests, out-of-tree consumers, `FetchContent` & cross-platform golden equivalence** (`verification-engineer` final **`GO`**: `0` Critical, `0` High, `0` Medium; `21/21` CTest across all 6 presets + `4/4` consumer & `1/1` `FetchContent` on MSVC & Clang + `59/59` Python + 4-build golden parity + `38/38` export parity with `src/replayfold_c.exp`)
 - [x] **Milestone 7 (Interactive Studio). Bounded C++ query CLI, hardened `127.0.0.1` HTTP bridge, zero-dep Canvas2D DAG/timeline/diff/bundle UI & live Chrome CDP verification** (`verification-engineer` final **`GO`**: `0` Critical, `0` High, `0` Medium; `21/21` CTest across all 6 presets + `62/62` Python + `6/6` JS unit + `131,072`-event Chrome CDP `163–183` DOM nodes / `1.3–1.7 ms` render / `console_errors: []`)
 - [x] **Milestone 8 (Fuzzing, Chaos & Benchmarks). 5 libFuzzer targets + `558`-input corpus, concurrency chaos & `1,600`-seed determinism suite, controlled MSVC/Clang Release benchmarks (`docs/BENCHMARKS.md`)** (`verification-engineer` final **`GO`**: `0` Critical, `0` High, `0` Medium; `23/23` CTest across all 6 presets + `62/62` Python + `6/6` JS unit + `400k` ASan/UBSan mutations + `100k` Clang libFuzzer runs + `558/558` benchmark table fields verified verbatim)
+- [x] **Milestone 9 (Final RC Polish & Release Audit). Production `README.md`, 4 release docs (`LEGACY_INTEGRATION_GUIDE`, `FORMAL_MODEL`, `ENGINEERING_PROCESS`, `VERIFICATION_MATRIX`), `src/recorder.cpp` AB-BA deadlock fix, packaging hygiene & clean end-to-end verification** (`verification-engineer` final **`GO`**: `0` Critical, `0` High, `0` Medium; `23/23` across all 6 local configs + `10/10` chaos repeats on `win-msvc-debug` & `win-clang-asan-rel` + `62/62` Python + `6/6` JS + `4/4` consumer & `1/1` `FetchContent` on MSVC & Clang + `38/38` `rf_*` exports + `55/55` links)
 
 ## Agent Invocations (All 8 Registered Roles Exercised)
 
