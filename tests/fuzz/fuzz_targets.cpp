@@ -266,7 +266,14 @@ bool WriteTempBytes(const std::filesystem::path& p, std::span<const std::uint8_t
               static_cast<std::streamsize>(bytes.size()));
   }
   out.flush();
-  return static_cast<bool>(out);
+  const bool ok = static_cast<bool>(out);
+  out.close();
+  if (!ok) {
+    std::error_code ec;
+    std::filesystem::remove(p, ec);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -636,7 +643,10 @@ int RunFuzzCSdk(const std::uint8_t* data, std::size_t size) {
       if (mst != RF_OK && mon != nullptr) {
         RF_FUZZ_FAIL("rf_monitor_create_from_json failed but mon non-null");
       }
-      if (mst == RF_OK && mon != nullptr) {
+      if (mst == RF_OK && mon == nullptr) {
+        RF_FUZZ_FAIL("rf_monitor_create_from_json OK but mon null");
+      }
+      if (mst == RF_OK) {
         rf_event_desc_t desc;
         RF_INIT_STRUCT(&desc, rf_event_desc_t);
         desc.kind = RF_EVENT_OP;

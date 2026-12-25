@@ -245,6 +245,7 @@ if(REPLAYFOLD_ENABLE_INSTALL)
       "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/pkgconfig"
       "${CMAKE_INSTALL_PREFIX}"
     )
+    string(REGEX REPLACE "/+$" "" REPLAYFOLD_PC_PREFIX_REL "${REPLAYFOLD_PC_PREFIX_REL}")
     if(REPLAYFOLD_PC_PREFIX_REL STREQUAL "")
       set(REPLAYFOLD_PC_PREFIX "\${pcfiledir}")
     else()
@@ -257,6 +258,12 @@ if(REPLAYFOLD_ENABLE_INSTALL)
   else()
     set(REPLAYFOLD_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
   endif()
+  foreach(_rf_pc_var REPLAYFOLD_PC_PREFIX REPLAYFOLD_PC_LIBDIR REPLAYFOLD_PC_INCLUDEDIR)
+    if(NOT "${${_rf_pc_var}}" MATCHES "^(/+|[A-Za-z]:/+)$")
+      string(REGEX REPLACE "/+$" "" ${_rf_pc_var} "${${_rf_pc_var}}")
+    endif()
+  endforeach()
+  unset(_rf_pc_var)
   if(WIN32)
     set(REPLAYFOLD_PC_LIBS_PRIVATE_LINE "")
   else()
@@ -266,11 +273,13 @@ if(REPLAYFOLD_ENABLE_INSTALL)
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold-c.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/replayfold-c.pc"
     @ONLY
+    NEWLINE_STYLE LF
   )
   configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/replayfold.pc"
     @ONLY
+    NEWLINE_STYLE LF
   )
   install(
     FILES

@@ -118,7 +118,7 @@ jobs:
       - name: Configure MSVC environment and test (Debug & Release)
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           cmake --preset win-msvc-debug || exit /b 1
           cmake --build --preset win-msvc-debug || exit /b 1
           ctest --preset win-msvc-debug || exit /b 1

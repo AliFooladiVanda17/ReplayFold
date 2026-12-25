@@ -3,6 +3,7 @@
 #include "replayfold/trace.hpp"
 #include "replayfold/types.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -135,10 +136,10 @@ class ScopedTempDir {
 public:
   explicit ScopedTempDir(std::string_view prefix) {
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-    static std::uint64_t counter = 0;
-    ++counter;
+    static std::atomic<std::uint64_t> counter{0ULL};
+    const std::uint64_t id = counter.fetch_add(1ULL, std::memory_order_relaxed) + 1ULL;
     path_ = std::filesystem::temp_directory_path() /
-            (std::string(prefix) + "-" + std::to_string(now) + "-" + std::to_string(counter));
+            (std::string(prefix) + "-" + std::to_string(now) + "-" + std::to_string(id));
     std::error_code ec;
     std::filesystem::create_directories(path_, ec);
   }
