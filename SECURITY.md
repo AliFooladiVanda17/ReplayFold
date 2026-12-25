@@ -4,7 +4,11 @@ ReplayFold is a local, offline developer tool operating solely on synthetic disc
 
 ## Reporting a Vulnerability
 
-**No public security contact email has been designated yet.** Before any public release, the repository owner must publish a real monitored contact or enable GitHub Private Vulnerability Reporting. Do not submit exploit details against unconfigured addresses.
+Please report suspected vulnerabilities privately via **GitHub Private Vulnerability Reporting**:
+
+- [https://github.com/AliFooladiVanda17/ReplayFold/security/advisories/new](https://github.com/AliFooladiVanda17/ReplayFold/security/advisories/new)
+
+Do not open public GitHub issues with exploit details. If Private Vulnerability Reporting is not yet enabled on the repository fork/host, enable it under **Settings → Code security and analysis → Private vulnerability reporting** before public release.
 
 ## Threat Model & Built-in Defenses
 

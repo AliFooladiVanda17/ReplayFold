@@ -707,6 +707,7 @@ struct Recorder::Impl {
   std::atomic<std::uint64_t> chunks_written_atomic{0ULL};
 
   // Lock ordering (strict DAG):
+  //   stop_mutex -> wake->mutex
   //   stop_mutex -> reg_mutex -> stats_mutex
   //   wake->mutex -> reg_mutex -> stats_mutex
   //   wake->mutex -> flush_mutex

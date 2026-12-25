@@ -17,6 +17,12 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace replayfold::test {
 
 inline int g_checks_passed = 0;
@@ -136,10 +142,16 @@ class ScopedTempDir {
 public:
   explicit ScopedTempDir(std::string_view prefix) {
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+    const auto pid = static_cast<std::uint64_t>(_getpid());
+#else
+    const auto pid = static_cast<std::uint64_t>(getpid());
+#endif
     static std::atomic<std::uint64_t> counter{0ULL};
     const std::uint64_t id = counter.fetch_add(1ULL, std::memory_order_relaxed) + 1ULL;
     path_ = std::filesystem::temp_directory_path() /
-            (std::string(prefix) + "-" + std::to_string(now) + "-" + std::to_string(id));
+            (std::string(prefix) + "-" + std::to_string(pid) + "-" + std::to_string(now) + "-" +
+             std::to_string(id));
     std::error_code ec;
     std::filesystem::create_directories(path_, ec);
   }
