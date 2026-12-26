@@ -1,0 +1,31 @@
+{
+  "spec_version": 1,
+  "spec_id": "distributed_exchange_risk_v1",
+  "description": "Synthetic exchange position and fill conservation invariants",
+  "rules": [
+    {
+      "id": "non_negative_position",
+      "kind": "state_invariant",
+      "description": "Remaining allowed position budget must stay >= 0",
+      "expr": {
+        "op": "ge",
+        "args": [
+          {"op": "field", "scope": "state", "key": "position"},
+          {"op": "int", "value": 0}
+        ]
+      }
+    },
+    {
+      "id": "no_overfill",
+      "kind": "state_invariant",
+      "description": "Total filled quantity must never exceed ordered allocation",
+      "expr": {
+        "op": "le",
+        "args": [
+          {"op": "field", "scope": "state", "key": "filled_qty"},
+          {"op": "field", "scope": "state", "key": "ordered_qty"}
+        ]
+      }
+    }
+  ]
+}
