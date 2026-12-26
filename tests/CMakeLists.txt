@@ -172,3 +172,8 @@ target_link_libraries(
     Threads::Threads
 )
 add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
+
+# --- Milestone 12: Distributed Context, SHM Ring, Stitcher & Isolated Replay ---
+
+replayfold_add_test_executable(test_distributed test_distributed.cpp)
+target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)

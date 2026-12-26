@@ -3,7 +3,7 @@
 
 /**
  * @file replayfold_c.h
- * @brief ReplayFold ABI-Stable C99 Embeddable SDK (v1.0).
+ * @brief ReplayFold ABI-Stable C99 Embeddable SDK (v1.1).
  *
  * Strict ISO C99 public interface with zero C++ types, zero STL exposure, and
  * zero exceptions crossing the extern "C" boundary. Every option/descriptor
@@ -36,7 +36,7 @@ extern "C" {
 /* --- ABI Version & Export Macros --- */
 
 #define RF_ABI_VERSION_MAJOR 1u
-#define RF_ABI_VERSION_MINOR 0u
+#define RF_ABI_VERSION_MINOR 1u
 #define RF_ABI_VERSION (((uint32_t)RF_ABI_VERSION_MAJOR << 16u) | (uint32_t)RF_ABI_VERSION_MINOR)
 
 #if defined(_WIN32) || defined(__CYGWIN__)
@@ -103,8 +103,23 @@ enum {
   RF_EVENT_CHECKPOINT = 6u,
   RF_EVENT_DISCONTINUITY_GAP = 7u,
   RF_EVENT_THREAD_EXIT = 8u,
-  RF_EVENT_METADATA = 9u
+  RF_EVENT_METADATA = 9u,
+  RF_EVENT_SEND = 10u,
+  RF_EVENT_RECV = 11u
 };
+
+/* --- Distributed Trace Context & Shared-Memory Constants (v1.1) --- */
+
+#define RF_WIRE_HEADER_BYTES 32u
+#define RF_TRACEPARENT_LEN 55u
+
+enum {
+  RF_TRACE_CTX_FLAG_SAMPLED = 0x01u,
+  RF_TRACE_CTX_FLAG_HAS_HLC = 0x02u,
+  RF_TRACE_CTX_FLAG_RETRANSMIT = 0x04u
+};
+
+enum { RF_SHM_FLAG_MPSC = 0x01u };
 
 enum {
   RF_BACKPRESSURE_BLOCK = 0u,
@@ -124,6 +139,7 @@ typedef struct rf_context rf_context_t;
 typedef struct rf_recorder rf_recorder_t;
 typedef struct rf_monitor rf_monitor_t;
 typedef struct rf_replay rf_replay_t;
+typedef struct rf_shm_ring rf_shm_ring_t;
 
 /* --- Custom Allocator Hook --- */
 
@@ -307,6 +323,52 @@ typedef struct rf_bundle_summary_s {
   char first_violating_rule_id[128];
 } rf_bundle_summary_t;
 
+/* --- Distributed Context & SHM Ring Descriptors (v1.1) --- */
+
+/**
+ * @brief Distributed causal propagation context (v1.1).
+ *
+ * `encode_wire32` requires `trace_id_hi == 0` and `origin_node_id <= UINT32_MAX`
+ * so the 32-byte header carries magic, version, flags, CRC16, trace ID, node ID,
+ * event ID, and 64-bit packed HLC (52-bit us | 12-bit logical) with zero silent
+ * truncation. Use `rf_trace_ctx_format_w3c` / `parse_w3c` for full 128-bit IDs.
+ */
+typedef struct rf_trace_ctx_s {
+  uint32_t struct_size;
+  uint32_t abi_version;
+  uint64_t trace_id_hi;
+  uint64_t trace_id_lo;
+  uint64_t origin_node_id;
+  uint64_t origin_event_id;
+  uint64_t hlc_ns;
+  uint16_t hlc_logical;
+  uint16_t reserved0;
+  uint32_t flags;
+} rf_trace_ctx_t;
+
+typedef struct rf_shm_config_s {
+  uint32_t struct_size;
+  uint32_t abi_version;
+  uint32_t slot_count;         /* Power of 2 in [16, 65536]; 0 = default (4096) */
+  uint32_t slot_payload_bytes; /* In [64, 4096]; 0 = default (512) */
+  uint64_t node_id;            /* 0 = default (1) */
+  uint32_t flags;              /* 0 = SPSC, RF_SHM_FLAG_MPSC = MPSC */
+  uint32_t reserved0;
+  char service_name[64];
+} rf_shm_config_t;
+
+typedef struct rf_shm_stats_s {
+  uint32_t struct_size;
+  uint32_t abi_version;
+  uint64_t published;
+  uint64_t consumed;
+  uint64_t dropped_full;
+  uint64_t dropped_oversize;
+  uint64_t torn_skipped;
+  uint32_t producer_alive;
+  uint32_t producer_state;
+} rf_shm_stats_t;
+
 /* --- Version & Error Introspection --- */
 
 /** @brief Returns the packed ABI version `(major << 16) | minor`. Signal-safe. */
@@ -432,6 +494,60 @@ RF_API rf_status_t RF_CALL rf_bundle_create_file(rf_context_t* ctx,
 RF_API rf_status_t RF_CALL rf_bundle_verify_file(rf_context_t* ctx,
                                                  const rf_bundle_verify_options_t* opts,
                                                  rf_bundle_summary_t* out_summary);
+
+/* --- Distributed Causal Context & Wire Codecs (v1.1) --- */
+
+/** @brief Initializes `out_ctx` with `struct_size`, `abi_version`, and caller fields. */
+RF_API rf_status_t RF_CALL rf_trace_ctx_init(rf_trace_ctx_t* out_ctx, uint64_t trace_id_hi,
+                                             uint64_t trace_id_lo, uint64_t origin_node_id,
+                                             uint64_t origin_event_id, uint64_t hlc_ns,
+                                             uint16_t hlc_logical, uint32_t flags);
+/** @brief Encodes `ctx` into a 32-byte checksummed little-endian header (zero alloc). */
+RF_API rf_status_t RF_CALL rf_trace_ctx_encode_wire32(const rf_trace_ctx_t* ctx,
+                                                      uint8_t out_buf[RF_WIRE_HEADER_BYTES]);
+/** @brief Decodes and verifies a 32-byte wire header into `out_ctx` (zero alloc, zero UB). */
+RF_API rf_status_t RF_CALL rf_trace_ctx_decode_wire32(const uint8_t in_buf[RF_WIRE_HEADER_BYTES],
+                                                      rf_trace_ctx_t* out_ctx);
+/** @brief Formats W3C `traceparent` (56B min) and optional `tracestate` (57B min). */
+RF_API rf_status_t RF_CALL rf_trace_ctx_format_w3c(const rf_trace_ctx_t* ctx, char* tp_buf,
+                                                   size_t tp_cap, size_t* tp_len, char* ts_buf,
+                                                   size_t ts_cap, size_t* ts_len);
+/** @brief Strictly parses W3C `traceparent` and optional `tracestate` (`rf=v1.*`). */
+RF_API rf_status_t RF_CALL rf_trace_ctx_parse_w3c(const char* traceparent, size_t tp_len,
+                                                  const char* tracestate, size_t ts_len,
+                                                  rf_trace_ctx_t* out_ctx);
+
+/** @brief Records an async `RF_EVENT_SEND` and populates `out_msg_ctx` for wire propagation. */
+RF_API rf_status_t RF_CALL rf_recorder_record_send(rf_recorder_t* rec, const char* op_utf8,
+                                                   uint64_t node_id,
+                                                   const rf_trace_ctx_t* parent_ctx,
+                                                   const uint8_t* payload, size_t payload_len,
+                                                   rf_trace_ctx_t* out_msg_ctx,
+                                                   uint64_t* out_event_id);
+/** @brief Records an async `RF_EVENT_RECV` linked to the sender's `rx_ctx`. */
+RF_API rf_status_t RF_CALL rf_recorder_record_recv(rf_recorder_t* rec, const char* op_utf8,
+                                                   const rf_trace_ctx_t* rx_ctx,
+                                                   const uint8_t* payload, size_t payload_len,
+                                                   uint64_t* out_event_id);
+
+/* --- Zero-Stall Local Shared-Memory Ring (v1.1) --- */
+
+/** @brief Creates a named local SHM ring (`[A-Za-z0-9._-]{1,64}`); `ctx` must outlive handle. */
+RF_API rf_status_t RF_CALL rf_shm_create(rf_context_t* ctx, const char* name_utf8,
+                                         const rf_shm_config_t* cfg, rf_shm_ring_t** out_ring);
+/** @brief Opens an existing named local SHM ring and validates header CRC32C. */
+RF_API rf_status_t RF_CALL rf_shm_open(rf_context_t* ctx, const char* name_utf8,
+                                       rf_shm_ring_t** out_ring);
+/** @brief Unmaps and frees `ring` (no-op if NULL). */
+RF_API void RF_CALL rf_shm_close(rf_shm_ring_t* ring);
+/** @brief Zero-disk, zero-mutex, zero-alloc hot-path publish to shared RAM. */
+RF_API rf_status_t RF_CALL rf_shm_publish(rf_shm_ring_t* ring, const rf_event_desc_t* desc,
+                                          const rf_trace_ctx_t* trace_ctx, uint64_t* out_event_id);
+/** @brief Marks graceful producer exit so `replayfold-agent` emits clean EOF instead of crash gap.
+ */
+RF_API rf_status_t RF_CALL rf_shm_mark_producer_exit(rf_shm_ring_t* ring);
+/** @brief Reads wait-free SHM ring counters and producer liveness into `out_stats`. */
+RF_API rf_status_t RF_CALL rf_shm_get_stats(const rf_shm_ring_t* ring, rf_shm_stats_t* out_stats);
 
 /* --- 1-Line Legacy C99 Probes & Compile-Out Mode --- */
 

@@ -2,14 +2,17 @@
 #include "pal.hpp"
 
 #include "replayfold/cpg_format.hpp"
+#include "replayfold/distributed.hpp"
 #include "replayfold/fold.hpp"
 #include "replayfold/merkle.hpp"
 #include "replayfold/monitor.hpp"
 #include "replayfold/proof_bundle.hpp"
 #include "replayfold/recorder.hpp"
+#include "replayfold/shm_ring.hpp"
 #include "replayfold/types.hpp"
 #include "safe_io.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
@@ -45,6 +48,8 @@ static_assert(RF_EVENT_DISCONTINUITY_GAP ==
 static_assert(RF_EVENT_THREAD_EXIT ==
               static_cast<std::uint32_t>(replayfold::CpgEventKind::kThreadExit));
 static_assert(RF_EVENT_METADATA == static_cast<std::uint32_t>(replayfold::CpgEventKind::kMetadata));
+static_assert(RF_EVENT_SEND == static_cast<std::uint32_t>(replayfold::CpgEventKind::kSend));
+static_assert(RF_EVENT_RECV == static_cast<std::uint32_t>(replayfold::CpgEventKind::kRecv));
 
 static_assert(RF_BACKPRESSURE_BLOCK ==
               static_cast<std::uint32_t>(replayfold::BackpressurePolicy::kBlock));
@@ -81,16 +86,16 @@ std::atomic<std::uint32_t>& GlobalActiveFlag() noexcept {
 using ErrnoGuard = replayfold::pal::ErrnoGleGuard;
 
 bool IsValidAbiStruct(std::uint32_t struct_size, std::uint32_t abi_version,
-                      std::size_t expected_size) noexcept {
+                      std::size_t expected_size, std::uint32_t min_minor = 0U) noexcept {
   const std::uint32_t major = abi_version >> 16U;
   const std::uint32_t minor = abi_version & 0xFFFFU;
-  if (major != RF_ABI_VERSION_MAJOR) {
+  if (major != RF_ABI_VERSION_MAJOR || minor < min_minor) {
     return false;
   }
   if (struct_size < expected_size) {
     return false;
   }
-  if (minor == RF_ABI_VERSION_MINOR && struct_size != expected_size) {
+  if (minor <= RF_ABI_VERSION_MINOR && struct_size != expected_size) {
     return false;
   }
   return true;
@@ -102,7 +107,20 @@ bool CheckStructHeader(const T* ptr, rf_status_t& out_err) noexcept {
     out_err = RF_ERR_INVALID_ARG;
     return false;
   }
-  if (!IsValidAbiStruct(ptr->struct_size, ptr->abi_version, sizeof(T))) {
+  if (!IsValidAbiStruct(ptr->struct_size, ptr->abi_version, sizeof(T), 0U)) {
+    out_err = RF_ERR_ABI_MISMATCH;
+    return false;
+  }
+  return true;
+}
+
+template <typename T>
+bool CheckV11StructHeader(const T* ptr, rf_status_t& out_err) noexcept {
+  if (ptr == nullptr) {
+    out_err = RF_ERR_INVALID_ARG;
+    return false;
+  }
+  if (!IsValidAbiStruct(ptr->struct_size, ptr->abi_version, sizeof(T), 1U)) {
     out_err = RF_ERR_ABI_MISMATCH;
     return false;
   }
@@ -331,7 +349,7 @@ bool ValidateEventDesc(const rf_event_desc_t* desc, rf_status_t& err) noexcept {
     err = RF_ERR_INVALID_ARG;
     return false;
   }
-  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_METADATA)) {
+  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_RECV)) {
     err = RF_ERR_INVALID_ARG;
     return false;
   }
@@ -483,6 +501,14 @@ struct rf_recorder {
   rf_allocator_t alloc{};
   rf_context_t* ctx = nullptr;
   std::unique_ptr<replayfold::Recorder> inner;
+  std::mutex trace_ctx_mu;
+  std::vector<replayfold::CpgTraceContextEntry> trace_contexts;
+};
+
+struct rf_shm_ring {
+  rf_allocator_t alloc{};
+  rf_context_t* ctx = nullptr;
+  std::unique_ptr<replayfold::ShmRing> inner;
 };
 
 struct rf_monitor {
@@ -857,9 +883,44 @@ RF_API rf_status_t RF_CALL rf_recorder_close(rf_recorder_t* rec) {
   const rf_allocator_t alloc = rec->alloc;
   try {
     if (rec->inner != nullptr) {
+      std::vector<replayfold::CpgTraceContextEntry> ctx_entries;
+      {
+        std::lock_guard<std::mutex> lk(rec->trace_ctx_mu);
+        ctx_entries = std::move(rec->trace_contexts);
+        rec->trace_contexts.clear();
+      }
+      if (!ctx_entries.empty()) {
+        constexpr std::size_t kMaxTraceCtxChunkEntries = 200000U;
+        for (std::size_t off = 0U; off < ctx_entries.size(); off += kMaxTraceCtxChunkEntries) {
+          const std::size_t cnt =
+              std::min<std::size_t>(kMaxTraceCtxChunkEntries, ctx_entries.size() - off);
+          replayfold::Diagnostic tc_diag;
+          std::vector<std::uint8_t> tc_bytes;
+          const replayfold::Verdict enc_v = replayfold::EncodeTraceContextTable(
+              std::span<const replayfold::CpgTraceContextEntry>(ctx_entries.data() + off, cnt),
+              tc_bytes, tc_diag);
+          if (enc_v != replayfold::Verdict::kClean) {
+            if (rec->ctx != nullptr) {
+              rec->ctx->SetError(tc_diag.message);
+            }
+            status = VerdictToRfStatus(enc_v);
+            break;
+          }
+          const replayfold::Verdict q_v = rec->inner->QueueOptionalChunk(
+              static_cast<std::uint16_t>(replayfold::CpgChunkType::kTraceContextTable),
+              static_cast<std::uint32_t>(cnt), std::move(tc_bytes), tc_diag);
+          if (q_v != replayfold::Verdict::kClean) {
+            if (rec->ctx != nullptr) {
+              rec->ctx->SetError(tc_diag.message);
+            }
+            status = VerdictToRfStatus(q_v);
+            break;
+          }
+        }
+      }
       replayfold::Diagnostic diag;
       const replayfold::Verdict v = rec->inner->Stop(diag);
-      if (v != replayfold::Verdict::kClean) {
+      if (v != replayfold::Verdict::kClean && status == RF_OK) {
         if (rec->ctx != nullptr) {
           rec->ctx->SetError(diag.message);
         }
@@ -1468,6 +1529,437 @@ RF_API rf_status_t RF_CALL rf_bundle_verify_file(rf_context_t* ctx,
   } catch (...) {
     return RF_ERR_INTERNAL;
   }
+}
+
+/* --- v1.1 Distributed Causal Context & Shared-Memory Ring --- */
+
+RF_API rf_status_t RF_CALL rf_trace_ctx_init(rf_trace_ctx_t* out_ctx, uint64_t trace_id_hi,
+                                             uint64_t trace_id_lo, uint64_t origin_node_id,
+                                             uint64_t origin_event_id, uint64_t hlc_ns,
+                                             uint16_t hlc_logical, uint32_t flags) {
+  if (out_ctx == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  RF_INIT_STRUCT(out_ctx, rf_trace_ctx_t);
+  out_ctx->trace_id_hi = trace_id_hi;
+  out_ctx->trace_id_lo = trace_id_lo;
+  out_ctx->origin_node_id = origin_node_id;
+  out_ctx->origin_event_id = origin_event_id;
+  out_ctx->hlc_ns = hlc_ns;
+  out_ctx->hlc_logical = hlc_logical;
+  out_ctx->reserved0 = 0u;
+  out_ctx->flags = flags;
+  return RF_OK;
+}
+
+static replayfold::TraceContext FromCTraceCtx(const rf_trace_ctx_t& c) noexcept {
+  replayfold::TraceContext tc;
+  tc.trace_id_hi = c.trace_id_hi;
+  tc.trace_id_lo = c.trace_id_lo;
+  tc.origin_node_id = c.origin_node_id;
+  tc.origin_event_id = c.origin_event_id;
+  tc.hlc_ns = c.hlc_ns;
+  tc.hlc_logical = c.hlc_logical;
+  tc.flags = c.flags;
+  return tc;
+}
+
+static void ToCTraceCtx(const replayfold::TraceContext& tc, rf_trace_ctx_t& out) noexcept {
+  RF_INIT_STRUCT(&out, rf_trace_ctx_t);
+  out.trace_id_hi = tc.trace_id_hi;
+  out.trace_id_lo = tc.trace_id_lo;
+  out.origin_node_id = tc.origin_node_id;
+  out.origin_event_id = tc.origin_event_id;
+  out.hlc_ns = tc.hlc_ns;
+  out.hlc_logical = tc.hlc_logical;
+  out.reserved0 = 0u;
+  out.flags = tc.flags;
+}
+
+RF_API rf_status_t RF_CALL rf_trace_ctx_encode_wire32(const rf_trace_ctx_t* ctx,
+                                                      uint8_t out_buf[RF_WIRE_HEADER_BYTES]) {
+  ErrnoGuard eg;
+  rf_status_t err = RF_OK;
+  if (!CheckV11StructHeader(ctx, err)) {
+    return err;
+  }
+  if (out_buf == nullptr || ctx->reserved0 != 0U) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    replayfold::Diagnostic diag;
+    const replayfold::Verdict v = replayfold::EncodeWireHeader32(
+        FromCTraceCtx(*ctx), std::span<std::uint8_t, 32>(out_buf, 32U), diag);
+    return v == replayfold::Verdict::kClean ? RF_OK : RF_ERR_INVALID_ARG;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_trace_ctx_decode_wire32(const uint8_t in_buf[RF_WIRE_HEADER_BYTES],
+                                                      rf_trace_ctx_t* out_ctx) {
+  ErrnoGuard eg;
+  if (in_buf == nullptr || out_ctx == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    replayfold::TraceContext tc;
+    replayfold::Diagnostic diag;
+    const replayfold::Verdict v =
+        replayfold::DecodeWireHeader32(std::span<const std::uint8_t, 32>(in_buf, 32U), tc, diag);
+    if (v != replayfold::Verdict::kClean) {
+      return RF_ERR_MALFORMED;
+    }
+    ToCTraceCtx(tc, *out_ctx);
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_trace_ctx_format_w3c(const rf_trace_ctx_t* ctx, char* tp_buf,
+                                                   size_t tp_cap, size_t* tp_len, char* ts_buf,
+                                                   size_t ts_cap, size_t* ts_len) {
+  ErrnoGuard eg;
+  rf_status_t err = RF_OK;
+  if (!CheckV11StructHeader(ctx, err)) {
+    return err;
+  }
+  if (ctx->reserved0 != 0U) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    replayfold::Diagnostic diag;
+    const replayfold::Verdict v = replayfold::FormatW3cTraceHeaders(
+        FromCTraceCtx(*ctx), tp_buf, tp_cap, tp_len, ts_buf, ts_cap, ts_len, diag);
+    if (v == replayfold::Verdict::kResourceExhaustion) {
+      return RF_ERR_BUFFER_TOO_SMALL;
+    }
+    return v == replayfold::Verdict::kClean ? RF_OK : RF_ERR_INVALID_ARG;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_trace_ctx_parse_w3c(const char* traceparent, size_t tp_len,
+                                                  const char* tracestate, size_t ts_len,
+                                                  rf_trace_ctx_t* out_ctx) {
+  ErrnoGuard eg;
+  if (traceparent == nullptr || out_ctx == nullptr || (ts_len > 0U && tracestate == nullptr)) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    replayfold::TraceContext tc;
+    replayfold::Diagnostic diag;
+    const std::string_view tp(traceparent, tp_len);
+    const std::string_view ts = (tracestate != nullptr && ts_len > 0U)
+                                    ? std::string_view(tracestate, ts_len)
+                                    : std::string_view{};
+    const replayfold::Verdict v = replayfold::ParseW3cTraceHeaders(tp, ts, tc, diag);
+    if (v != replayfold::Verdict::kClean) {
+      return RF_ERR_MALFORMED;
+    }
+    ToCTraceCtx(tc, *out_ctx);
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_recorder_record_send(rf_recorder_t* rec, const char* op_utf8,
+                                                   uint64_t node_id,
+                                                   const rf_trace_ctx_t* parent_ctx,
+                                                   const uint8_t* payload, size_t payload_len,
+                                                   rf_trace_ctx_t* out_msg_ctx,
+                                                   uint64_t* out_event_id) {
+  ErrnoGuard eg;
+  if (rec == nullptr || rec->inner == nullptr || op_utf8 == nullptr ||
+      (payload_len > 0U && payload == nullptr)) {
+    return RF_ERR_INVALID_ARG;
+  }
+  rf_status_t err = RF_OK;
+  if (parent_ctx != nullptr) {
+    if (!CheckV11StructHeader(parent_ctx, err)) {
+      return err;
+    }
+    if (parent_ctx->reserved0 != 0U) {
+      return RF_ERR_INVALID_ARG;
+    }
+  }
+  try {
+    const std::size_t max_ctx = replayfold::CpgLimits{}.max_events;
+    {
+      std::lock_guard<std::mutex> lk(rec->trace_ctx_mu);
+      if (rec->trace_contexts.size() >= max_ctx) {
+        return RF_ERR_RESOURCE_LIMIT;
+      }
+    }
+    replayfold::EventInput in;
+    in.kind = replayfold::CpgEventKind::kSend;
+    in.op_descriptor = op_utf8;
+    if (payload_len > 0U) {
+      in.input_bytes = std::span<const std::uint8_t>(payload, payload_len);
+    }
+    replayfold::EventId ev_id = 0ULL;
+    const replayfold::RecordStatus rs = rec->inner->Record(in, &ev_id);
+    if (rs != replayfold::RecordStatus::kOk) {
+      return RecordStatusToRfStatus(rs);
+    }
+    replayfold::TraceContext tc;
+    if (parent_ctx != nullptr) {
+      tc = FromCTraceCtx(*parent_ctx);
+    } else {
+      tc.trace_id_lo = ev_id;
+      tc.flags = replayfold::kTraceCtxFlagSampled | replayfold::kTraceCtxFlagHasHlc;
+    }
+    tc.origin_node_id = node_id;
+    tc.origin_event_id = ev_id;
+    const std::uint64_t wall_ns = replayfold::pal::MonotonicTimeNs();
+    replayfold::AdvanceHlc(wall_ns, tc.hlc_ns, tc.hlc_logical);
+    {
+      std::lock_guard<std::mutex> lk(rec->trace_ctx_mu);
+      if (rec->trace_contexts.size() >= max_ctx) {
+        return RF_ERR_RESOURCE_LIMIT;
+      }
+      rec->trace_contexts.push_back(replayfold::CpgTraceContextEntry{ev_id, tc});
+    }
+    if (out_msg_ctx != nullptr) {
+      ToCTraceCtx(tc, *out_msg_ctx);
+    }
+    if (out_event_id != nullptr) {
+      *out_event_id = ev_id;
+    }
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_recorder_record_recv(rf_recorder_t* rec, const char* op_utf8,
+                                                   const rf_trace_ctx_t* rx_ctx,
+                                                   const uint8_t* payload, size_t payload_len,
+                                                   uint64_t* out_event_id) {
+  ErrnoGuard eg;
+  if (rec == nullptr || rec->inner == nullptr || op_utf8 == nullptr ||
+      (payload_len > 0U && payload == nullptr)) {
+    return RF_ERR_INVALID_ARG;
+  }
+  rf_status_t err = RF_OK;
+  if (!CheckV11StructHeader(rx_ctx, err)) {
+    return err;
+  }
+  if (rx_ctx->reserved0 != 0U) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    const std::size_t max_ctx = replayfold::CpgLimits{}.max_events;
+    {
+      std::lock_guard<std::mutex> lk(rec->trace_ctx_mu);
+      if (rec->trace_contexts.size() >= max_ctx) {
+        return RF_ERR_RESOURCE_LIMIT;
+      }
+    }
+    replayfold::EventInput in;
+    in.kind = replayfold::CpgEventKind::kRecv;
+    in.op_descriptor = op_utf8;
+    if (payload_len > 0U) {
+      in.input_bytes = std::span<const std::uint8_t>(payload, payload_len);
+    }
+    replayfold::EventId ev_id = 0ULL;
+    const replayfold::RecordStatus rs = rec->inner->Record(in, &ev_id);
+    if (rs != replayfold::RecordStatus::kOk) {
+      return RecordStatusToRfStatus(rs);
+    }
+    {
+      std::lock_guard<std::mutex> lk(rec->trace_ctx_mu);
+      if (rec->trace_contexts.size() >= max_ctx) {
+        return RF_ERR_RESOURCE_LIMIT;
+      }
+      rec->trace_contexts.push_back(
+          replayfold::CpgTraceContextEntry{ev_id, FromCTraceCtx(*rx_ctx)});
+    }
+    if (out_event_id != nullptr) {
+      *out_event_id = ev_id;
+    }
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_shm_create(rf_context_t* ctx, const char* name_utf8,
+                                         const rf_shm_config_t* cfg, rf_shm_ring_t** out_ring) {
+  ErrnoGuard eg;
+  if (ctx == nullptr || name_utf8 == nullptr || out_ring == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  *out_ring = nullptr;
+  rf_status_t err = RF_OK;
+  if (!CheckV11StructHeader(cfg, err)) {
+    return err;
+  }
+  if (cfg->reserved0 != 0U) {
+    return RF_ERR_INVALID_ARG;
+  }
+  try {
+    replayfold::ShmRingConfig scfg;
+    scfg.slot_count = cfg->slot_count > 0U ? cfg->slot_count : 4096U;
+    scfg.slot_payload_bytes = cfg->slot_payload_bytes > 0U ? cfg->slot_payload_bytes : 512U;
+    scfg.node_id = cfg->node_id > 0ULL ? cfg->node_id : 1ULL;
+    scfg.flags = cfg->flags;
+    const std::size_t sn_len = ::strnlen(cfg->service_name, sizeof(cfg->service_name));
+    if (sn_len >= sizeof(cfg->service_name)) {
+      return RF_ERR_INVALID_ARG;
+    }
+    scfg.service_name.assign(cfg->service_name, sn_len);
+
+    std::unique_ptr<replayfold::ShmRing> inner;
+    replayfold::Diagnostic diag;
+    const replayfold::Verdict v = replayfold::ShmRing::Create(name_utf8, scfg, inner, diag);
+    if (v != replayfold::Verdict::kClean) {
+      ctx->SetError(diag.message);
+      return VerdictToRfStatus(v);
+    }
+    inner->AttachProducer();
+    auto* obj = AllocObject<rf_shm_ring>(ctx->alloc);
+    if (obj == nullptr) {
+      return RF_ERR_OOM;
+    }
+    obj->alloc = ctx->alloc;
+    obj->ctx = ctx;
+    obj->inner = std::move(inner);
+    *out_ring = obj;
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_shm_open(rf_context_t* ctx, const char* name_utf8,
+                                       rf_shm_ring_t** out_ring) {
+  ErrnoGuard eg;
+  if (ctx == nullptr || name_utf8 == nullptr || out_ring == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  *out_ring = nullptr;
+  try {
+    std::unique_ptr<replayfold::ShmRing> inner;
+    replayfold::Diagnostic diag;
+    const replayfold::Verdict v = replayfold::ShmRing::Open(name_utf8, inner, diag);
+    if (v != replayfold::Verdict::kClean) {
+      ctx->SetError(diag.message);
+      return VerdictToRfStatus(v);
+    }
+    auto* obj = AllocObject<rf_shm_ring>(ctx->alloc);
+    if (obj == nullptr) {
+      return RF_ERR_OOM;
+    }
+    obj->alloc = ctx->alloc;
+    obj->ctx = ctx;
+    obj->inner = std::move(inner);
+    *out_ring = obj;
+    return RF_OK;
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API void RF_CALL rf_shm_close(rf_shm_ring_t* ring) {
+  if (ring == nullptr) {
+    return;
+  }
+  ErrnoGuard eg;
+  const rf_allocator_t alloc = ring->alloc;
+  FreeObject(alloc, ring);
+}
+
+RF_API rf_status_t RF_CALL rf_shm_publish(rf_shm_ring_t* ring, const rf_event_desc_t* desc,
+                                          const rf_trace_ctx_t* trace_ctx, uint64_t* out_event_id) {
+  if (ring == nullptr || ring->inner == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  rf_status_t err = RF_OK;
+  if (!ValidateEventDesc(desc, err)) {
+    return err;
+  }
+  if (trace_ctx != nullptr) {
+    if (!CheckV11StructHeader(trace_ctx, err)) {
+      return err;
+    }
+    if (trace_ctx->reserved0 != 0U) {
+      return RF_ERR_INVALID_ARG;
+    }
+  }
+  replayfold::ShmPublishInput in;
+  in.kind = desc->kind == 0U ? replayfold::CpgEventKind::kOp
+                             : static_cast<replayfold::CpgEventKind>(desc->kind);
+  if (desc->op_descriptor != nullptr && desc->op_descriptor_len > 0U) {
+    in.op_descriptor = std::string_view(desc->op_descriptor, desc->op_descriptor_len);
+  }
+  if (desc->causal_deps != nullptr && desc->causal_dep_count > 0U) {
+    in.causal_deps =
+        std::span<const replayfold::EventId>(desc->causal_deps, desc->causal_dep_count);
+  }
+  if (desc->input_bytes != nullptr && desc->input_len > 0U) {
+    in.input_bytes = std::span<const std::uint8_t>(desc->input_bytes, desc->input_len);
+  }
+  if (desc->output_bytes != nullptr && desc->output_len > 0U) {
+    in.output_bytes = std::span<const std::uint8_t>(desc->output_bytes, desc->output_len);
+  }
+  if (desc->has_state_snapshot != 0U && desc->state_snapshot_bytes != nullptr &&
+      desc->state_snapshot_len > 0U) {
+    in.state_snapshot_bytes =
+        std::span<const std::uint8_t>(desc->state_snapshot_bytes, desc->state_snapshot_len);
+  }
+  replayfold::TraceContext tc;
+  if (trace_ctx != nullptr) {
+    tc = FromCTraceCtx(*trace_ctx);
+    in.trace_ctx = &tc;
+  }
+  return RecordStatusToRfStatus(ring->inner->TryPublish(in, out_event_id));
+}
+
+RF_API rf_status_t RF_CALL rf_shm_mark_producer_exit(rf_shm_ring_t* ring) {
+  if (ring == nullptr || ring->inner == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  ring->inner->MarkProducerExit();
+  return RF_OK;
+}
+
+RF_API rf_status_t RF_CALL rf_shm_get_stats(const rf_shm_ring_t* ring, rf_shm_stats_t* out_stats) {
+  if (ring == nullptr || ring->inner == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  rf_status_t err = RF_OK;
+  if (!CheckV11StructHeader(out_stats, err)) {
+    return err;
+  }
+  const replayfold::ShmRingStats st = ring->inner->Stats();
+  out_stats->published = st.published;
+  out_stats->consumed = st.consumed;
+  out_stats->dropped_full = st.dropped_full;
+  out_stats->dropped_oversize = st.dropped_oversize;
+  out_stats->torn_skipped = st.torn_skipped;
+  out_stats->producer_alive = st.producer_alive ? 1u : 0u;
+  out_stats->producer_state = static_cast<uint32_t>(st.producer_state);
+  return RF_OK;
 }
 
 } /* extern "C" */
