@@ -177,3 +177,38 @@ add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
 
 replayfold_add_test_executable(test_distributed test_distributed.cpp)
 target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)
+
+# --- Milestone 13: Polyglot Interop Hop Helpers (Pure C99 & C++11 no-exc) ---
+
+add_executable(polyglot_hop_c99 polyglot_hop_c99.c)
+set_target_properties(
+  polyglot_hop_c99
+  PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+target_link_libraries(polyglot_hop_c99 PRIVATE replayfold_c_static replayfold_c_warnings)
+if(MSVC)
+  target_compile_options(polyglot_hop_c99 PRIVATE /TC /W4 /WX)
+else()
+  target_compile_options(polyglot_hop_c99 PRIVATE -pedantic-errors -Werror)
+endif()
+
+add_executable(polyglot_hop_cpp polyglot_hop_cpp.cpp)
+set_target_properties(
+  polyglot_hop_cpp
+  PROPERTIES
+    CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+target_link_libraries(polyglot_hop_cpp PRIVATE replayfold_c_static)
+if(MSVC)
+  target_compile_options(polyglot_hop_cpp PRIVATE /W4 /WX /utf-8 /EHs-c- /GR-)
+else()
+  target_compile_options(
+    polyglot_hop_cpp
+    PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Werror
+  )
+endif()
