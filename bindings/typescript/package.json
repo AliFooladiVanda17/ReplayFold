@@ -1,0 +1,22 @@
+{
+  "name": "@replayfold/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript/Node.js SDK for ReplayFold (W3C & 32-byte wire codecs, AsyncLocalStorage, RFTB v1 writer, CLI bridge, optional native FFI loader)",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/sdk.test.mjs",
+    "check": "tsc --noEmit"
+  },
+  "license": "MIT"
+}
