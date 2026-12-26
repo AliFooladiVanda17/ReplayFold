@@ -1,6 +1,6 @@
 """Hardened local-only (127.0.0.1) HTTP query bridge for ReplayFold Studio.
 
-Serves the zero-dependency Studio UI from web/studio/ and exposes read-only JSON
+Serves the zero-dependency Studio UI from workbench/ and exposes read-only JSON
 endpoints backed directly by the C++ `replayfold` CLI binary. Never parses raw
 binary traces in Python or JavaScript and never binds to external interfaces.
 """
@@ -24,7 +24,7 @@ _HERE = Path(__file__).resolve().parent
 REPO_ROOT = _HERE.parent
 # Works both inside the source repo (tools/studio_server.py) and inside a
 # packaged release archive (studio/studio_server.py).
-STUDIO_DIR = _HERE if (_HERE / "index.html").is_file() else (REPO_ROOT / "web" / "studio")
+STUDIO_DIR = _HERE if (_HERE / "index.html").is_file() else (REPO_ROOT / "workbench")
 
 
 def _default_cli_bin() -> str:

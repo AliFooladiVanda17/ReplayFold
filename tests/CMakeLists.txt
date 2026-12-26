@@ -5,7 +5,7 @@ function(replayfold_add_test_executable target_name source_file)
     ${target_name}
     PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_SOURCE_DIR}/src"
+      "${CMAKE_SOURCE_DIR}/core/src"
   )
   target_link_libraries(
     ${target_name}
@@ -75,7 +75,13 @@ set_target_properties(
     C_EXTENSIONS OFF
 )
 target_compile_definitions(test_c_sdk_disabled PRIVATE REPLAYFOLD_DISABLE=1)
-target_include_directories(test_c_sdk_disabled PRIVATE "${CMAKE_SOURCE_DIR}/include")
+target_include_directories(
+  test_c_sdk_disabled
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/sdk/c/include"
+    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
+    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+)
 target_link_libraries(test_c_sdk_disabled PRIVATE replayfold_c_warnings)
 if(MSVC)
   target_compile_options(test_c_sdk_disabled PRIVATE /TC /W4 /WX)
@@ -106,7 +112,12 @@ add_test(NAME test_c_sdk_cpp11_noexc COMMAND test_c_sdk_cpp11_noexc)
 # Shared-library (DLL/.so) ABI & host-safety test suite.
 add_executable(test_c_sdk_abi test_c_sdk_abi.cpp)
 target_compile_features(test_c_sdk_abi PRIVATE cxx_std_20)
-target_include_directories(test_c_sdk_abi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(
+  test_c_sdk_abi
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/core/include"
+)
 target_link_libraries(test_c_sdk_abi PRIVATE replayfold_c replayfold_warnings replayfold_sanitizers Threads::Threads)
 if(WIN32)
   add_custom_command(
@@ -130,7 +141,7 @@ target_include_directories(
   test_fuzz_corpus
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_fuzz_corpus
@@ -149,7 +160,7 @@ target_include_directories(
   test_concurrency_chaos
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_concurrency_chaos

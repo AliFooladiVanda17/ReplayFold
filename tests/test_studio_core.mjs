@@ -9,7 +9,7 @@ import {
   escapePreviewText,
   shortDigest,
   verdictPresentation,
-} from "../web/studio/studio_core.js";
+} from "../workbench/studio_core.js";
 
 test("verdictPresentation never hides gaps or truncations", () => {
   assert.equal(verdictPresentation("satisfied", false, false).label, "SATISFIED");

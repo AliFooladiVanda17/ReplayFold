@@ -46,9 +46,9 @@ jobs:
           test "$(printf '%s\n' "$syms" | wc -l)" -eq 38
           bad="$(printf '%s\n' "$syms" | grep -vE '^rf_' || true)"
           test -z "$bad"
-          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/posix_wrap_bridge.c -Iinclude -o /tmp/posix_wrap_bridge.o
-          cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/finstrument_bridge.c -Iinclude -o /tmp/finstrument_bridge.o
-          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -x c -fsyntax-only -Iinclude include/replayfold/legacy_shims.h
+          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/posix_wrap_bridge.c -Isdk/c/include -Isdk/shims/include -o /tmp/posix_wrap_bridge.o
+          cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/finstrument_bridge.c -Isdk/c/include -Isdk/shims/include -o /tmp/finstrument_bridge.o
+          cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -x c -fsyntax-only -Isdk/c/include -Isdk/shims/include sdk/shims/include/replayfold/legacy_shims.h
       - name: Install and verify out-of-tree CMake consumers and FetchContent
         run: |
           cmake --install build/linux-gcc-release --prefix /tmp/rf-install
@@ -194,12 +194,12 @@ jobs:
       - name: Check Python compilation, JS syntax, and Studio unit tests
         run: |
           python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py benchmarks/run_m8_benchmarks.py
-          node --check web/viewer.js web/studio/studio_core.js web/studio/studio.js
+          node --check web/viewer.js workbench/studio_core.js workbench/studio.js
           node --test tests/test_studio_core.mjs
       - name: Check C/C++ formatting (clang-format)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
-          clang-format --dry-run --Werror include/replayfold/*.h include/replayfold/*.hpp src/*.hpp src/*.cpp tests/*.hpp tests/*.cpp tests/*.c tests/fuzz/*.hpp tests/fuzz/*.cpp benchmarks/*.cpp examples/legacy_integration/*.h examples/legacy_integration/*.hpp examples/legacy_integration/*.c examples/legacy_integration/*.cpp examples/legacy_interposition/*.h examples/legacy_interposition/*.c tests/consumer_cmake/*.c tests/consumer_cmake/*.cpp tests/consumer_fetchcontent/*.cpp
+          clang-format --dry-run --Werror core/include/replayfold/*.hpp core/src/*.hpp core/src/*.cpp sdk/c/include/replayfold/*.h sdk/c/src/*.cpp sdk/cpp/include/replayfold/*.hpp sdk/shims/include/replayfold/*.h cli/*.hpp cli/*.cpp tests/*.hpp tests/*.cpp tests/*.c tests/fuzz/*.hpp tests/fuzz/*.cpp benchmarks/*.cpp examples/legacy_integration/*.h examples/legacy_integration/*.hpp examples/legacy_integration/*.c examples/legacy_integration/*.cpp examples/legacy_interposition/*.h examples/legacy_interposition/*.c tests/consumer_cmake/*.c tests/consumer_cmake/*.cpp tests/consumer_fetchcontent/*.cpp
       - name: Validate checked-in JSON schemas parse cleanly
         run: |
           python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"

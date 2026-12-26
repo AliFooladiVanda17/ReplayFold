@@ -3,10 +3,16 @@
 CMake always builds all three PIC-enabled targets together (ReplayFold::core,
 ReplayFold::c_static, and ReplayFold::c_shared) so consumers pick the exact
 component they need without conflicting RF_STATIC / DLL flags.
+
+Note: Conan is unavailable in the local Windows build environment, so this
+recipe is a starter skeleton (not yet executed locally).
 """
+
+import os
 
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
+from conan.tools.files import copy
 
 
 class ReplayFoldConan(ConanFile):
@@ -19,13 +25,15 @@ class ReplayFoldConan(ConanFile):
         "minimization, formal trace validation, and ABI-stable C99 SDK."
     )
     settings = "os", "compiler", "build_type", "arch"
-    exports_sources = (
-        "CMakeLists.txt",
-        "cmake/*",
-        "include/*",
-        "src/*",
-        "LICENSE",
-    )
+
+    def export_sources(self):
+        repo_root = os.path.abspath(os.path.join(self.recipe_folder, "..", ".."))
+        copy(self, "CMakeLists.txt", repo_root, self.export_sources_folder)
+        copy(self, "LICENSE", repo_root, self.export_sources_folder)
+        copy(self, "core/*", repo_root, self.export_sources_folder)
+        copy(self, "sdk/*", repo_root, self.export_sources_folder)
+        copy(self, "cli/*", repo_root, self.export_sources_folder)
+        copy(self, "packaging/cmake/*", repo_root, self.export_sources_folder)
 
     def layout(self):
         cmake_layout(self)

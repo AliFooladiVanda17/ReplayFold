@@ -1,7 +1,7 @@
 #pragma once
 
 // Internal Platform Abstraction Layer (PAL) for ReplayFold core & C ABI wrapper.
-// Never included from public headers under include/replayfold/.
+// Never included from public headers under core/include/replayfold/ or sdk/*/include/replayfold/.
 
 #include <cerrno>
 #include <cstddef>

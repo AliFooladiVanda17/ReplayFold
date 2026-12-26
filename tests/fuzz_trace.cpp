@@ -3,10 +3,10 @@
 // NOT linked into default CTest builds. Compile and run with Clang + libFuzzer:
 //
 //   clang++ -std=c++20 -O1 -g -fsanitize=fuzzer,address,undefined \
-//     -Iinclude -Isrc tests/fuzz_trace.cpp \
-//     src/types.cpp src/json_strict.cpp src/trace.cpp src/scheduler.cpp \
-//     src/rover.cpp src/dispatch.cpp src/compare.cpp src/export_test.cpp \
-//     src/timetravel.cpp \
+//     -Icore/include -Icore/src tests/fuzz_trace.cpp \
+//     core/src/types.cpp core/src/json_strict.cpp core/src/trace.cpp \
+//     core/src/scheduler.cpp core/src/rover.cpp core/src/dispatch.cpp \
+//     core/src/compare.cpp core/src/export_test.cpp core/src/timetravel.cpp \
 //     -o fuzz_trace
 //
 //   ./fuzz_trace -max_len=65536 -runs=100000

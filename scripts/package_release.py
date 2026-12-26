@@ -258,7 +258,7 @@ def stage_package(prefix: Path, source_root: Path, pkg_root: Path, os_name: str)
     # 2. Studio UI + local bridge + relocatable sample generator support
     studio_dst = pkg_root / "studio"
     for fname in ("index.html", "studio.css", "studio.js", "studio_core.js"):
-        copy_file_clean(source_root / "web" / "studio" / fname, studio_dst / fname)
+        copy_file_clean(source_root / "workbench" / fname, studio_dst / fname)
     copy_file_clean(source_root / "tools" / "studio_server.py", studio_dst / "studio_server.py")
     copy_file_clean(
         source_root / "tools" / "generate_studio_samples.py",
