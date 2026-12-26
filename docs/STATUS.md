@@ -1,10 +1,29 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local Verified)
+Last updated: 2026-12-26 (Milestone 11: Monorepo Layout, Public Header Doxygen & Docs Streamlining — Local Verified)
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — active branch `release/v0.1` (branched atop `polish/v0.1-ux-docs-standards` `81980e5`; `main` untouched at `c5ce0a9`; `origin/main` at `53c3e3d`; no remote push, no tags, no published release).
+- **Active branch: `refactor/repo-layout-and-docs`** (branched from `main` `3022ab5` with `release/v0.1` `0269e7a` merged in via `eb72ae8`; `main` untouched at `3022ab5`, `release/v0.1` untouched at `0269e7a`; no remote push, no new tags, no published release).
+- **Milestone 11 — International-Standard Project Layout, Public Header Doxygen & Simplified Docs (read-only audit Verdict: GO — 0 Critical, 0 High, 0 Medium after `Containerfile` fix):**
+  - **Monorepo reorganization (`git mv`, `64/64` pure `100%` renames):** moved core C++20 engine to `core/` (`include/replayfold/`, `src/`), C99/C++11–23 SDK & shims + export maps to `sdk/{c,cpp,shims}/`, CLI & query bridge to `cli/`, Canvas2D Studio to `workbench/`, packaging templates/manifests/Containerfile to `packaging/{cmake,conan,vcpkg,Containerfile}`, and kept offline Case A/B viewer assets under `web/` & `tools/`. Added honest placeholder `README.md` files for `plugins/` (`sdk/`, `first_party/`), `bindings/`, and `mcp/`, plus index READMEs for `examples/` and `packaging/`.
+  - **Build/CI/packager parity:** updated `CMakeLists.txt`, `tests/CMakeLists.txt` (added `core/include` private include dir on `test_c_sdk_abi`), `examples/legacy_integration/CMakeLists.txt`, `.gitignore`, `.github/workflows/ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `packaging/Containerfile` (added `COPY web/ web/` and `COPY workbench/ workbench/` for in-container `unittest`), `packaging/conan/conanfile.py` (`export_sources()`), `scripts/package_release.py`, `tools/studio_server.py`, `tests/test_studio_core.mjs`, `tests/fuzz_trace.cpp`, and `core/src/pal.hpp`.
+  - **Public header Doxygen & ABI safety:** added concise Doxygen doc comments covering ownership/lifetime, thread safety, and error codes across all `15` public headers (`12` core + `3` SDK/shim) with `0` non-comment code changes (strict C99 `/* ... */` / `/** ... */` only in `replayfold_c.h` and `legacy_shims.h`). Also corrected `rf_recorder_close` (`RF_ERR_INVALID_ARG` on `NULL`) and `WriteFileAtomic` `@return` comments from audit Low findings.
+  - **Simplified documentation:** replaced obsolete M0–M5 `docs/PLAN.md` (`git rm`) with 1-page [ARCHITECTURE.md](ARCHITECTURE.md) (with Mermaid module-dependency diagram) and concise authoritative [REQUIREMENTS.md](REQUIREMENTS.md); updated paths/links across `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AI_USAGE.md`, and active `docs/*.md` (`0` broken relative links across all markdown files).
+  - **Milestone 11 verification gates (exact observed results):**
+    | Gate | Result |
+    | --- | --- |
+    | `win-msvc-debug` / `win-msvc-release` | **`23/23`** (`60.50s` / `23.90s`, `0` warnings) |
+    | `win-clang-debug` / `win-clang-release` | **`23/23`** (`44.14s` / `26.60s`, `0` warnings) |
+    | `win-clang-asan-rel` (LLVM 21 runtime DLL first on `PATH`) | **`23/23`** (`16.76s`, `0` ASan errors) |
+    | `win-clang-ubsan-mt` | **`23/23`** (`61.48s`, `0` UB errors; 5 benign `clang_rt.ubsan_standalone` `LNK4217` per exe) |
+    | `cmake --install` + out-of-tree consumers + `FetchContent` | MSVC & Clang: **`15`** flattened headers, **`0`** build-tree leaks, **`4/4`** `consumer_cmake`, **`1/1`** `consumer_fetchcontent` |
+    | DLL exports (`llvm-readobj --coff-exports`) | **`38/38`** `rf_*` exports on both MSVC & Clang DLLs (`0` non-`rf_*`) |
+    | Python suite (`REPLAYFOLD_BIN=build/win-msvc-release/replayfold.exe`) | **`62/62`** (`17.477s`) |
+    | Studio JS (`node --check` + `node --test tests/test_studio_core.mjs`) | **`7/7`** (`116.7104ms`) |
+    | Formatting / `py_compile` / report drift | `clang-format OK (98 files)`, `py_compile OK`, `report.py --check-drift` OK (`348,539 B`) |
+    | Release packager (`scripts/package_release.py --verify-package`) | **`VERIFIED OK`** (`15,331,712 B`, SHA-256 `276cdf93e83716192d84183ddebfdab50aad626f077828e362146a736b6f8259`) |
+- **Release status: Release-Candidate Ready (Local Verified)** — prior `release/v0.1` (`0269e7a`) details retained below:
 - Release engineering (`release/v0.1`, read-only audit Verdict: GO — 0 Critical, 0 High, 0 Medium):
   - **Deterministic packager (`scripts/package_release.py`):** stages `replayfold-<version>-<os>-<arch>/` (`bin/`, `include/replayfold/`, `lib/`, `studio/`, `examples/legacy_integration/`, `README.md`, `CHANGELOG.md`, `LICENSE`, `SECURITY.md`) with reproducible `.zip` / `.tar.gz` metadata + `SHA256SUMS.txt` and `--verify-package` (strict SHA-256 + zip-slip/tar-slip/symlink protections, `--version`, packaged `studio/generate_studio_samples.py` + `verify-cpg` + `bundle-verify --require-causal-order`, `studio_server.STUDIO_DIR` check, and external out-of-tree pure C99 CMake `find_package(ReplayFold)` consumer). Verified locally against `win-msvc-release` (`15,326,227 B`, SHA-256 `1bfe3d8ab3bd2dd09666c43464cb8f310d01d86b6f77ce8384f521d5f20550f0`, two independent runs byte-identical via `fc /b`), `.tar.gz` builder exercised (`15,080,984 B`), and negative zip-slip/tar-slip/symlink/reparse/FIFO/duplicate-SHA256/ADS/token tests passed.
   - **Relocatable Studio tools (`tools/studio_server.py`, `tools/generate_studio_samples.py`):** work identically in both the source tree (`tools/`) and extracted release archives (`studio/`).

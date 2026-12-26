@@ -2,7 +2,7 @@
 
 > **Capture status:** **Video recording has not been captured in this environment.** The interactive offline viewer ([index.html](index.html)) is built and verified locally; this document is a timed recording script ready for manual video capture.
 
-All commands use synthetic data and write into a temporary directory (`$tmp`). Commands match the CLI flags implemented in [main.cpp](../src/main.cpp) on Windows PowerShell.
+All commands use synthetic data and write into a temporary directory (`$tmp`). Commands match the CLI flags implemented in [main.cpp](../cli/main.cpp) on Windows PowerShell.
 
 ## Setup (Off-Camera)
 

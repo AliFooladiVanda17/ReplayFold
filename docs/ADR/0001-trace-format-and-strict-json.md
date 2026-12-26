@@ -9,7 +9,7 @@ ReplayFold traces must round-trip identically across C++20, Python 3, and JavaSc
 ## Decision
 1. Use UTF-8 JSON Lines (`replayfold.trace`, `schema_version = 1`) with an explicit header record on line 1 and one event record per line.
 2. Encode all 64-bit integers (`event_id`, `tick`, `emit_tick`, `seed`, `causal_ref`, `command_id`, `reservation_id`) as canonical decimal strings verified with `std::from_chars`.
-3. Implement a small, bounded, zero-dependency RFC 8259 parser (`src/json_strict.hpp/.cpp`) enforcing UTF-8 validity, duplicate-key rejection after unescaping, nesting/key/string/line limits, and actionable `(line, col)` diagnostics.
+3. Implement a small, bounded, zero-dependency RFC 8259 parser (`core/src/json_strict.hpp/.cpp`) enforcing UTF-8 validity, duplicate-key rejection after unescaping, nesting/key/string/line limits, and actionable `(line, col)` diagnostics.
 
 ## Alternatives Considered
 - **Third-party JSON library (`nlohmann/json`)**: Convenient, but requires pinning/fetching and extra wrappers to reject duplicate keys and enforce strict nesting/UTF-8 limits during offline builds.

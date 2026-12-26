@@ -14,7 +14,7 @@ Eight specialized custom agent roles under `.agents/agents/` were coordinated se
 | `cpp-engineer` | Core C++20 engine, CLI, `RFTB`/`RFTF` codecs, SPSC recorder, C99 SDK, PAL |
 | `algorithm-engineer` | Generic `reduce.hpp` (`ddmin`, `hierarchical`, `dependency`, `probdd`, `wprobdd`), clocks, Merkle & causal reducer |
 | `verification-engineer` | Independent blind oracles, regression suites, and **strict read-only post-fix audits** at every milestone gate |
-| `frontend-engineer` | Offline trace viewer (`docs/index.html`) and interactive Canvas2D Studio (`web/studio/`) |
+| `frontend-engineer` | Offline trace viewer (`docs/index.html`) and interactive Canvas2D Studio (`workbench/`) |
 | `performance-engineer` | Controlled Release benchmarks (`docs/benchmarks/RESULTS.md`, `docs/BENCHMARKS.md`) |
 | `technical-writer` | Developer documentation, ADRs, integration guide, and formal model docs |
 | `code-reviewer` | Independent read-only code review gates for Milestones 1–5 and Causal Core |
@@ -36,7 +36,7 @@ Every milestone remained open until a fresh read-only `verification-engineer` au
    - Rapid thread churn, tiny ring saturation (`ring_capacity=8`), concurrent hot-toggle flipping, `kBlock + Stop()` shutdown races, full `VerifyRftbStreamConservation` checks, and `1,600` randomized determinism seeds (`500` Case A + `500` Case B + `600` bounded-queue monitor seeds including `bug + gap` precedence).
 4. **Live Browser & Security Verification:**
    - Offline viewer (`docs/index.html`): `30/30` live Chrome CDP checks, WCAG 2.2 AA contrast min `4.99:1`.
-   - Interactive Studio (`web/studio/`): loopback-only `127.0.0.1` bridge tests (Host/Origin, traversal, `%`/control-char, symlink/reparse, streaming stdout cap, timeout, tampered `.rfbundle`), `6/6` Node unit tests, and live headless Chrome CDP (`console_errors: []`, `131,072`-event `163–183` DOM nodes).
+   - Interactive Studio (`workbench/`): loopback-only `127.0.0.1` bridge tests (Host/Origin, traversal, `%`/control-char, symlink/reparse, streaming stdout cap, timeout, tampered `.rfbundle`), `7/7` Node unit tests, and live headless Chrome CDP (`console_errors: []`, `131,072`-event `257` DOM nodes with switcher/drawer chrome).
 5. **Out-of-Tree Packaging & ABI Verification:**
    - `cmake --install` to clean staging prefix, zero build-tree path leaks in `.cmake`/`.pc`, standalone `find_package(ReplayFold)` C99 + C++11 no-exc/no-RTTI + C++20 core consumers, `FetchContent` subproject smoke test, and `llvm-readobj --coff-exports` (`38/38` `rf_*` exports).
 6. **Controlled Benchmarks:**

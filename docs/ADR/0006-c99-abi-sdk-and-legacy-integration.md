@@ -7,11 +7,11 @@
 Large, long-lived C and C++ production systems often cannot upgrade to C++20, enable C++ exceptions or RTTI, expose STL types across binary boundaries, or refactor global mutable state and OS calls upfront. To embed ReplayFold safely in those codebases, we need a strict C99 ABI, a header-only C++11–C++23 wrapper usable under `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-`, zero-overhead compile-out and runtime hot-toggle modes, and isolated optional interposition adapters.
 
 ## Decision
-1. **Strict C99 ABI (`include/replayfold/replayfold_c.h`):**
+1. **Strict C99 ABI (`sdk/c/include/replayfold/replayfold_c.h`):**
    - Opaque handles (`rf_context_t*`, `rf_recorder_t*`, `rf_monitor_t*`, `rf_replay_t*`), explicit `int32_t` `rf_status_t` codes, explicit `struct_size` and `abi_version` on every option/descriptor struct, and zero C++ types or exceptions across `extern "C"` (outer `try`/`catch` translates `std::bad_alloc` -> `RF_ERR_OOM` and any other exception -> `RF_ERR_INTERNAL`).
    - Explicit `RF_API` visibility macros (`__declspec(dllexport/dllimport)` on Windows, `__attribute__((visibility("default")))` on POSIX) with hidden default visibility on the shared library target `replayfold_c` so only `rf_*` symbols are exported.
    - Optional `rf_allocator_t` custom allocator hooks (layout-frozen across `v1.x`) for the four SDK-owned handle structs (`rf_context_t`, `rf_recorder_t`, `rf_monitor_t`, `rf_replay_t`), never cross-freeing between host and SDK. C-API scratch buffers and internal C++ STL containers inside `Recorder`/`MonitorEngine`/`FoldedTrace`/`ProofBundle` remain on standard `operator new` (zero allocations on the steady-state recording hot path after thread registration).
-2. **Thin C++11–C++23 Wrapper (`include/replayfold/replayfold.hpp`):**
+2. **Thin C++11–C++23 Wrapper (`sdk/cpp/include/replayfold/replayfold.hpp`):**
    - Uses only `<atomic>`, `<cstddef>`, `<cstdint>`, `<cstring>`, and `replayfold_c.h`, with `__cplusplus` guards for C++11 through C++23 and full compatibility with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-`.
    - Provides both `REPLAYFOLD_DISABLE` compile-out (zero instructions, explicit `RF_EVAL_WITH_PROBE` side-effect safety) and a lock-free relaxed-atomic runtime hot-toggle (`Context::is_active()` backed by a plain `std::atomic<std::uint32_t>` with zero aliasing UB).
 3. **Host-Safety Guarantees:**

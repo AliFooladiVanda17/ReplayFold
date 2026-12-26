@@ -1,6 +1,6 @@
 # ReplayFold C99 Embeddable SDK & Legacy Integration Guide
 
-Status: Authoritative contract for [replayfold_c.h](../include/replayfold/replayfold_c.h), [replayfold.hpp](../include/replayfold/replayfold.hpp), and [legacy_shims.h](../include/replayfold/legacy_shims.h). See [ADR-0006](ADR/0006-c99-abi-sdk-and-legacy-integration.md).
+Status: Authoritative contract for [replayfold_c.h](../sdk/c/include/replayfold/replayfold_c.h), [replayfold.hpp](../sdk/cpp/include/replayfold/replayfold.hpp), and [legacy_shims.h](../sdk/shims/include/replayfold/legacy_shims.h). See [ADR-0006](ADR/0006-c99-abi-sdk-and-legacy-integration.md).
 
 ---
 
@@ -12,7 +12,7 @@ Status: Authoritative contract for [replayfold_c.h](../include/replayfold/replay
   - Null required pointers return `RF_ERR_INVALID_ARG`.
   - Mismatched `abi_version` major, `struct_size < sizeof(T)`, or `abi_minor == RF_ABI_VERSION_MINOR && struct_size != sizeof(T)` returns `RF_ERR_ABI_MISMATCH`.
   - Higher minor versions with `struct_size >= sizeof(T)` are forward-compatible (unknown trailing bytes ignored).
-- **Symbol exports:** Shared library `replayfold_c` compiles with hidden default visibility (with `-fPIC`, hidden core visibility, `-Wl,--exclude-libs,ALL`, and `src/replayfold_c.map` linker version script on Linux/ELF) and exports **only** `rf_*` C ABI symbols via `RF_API` (`__declspec(dllexport/dllimport)` on Windows, `__attribute__((visibility("default")))` on POSIX). Static library consumers define `RF_STATIC` (automatically propagated by CMake target `replayfold_c_static`).
+- **Symbol exports:** Shared library `replayfold_c` compiles with hidden default visibility (with `-fPIC`, hidden core visibility, `-Wl,--exclude-libs,ALL`, and `sdk/c/src/replayfold_c.map` linker version script on Linux/ELF) and exports **only** `rf_*` C ABI symbols via `RF_API` (`__declspec(dllexport/dllimport)` on Windows, `__attribute__((visibility("default")))` on POSIX). Static library consumers define `RF_STATIC` (automatically propagated by CMake target `replayfold_c_static`).
 - **Frozen embedded struct:** `rf_allocator_t` is embedded by value inside `rf_context_options_t` and is therefore layout-frozen across all `v1.x` minor releases.
 - **Handle lifetime order:** Close/destroy every child handle (`rf_recorder_t`, `rf_monitor_t`, `rf_replay_t`) before calling `rf_context_destroy(ctx)`.
 - **Exception & RTTI boundary:** Zero C++ types or exceptions cross `extern "C"`. Every entry point catches `std::bad_alloc` -> `RF_ERR_OOM` and any other exception -> `RF_ERR_INTERNAL`.
@@ -41,7 +41,7 @@ Pass an optional `rf_allocator_t` inside `rf_context_options_t` to control alloc
 
 - **`errno` & `GetLastError()`:** Every public probe, seam, toggle, checkpoint, and recording function saves and restores `errno` (and Win32 `GetLastError()` on `_WIN32`) before returning.
 - **`rf_global_is_active()` vs `rf_context_is_active(ctx)`:** `RF_PROBE_*`, `RF_CPP_PROBE_*`, and `rf_shim_*` gate exclusively on the per-context flag (`rf_context_is_active(ctx)` / `ctx.is_active()`). `rf_global_is_active()` is a separate immortal process-wide atomic toggle for SIOF/SDOF and custom host integrations.
-- **Static initialization / destruction order (SIOF/SDOF):** Zero non-trivial namespace-scope globals exist in `src/replayfold_c.cpp`. Process-wide state uses trivially-initialized atomics and immortal function-local state so probes invoked during global C++ constructors, destructors, or `atexit` handlers never crash, deadlock, or access destroyed globals.
+- **Static initialization / destruction order (SIOF/SDOF):** Zero non-trivial namespace-scope globals exist in `sdk/c/src/replayfold_c.cpp`. Process-wide state uses trivially-initialized atomics and immortal function-local state so probes invoked during global C++ constructors, destructors, or `atexit` handlers never crash, deadlock, or access destroyed globals.
 - **Async-signal safety:**
   - **Safe inside async signal handlers:** `rf_global_is_active()`, `rf_context_is_active(ctx)` (valid non-null `ctx` only), and `rf_abi_version()` / `rf_version_string()`.
   - **Forbidden inside async signal handlers:** `rf_context_create/destroy`, `rf_recorder_*` (registration may allocate/lock; notification uses condition variables), `rf_monitor_*`, `rf_replay_*`, `rf_bundle_*`, `rf_last_error_message()`, and any seam callback that allocates or locks.
@@ -51,7 +51,7 @@ Pass an optional `rf_allocator_t` inside `rf_context_options_t` to control alloc
 ## 5. Incremental Legacy Integration
 
 1. **1-line probes:** `RF_PROBE_ENTER`, `RF_PROBE_EXIT`, `RF_PROBE_EDGE`, `RF_PROBE_CHECKPOINT` (C99) and `RF_CPP_PROBE_*` (C++11–C++23).
-2. **Boundary shims ([legacy_shims.h](../include/replayfold/legacy_shims.h)):** drop-in wrappers for clock (`rf_shim_time_ns`; on POSIX define `-D_POSIX_C_SOURCE=200809L` before the first include to enable `clock_gettime(CLOCK_MONOTONIC)` fallback), PRNG (`rf_shim_rand_u64`), yield/schedule (`rf_shim_yield`), and I/O event hooks (`rf_shim_io_event`), delegating cleanly through `rf_seams_t`.
+2. **Boundary shims ([legacy_shims.h](../sdk/shims/include/replayfold/legacy_shims.h)):** drop-in wrappers for clock (`rf_shim_time_ns`; on POSIX define `-D_POSIX_C_SOURCE=200809L` before the first include to enable `clock_gettime(CLOCK_MONOTONIC)` fallback), PRNG (`rf_shim_rand_u64`), yield/schedule (`rf_shim_yield`), and I/O event hooks (`rf_shim_io_event`), delegating cleanly through `rf_seams_t`.
 3. **Optional interposition bridges ([examples/legacy_interposition/](../examples/legacy_interposition/)):** strictly isolated outside `replayfold_core` / `replayfold_c`:
    - `win_hook_table.h` / `win_hook_table.c` (Windows hook-table redirection interface, zero 3rd-party detour deps; install single-threaded).
    - `posix_wrap_bridge.c` (Linux/POSIX link-time `--wrap` reference bridge — **not** `LD_PRELOAD`, **not** async-signal-safe; CI/source-only, unverified locally on Windows).

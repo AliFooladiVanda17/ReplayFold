@@ -1,8 +1,8 @@
 # Equivalence-Preserving Trace Folding (`RFTF` v1), Merkle Commitments & Causal Fault Minimization
 
-Status: Authoritative specification for [merkle.hpp](../include/replayfold/merkle.hpp), [fold.hpp](../include/replayfold/fold.hpp), and [causal_reduce.hpp](../include/replayfold/causal_reduce.hpp). See [ADR-0004](ADR/0004-folding-merkle-and-causal-reduction.md).
+Status: Authoritative specification for [merkle.hpp](../core/include/replayfold/merkle.hpp), [fold.hpp](../core/include/replayfold/fold.hpp), and [causal_reduce.hpp](../core/include/replayfold/causal_reduce.hpp). See [ADR-0004](ADR/0004-folding-merkle-and-causal-reduction.md).
 
-All existing JSONL v1, `RFTB` v1 ([CAUSAL_TRACE.md](CAUSAL_TRACE.md)), `src/reduce.hpp`, and CLI commands remain unchanged.
+All existing JSONL v1, `RFTB` v1 ([CAUSAL_TRACE.md](CAUSAL_TRACE.md)), `core/src/reduce.hpp`, and CLI commands remain unchanged.
 
 ---
 

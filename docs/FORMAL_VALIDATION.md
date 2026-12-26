@@ -1,14 +1,14 @@
 # Formal Trace Validation, Invariant Monitors & `.rfbundle` Proof Bundles
 
-Status: Authoritative specification for [monitor.hpp](../include/replayfold/monitor.hpp), [formal_export.hpp](../include/replayfold/formal_export.hpp), and [proof_bundle.hpp](../include/replayfold/proof_bundle.hpp). See [ADR-0005](ADR/0005-monitors-formal-export-and-proof-bundles.md).
+Status: Authoritative specification for [monitor.hpp](../core/include/replayfold/monitor.hpp), [formal_export.hpp](../core/include/replayfold/formal_export.hpp), and [proof_bundle.hpp](../core/include/replayfold/proof_bundle.hpp). See [ADR-0005](ADR/0005-monitors-formal-export-and-proof-bundles.md).
 
-All existing JSONL v1, `RFTB` v1 ([CAUSAL_TRACE.md](CAUSAL_TRACE.md)), `RFTF` v1 ([FOLDING.md](FOLDING.md)), `src/reduce.hpp`, and prior 11 CLI commands remain unchanged.
+All existing JSONL v1, `RFTB` v1 ([CAUSAL_TRACE.md](CAUSAL_TRACE.md)), `RFTF` v1 ([FOLDING.md](FOLDING.md)), `core/src/reduce.hpp`, and prior 11 CLI commands remain unchanged.
 
 ---
 
 ## 1. Domain Tags (Non-Overlapping with `merkle.hpp`)
 
-- `0x00`..`0x06`: Defined in [merkle.hpp](../include/replayfold/merkle.hpp).
+- `0x00`..`0x06`: Defined in [merkle.hpp](../core/include/replayfold/merkle.hpp).
 - `0x07`: `kDomainMonitorSpec` — `SHA256(0x07 || canonical_spec_json_bytes)`
 - `0x08`: `kDomainProofBundle` — `SHA256(0x08 || manifest_sha256 || trace_payload_sha256 || trace_merkle_root || spec_sha256 || report_sha256)`
 

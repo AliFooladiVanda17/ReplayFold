@@ -131,9 +131,9 @@ Multi-bay loading-bay arbitration with separate dispatcher ownership and per-rov
 
 ## 6. Generic Reduction & Time-Travel Contract
 
-- `src/reduce.hpp` is header-only and completely independent of rover or bay types.
+- `core/src/reduce.hpp` is header-only and completely independent of rover or bay types.
 - Strategies: `single_delete` (baseline), `ddmin` (ordered complement-based delta debugging), `hierarchical` (chunk-level coarse-to-fine reduction), and `dependency` (advisory causal/model-rule candidate ordering; replay still confirms every acceptance).
 - Acceptance gate: `status == target_reproduced && failure_key == baseline_target`. All other verdicts are rejected.
 - `one_minimal_verified = true` **only** after an uninterrupted final exhaustive single-deletion pass over every item in the exact retained sequence confirms zero deletions preserve `baseline_target`, followed by a cold re-import replay check. Global shortest length is never claimed.
-- Prefix checkpoint cache (outside `src/reduce.hpp`) keys entries by exact `(model, policy, fault_config, initial_state, exact_prefix_events)` — never a bare hash without full equality check — and is cross-checked against cold replay.
+- Prefix checkpoint cache (outside `core/src/reduce.hpp`) keys entries by exact `(model, policy, fault_config, initial_state, exact_prefix_events)` — never a bare hash without full equality check — and is cross-checked against cold replay.
 - Time travel stores full runtime + independent observer + pending-delivery queue state at checkpoints and invalidates caches on any trace edit.
