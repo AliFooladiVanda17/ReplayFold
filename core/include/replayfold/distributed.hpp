@@ -98,7 +98,8 @@ Verdict DecodeWireHeader32(std::span<const std::uint8_t, 32> bytes, TraceContext
  * @brief Formats `ctx` as W3C `traceparent` (55 bytes) and ReplayFold `tracestate` entry.
  *
  * Caller provides output buffers (`tp_out.size() >= 56` for NUL termination if desired, or `>= 55`
- * for exact length written via `tp_len`). Zero heap allocations.
+ * for exact length written via `tp_len`). Rejects all-zero `trace_id` and `origin_event_id == 0`
+ * symmetrically with `ParseW3cTraceHeaders`. Zero heap allocations.
  */
 Verdict FormatW3cTraceHeaders(const TraceContext& ctx, char* tp_buf, std::size_t tp_cap,
                               std::size_t* tp_len, char* ts_buf, std::size_t ts_cap,

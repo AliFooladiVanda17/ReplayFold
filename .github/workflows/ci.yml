@@ -39,7 +39,10 @@ jobs:
       - name: Run Python oracle and CLI suite
         env:
           REPLAYFOLD_BIN: build/linux-gcc-release/replayfold
-        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+          REPLAYFOLD_LIB_PATH: build/linux-gcc-release/libreplayfold_c.so
+        run: |
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+          python3 -m unittest discover -s bindings/python/tests -v
       - name: Check ELF symbol export hygiene and POSIX interposition bridges
         run: |
           syms="$(nm -D --defined-only --format=posix build/linux-gcc-release/libreplayfold_c.so | awk '$2 ~ /^[TDBRWVGSui]$/ {print $1}')"
@@ -133,7 +136,10 @@ jobs:
       - name: Run Python oracle and CLI suite
         env:
           REPLAYFOLD_BIN: build/win-msvc-release/replayfold.exe
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+          REPLAYFOLD_LIB_PATH: build/win-msvc-release/replayfold_c.dll
+        run: |
+          python -m unittest discover -s tests -p "test_*.py" -v
+          python -m unittest discover -s bindings/python/tests -v
       - name: Check reproducible docs/index.html drift
         run: python tools/report.py --cli build/win-msvc-release/replayfold.exe --out docs/index.html --check-drift
       - name: Install and verify out-of-tree CMake consumers and FetchContent
@@ -198,9 +204,10 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation, JS syntax, and Studio unit tests
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_distributed_oracle.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py examples/distributed_exchange/run_demo.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py benchmarks/run_m8_benchmarks.py scripts/package_release.py packaging/conan/conanfile.py
-          node --check web/viewer.js workbench/studio_core.js workbench/studio.js
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_distributed_oracle.py tests/test_polyglot_interop.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py examples/distributed_exchange/run_demo.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py benchmarks/run_m8_benchmarks.py scripts/package_release.py packaging/conan/conanfile.py bindings/python/src/replayfold/_ffi.py bindings/python/src/replayfold/sdk.py bindings/python/src/replayfold/__init__.py bindings/python/tests/test_python_sdk.py
+          node --check web/viewer.js workbench/studio_core.js workbench/studio.js bindings/typescript/src/index.js
           node --test tests/test_studio_core.mjs
+          node --test bindings/typescript/tests/sdk.test.mjs
       - name: Check C/C++ formatting (clang-format)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
@@ -215,3 +222,41 @@ jobs:
           name: replayfold-offline-viewer
           path: docs/index.html
           if-no-files-found: ignore
+
+  multilang-bindings-linux:
+    name: Bindings (TypeScript, Rust, Go, .NET on Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build replayfold_c shared library (Linux GCC)
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build g++
+          cmake --preset linux-gcc-release
+          cmake --build --preset linux-gcc-release
+          node --version
+          cargo --version
+          go version
+          dotnet --version
+      - name: Type-check and test TypeScript SDK
+        run: |
+          node --test bindings/typescript/tests/sdk.test.mjs
+          mkdir -p /tmp/rf-ts-check
+          npm --prefix /tmp/rf-ts-check install --no-save typescript@5.7.3
+          /tmp/rf-ts-check/node_modules/.bin/tsc --noEmit -p bindings/typescript/tsconfig.json
+      - name: Test Rust SDK workspace
+        env:
+          REPLAYFOLD_LIB_DIR: ${{ github.workspace }}/build/linux-gcc-release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/linux-gcc-release
+        run: cargo test --manifest-path bindings/rust/Cargo.toml
+      - name: Test Go cgo binding
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/build/linux-gcc-release -lreplayfold_c
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/linux-gcc-release
+        run: |
+          cd bindings/go
+          go test -v ./...
+      - name: Test .NET 8 P/Invoke binding
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/linux-gcc-release
+        run: dotnet run --project bindings/dotnet/tests/ReplayFold.Sdk.Tests

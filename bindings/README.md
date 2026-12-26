@@ -1,12 +1,13 @@
 # Language Bindings
 
-Reserved for future safe, idiomatic bindings layered exclusively over the ABI-stable C99 SDK ([`sdk/c/include/replayfold/replayfold_c.h`](../sdk/c/include/replayfold/replayfold_c.h)):
+Safe, idiomatic multi-language SDKs backed by the ABI-stable C99 `replayfold_c` v1.1 shared library (`51` `rf_*` exports), keeping one unified mental model (`Context`, `Recorder`, `Span`, `send`/`recv`, `checkpoint`, `encode_binary_header`/`decode_binary_header`, `format_w3c_headers`/`parse_w3c_headers`, `ShmRing`, `Monitor`, `Replay`, and `.rfbundle` v1 verification).
 
-- Python (`ctypes` / `cffi` or native wheel)
-- Rust (`replayfold-sys` + safe wrapper)
-- Go (`cgo`)
-- C# / .NET (`P/Invoke`)
+| Language | Directory | Backend | Local Verification Status |
+| --- | --- | --- | --- |
+| **Python** (`>=3.9`) | [`python/`](python/) | `ctypes` -> `replayfold_c.{dll,so,dylib}` (`py.typed`, `pyproject.toml`) | **Verified locally** (Windows MSVC & Clang DLLs) |
+| **Node.js / TypeScript** (`>=18`) | [`typescript/`](typescript/) | Pure ESM + strict `.d.ts`, `AsyncLocalStorage`, `RFTB` v1 writer, CLI bridge, optional native loader | **Verified locally** (`node --test`) |
+| **Rust** (`2021`) | [`rust/`](rust/) | `replayfold-sys` (`#[repr(C)]`) + safe `replayfold` (`Arc`, `SpanGuard`, `Drop`) | CI-configured (`cargo`/`rustc` absent locally) |
+| **Go** (`>=1.22`) | [`go/`](go/) | `cgo` (`context.Context`, `defer span.End()`, `HTTPMiddleware`) | CI-configured (`go` absent locally) |
+| **C# / .NET** (`net8.0`) | [`dotnet/`](dotnet/) | `P/Invoke` (`CallingConvention.Cdecl`, `SafeHandle`, `ReadOnlySpan<byte>`) | CI-configured (`dotnet` absent locally) |
 
-Binding packages must target the installed `ReplayFold::c_shared` / `ReplayFold::c_static` ABI and never link directly against internal C++ headers in `core/src/`.
-
-> **Status:** Architectural placeholder (no language bindings are shipped in `v0.1.x`).
+See [`tests/test_polyglot_interop.py`](../tests/test_polyglot_interop.py) for the live 4-runtime distributed causal stitch test (**Python -> pure C99 -> C++ -> Node.js -> Python**).
