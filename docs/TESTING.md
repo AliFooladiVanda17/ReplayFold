@@ -53,12 +53,12 @@ Exact counts from [STATUS.md](STATUS.md) (Windows 11, PowerShell `5.1.26100.1024
 | Windows MSVC `19.44.35229` Release (`win-msvc-release`) | **Locally verified** | Built with 0 warnings; CTest `7/7` executables (`100%`) passed |
 | Windows Clang `21.1.8` Debug & Release (`win-clang-debug`, `win-clang-release`) | **Locally verified** | Built with 0 warnings; CTest `7/7` executables (`100%`) passed |
 | Windows Clang `21.1.8` ASan & UBSan (`win-clang-asan-rel`, `win-clang-ubsan-mt`) | **Locally verified** | CTest `7/7` executables passed (`13.69s` / `41.70s`), 0 bugs/UB |
-| Formatting (`clang-format --dry-run --Werror`) | **Locally verified** | Exit `0` across `include/`, `src/`, and `tests/*.{hpp,cpp}` |
+| Formatting (`clang-format --dry-run --Werror`) | **Locally verified** | Exit `0` across `core/`, `sdk/`, `cli/`, `tests/`, `benchmarks/`, and `examples/` |
 | Python `3.13.3` (`test_spec_oracle` + `test_cli` + `test_report` + `test_ai_adapter`) | **Locally verified** | `50/50` passed (`14.968s`: `30` oracle + `10` CLI + `6` `report.py` + `4` AI adapter) |
 | VS multi-config (`win-vs-msvc`) | **Not verified locally** | Preset exists in [CMakePresets.json](../CMakePresets.json) |
 | Linux GCC Debug & Release (`linux-gcc-debug`, `linux-gcc-release`) | **CI-configured only** | In [.github/workflows/ci.yml](../.github/workflows/ci.yml); WSL unavailable (`E_ACCESSDENIED`) |
 | Linux Clang ASan + UBSan (`linux-clang-asan`) | **CI-configured only** | In [.github/workflows/ci.yml](../.github/workflows/ci.yml); not executed locally |
-| Docker [Containerfile](../Containerfile) (`debian:bookworm-slim`) | **Unverified locally** | Docker unavailable on this host (unpinned base tag) |
+| Docker [packaging/Containerfile](../packaging/Containerfile) (`debian:bookworm-slim`) | **Unverified locally** | Docker unavailable on this host (unpinned base tag) |
 | Remote GitHub Actions workflow | **Never executed remotely** | Local Git repository only; no remote configured |
 | GNU Make wrapper ([Makefile](../Makefile)) | **Unverified locally** | GNU Make unavailable on Windows |
 | Live browser / WCAG 2.2 AA viewer checks & `docs/index.html` drift | **Locally verified (CDP + WCAG)** | `30/30` live headless Chrome CDP checks, `0` console/external errors, automated contrast min `4.99:1`, `3` real PNGs under `docs/assets/`, `report.py --check-drift` pass (`348,539` bytes); manual NVDA/VoiceOver narration pending |

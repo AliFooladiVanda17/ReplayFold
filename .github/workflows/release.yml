@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-windows:
+    name: Package Windows x64 (MSVC)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Validate release tag format
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ($env:TAG_NAME -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?$') {
+            throw "Invalid release tag format: $($env:TAG_NAME)"
+          }
+          "RF_VER=$($env:TAG_NAME.Substring(1))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build, test, install, package, and verify (Windows x64)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --preset win-msvc-release || exit /b 1
+          cmake --build --preset win-msvc-release || exit /b 1
+          ctest --preset win-msvc-release || exit /b 1
+          cmake --install build/win-msvc-release --prefix "%RUNNER_TEMP%\rf-prefix" || exit /b 1
+          python scripts/package_release.py --prefix "%RUNNER_TEMP%\rf-prefix" --version "%RF_VER%" --os windows --arch x64 --out-dir dist-windows --verify-package || exit /b 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows-x64
+          path: |
+            dist-windows/*.zip
+            dist-windows/SHA256SUMS.txt
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Ubuntu x64 (GCC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build g++
+      - name: Build, test, install, package, and verify (Linux x64)
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?$ ]]; then
+            echo "Invalid release tag format: ${TAG_NAME}" >&2
+            exit 1
+          fi
+          RF_VER="${TAG_NAME#v}"
+          cmake --preset linux-gcc-release
+          cmake --build --preset linux-gcc-release
+          ctest --preset linux-gcc-release
+          cmake --install build/linux-gcc-release --prefix "${RUNNER_TEMP}/rf-prefix"
+          python3 scripts/package_release.py --prefix "${RUNNER_TEMP}/rf-prefix" --version "${RF_VER}" --os linux --arch x64 --out-dir dist-linux --verify-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-linux-x64
+          path: |
+            dist-linux/*.tar.gz
+            dist-linux/SHA256SUMS.txt
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS arm64 (AppleClang)
+    runs-on: macos-14
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@8d9ed9ac5c53483de85588cdf95a591a75ab9f55 # v5.5.0
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Build, test, install, package, and verify (macOS arm64)
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?$ ]]; then
+            echo "Invalid release tag format: ${TAG_NAME}" >&2
+            exit 1
+          fi
+          RF_VER="${TAG_NAME#v}"
+          cmake --preset macos-clang-release
+          cmake --build --preset macos-clang-release
+          ctest --preset macos-clang-release
+          cmake --install build/macos-clang-release --prefix "${RUNNER_TEMP}/rf-prefix"
+          python3 scripts/package_release.py --prefix "${RUNNER_TEMP}/rf-prefix" --version "${RF_VER}" --os macos --arch arm64 --out-dir dist-macos --verify-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos-arm64
+          path: |
+            dist-macos/*.tar.gz
+            dist-macos/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [package-windows, package-linux, package-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          path: downloaded-artifacts
+      - name: Merge SHA256SUMS and verify all release archives
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp downloaded-artifacts/release-*/*.zip release-assets/ 2>/dev/null || true
+          cp downloaded-artifacts/release-*/*.tar.gz release-assets/ 2>/dev/null || true
+          LC_ALL=C sort -k2 downloaded-artifacts/release-*/SHA256SUMS.txt > release-assets/SHA256SUMS.txt
+          test "$(wc -l < release-assets/SHA256SUMS.txt)" -eq 3
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          ls -la
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="docs/RELEASE_NOTES_${TAG_NAME}.md"
+          EXTRA_ARGS=()
+          if [[ "${TAG_NAME}" =~ -(rc|alpha|beta)(\.|-|[0-9]|$) ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          if [ -f "${NOTES_FILE}" ]; then
+            gh release create "${TAG_NAME}" release-assets/* \
+              --title "ReplayFold ${TAG_NAME}" \
+              --notes-file "${NOTES_FILE}" \
+              "${EXTRA_ARGS[@]}"
+          else
+            gh release create "${TAG_NAME}" release-assets/* \
+              --title "ReplayFold ${TAG_NAME}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi

@@ -4,13 +4,13 @@ This document gives a factual record of AI assistance used to build ReplayFold a
 
 ## 1. Multi-Agent Development Workflow
 
-Eight custom agent roles are registered under `.agents/agents/` (ignored by Git) and mapped to milestones in [docs/PLAN.md](docs/PLAN.md):
+Eight custom agent roles are registered under `.agents/agents/` (ignored by Git) and mapped to project phases in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/STATUS.md](docs/STATUS.md):
 
 | Agent Role | Scope | Recorded Status |
 | --- | --- | --- |
 | `cpp-architect` | Contracts, state machines, trace format, reducer & counterexample review | Completed in [docs/STATUS.md](docs/STATUS.md) (M0/M1 table) |
 | `verification-engineer` | Independent blind Python oracle (`tests/spec_oracle.py`, `tests/test_spec_oracle.py`), C++ & CLI suites | Completed in [docs/STATUS.md](docs/STATUS.md) (M0/M1 table) |
-| `algorithm-engineer` | Generic header-only `src/reduce.hpp` (`single_delete`, `ddmin`, `hierarchical`, `dependency`) | Completed in [docs/STATUS.md](docs/STATUS.md) (M1 table) |
+| `algorithm-engineer` | Generic header-only `core/src/reduce.hpp` (`single_delete`, `ddmin`, `hierarchical`, `dependency`, `probdd`, `wprobdd`) | Completed in [docs/STATUS.md](docs/STATUS.md) |
 | `cpp-engineer` | C++20 core, strict JSONL parser, Case A/B models, generator, CLI, export/report, review fixes | Completed in [docs/STATUS.md](docs/STATUS.md) (M1 table) |
 | `code-reviewer` | Independent read-only reviews (M1: 0 critical, 3 high, 5 medium, 3 low — addressed) | Completed in [docs/STATUS.md](docs/STATUS.md) (M1 table) |
 | `frontend-engineer` | Self-contained offline HTML viewer (`web/`, `tools/view.html`, `tools/report.py`, [docs/index.html](docs/index.html)) | Completed (including headless Chrome CDP audit) |
@@ -31,12 +31,11 @@ ReplayFold's deterministic engine, reducer, CLI, and offline viewer require **no
 ## 3. Automated Checks vs Pending Human Decisions
 
 ### Automated verification (what has run)
-- Local Windows builds & CTest (`6/6` executables) on MSVC Debug, MSVC Release, and Clang 21 Debug, plus Python `40/40` (`test_spec_oracle.py` + `test_cli.py`), as recorded in [docs/STATUS.md](docs/STATUS.md) and [docs/TESTING.md](docs/TESTING.md).
-- Reproducible release-mode benchmarks verified from raw JSON in [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md).
+- Local Windows builds & CTest (`23/23` executables) across all 6 local configs (`win-msvc-{debug,release}`, `win-clang-{debug,release}`, `win-clang-asan-rel`, `win-clang-ubsan-mt`), Python oracle/integration suites, Node Studio tests, and `scripts/package_release.py --verify-package`, as recorded in [docs/STATUS.md](docs/STATUS.md) and [docs/VERIFICATION_MATRIX.md](docs/VERIFICATION_MATRIX.md).
+- Reproducible release-mode benchmarks verified from raw JSON in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md).
 
 ### Pending human review & decisions (not performed by AI agents)
 - Independent human code review and final acceptance of all generated code, tests, and documentation.
-- Verification on Linux GCC/Clang, ASan/UBSan, Docker, remote GitHub Actions, and live browsers (see [docs/LIMITATIONS.md](docs/LIMITATIONS.md)).
-- Selection of an open-source license ([CHANGELOG.md](CHANGELOG.md)).
-- Designation of a monitored public security contact or private reporting channel ([SECURITY.md](SECURITY.md)).
-- Any decision to add a Git remote, tag a release, publish artifacts, or capture a demo video ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).
+- Verification on Linux GCC/Clang, ASan/UBSan/TSan, macOS AppleClang, Docker, and remote GitHub Actions (see [docs/LIMITATIONS.md](docs/LIMITATIONS.md)).
+- Enabling GitHub Private Vulnerability Reporting in repository settings if not already active ([SECURITY.md](SECURITY.md)).
+- Any decision to push new branches/tags, publish GitHub Releases, or capture a narrated demo video ([docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)).

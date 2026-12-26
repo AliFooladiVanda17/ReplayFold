@@ -4,7 +4,7 @@ This document records technical boundaries, resource limits, unverified environm
 
 ## 1. Resource Limits
 
-Matches [TRACE.md](TRACE.md) and `replayfold::Limits` in [types.hpp](../include/replayfold/types.hpp):
+Matches [TRACE.md](TRACE.md) and `replayfold::Limits` in [types.hpp](../core/include/replayfold/types.hpp):
 
 | Limit | Default (in-memory, implemented) | Opt-in streaming mode (specified only, **not implemented**) | Verdict on exceed |
 | --- | ---: | ---: | --- |
@@ -30,16 +30,16 @@ ReplayFold does **not** provide:
 ## 3. Minimization & Replay Semantics
 
 - **1-minimality, not global shortest**: Verified reducers confirm no single retained event can be removed without losing `baseline_target`. They do **not** guarantee the shortest possible subsequence. Coupled workloads (`retry_same_actor_512`, `dispatch_interdep_512`) empirically produce multiple distinct 1-minimal sets of different lengths (see [ALGORITHMS.md](ALGORITHMS.md) and [RESULTS.md](benchmarks/RESULTS.md)).
-- **Default stop-on-first-violation**: `ReplayOptions::validate_full_history` defaults to `false`. Events after the first invariant violation are ignored unless `--validate-full-history` is supplied. When `--validate-full-history` is enabled, a later invalid event updates `verdict` to `kInvalidHistory` and updates `diagnostic` while preserving the first `failure_key` (see [engine.hpp](../include/replayfold/engine.hpp)).
+- **Default stop-on-first-violation**: `ReplayOptions::validate_full_history` defaults to `false`. Events after the first invariant violation are ignored unless `--validate-full-history` is supplied. When `--validate-full-history` is enabled, a later invalid event updates `verdict` to `kInvalidHistory` and updates `diagnostic` while preserving the first `failure_key` (see [engine.hpp](../core/include/replayfold/engine.hpp)).
 - **Easy-demo bias in standard Case A**: Naive `actor == "0"` filtering isolates `4/512` events on `retry_std_512`, but fails completely on `retry_same_actor_512` (`512/512`) and on multi-actor Case B conflicts.
 - **Bounded internal logs & trackers**:
-  - `HandleReduce` in [main.cpp](../src/main.cpp) caps `max_trial_log_entries` at `256` (library default in [reduce.hpp](../src/reduce.hpp) is `2000`).
+  - `HandleReduce` in [main.cpp](../cli/main.cpp) caps `max_trial_log_entries` at `256` (library default in [reduce.hpp](../core/src/reduce.hpp) is `2000`).
   - `NonMonotonicityTracker` caps multi-element rejection history at `4096` sets / `262144` indices (no false positives, but not exhaustive past the cap).
   - `ExactSetDedup` caps closure deduplication at `256` sets / `32768` indices.
 
 ## 4. `PrefixCheckpointCache` v2 Overhead at Small `N`
 
-`PrefixCheckpointCache` v2 ([timetravel.cpp](../src/timetravel.cpp)) indexes prefixes by `(config, len, rolling_hash)` with O(1) bucket lookup, enforces a `max_total_events = 131072` cap alongside `max_entries = 64`, and still verifies full element-by-element `Event` equality on every hit. On updated release benchmarks ([RESULTS.md](benchmarks/RESULTS.md)), v2 cut cache overhead dramatically on `dispatch_std_2048` (`147.01 -> 66.12 ms`, `25.60 -> 15.99 MiB` RSS) and `dispatch_interdep_512` (`1505.25 -> 880.76 ms`), but `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (`0.85x`) and `retry_std_2048` (`0.92x`) because snapshot copies still dominate fast small traces:
+`PrefixCheckpointCache` v2 ([timetravel.cpp](../core/src/timetravel.cpp)) indexes prefixes by `(config, len, rolling_hash)` with O(1) bucket lookup, enforces a `max_total_events = 131072` cap alongside `max_entries = 64`, and still verifies full element-by-element `Event` equality on every hit. On updated release benchmarks ([RESULTS.md](benchmarks/RESULTS.md)), v2 cut cache overhead dramatically on `dispatch_std_2048` (`147.01 -> 66.12 ms`, `25.60 -> 15.99 MiB` RSS) and `dispatch_interdep_512` (`1505.25 -> 880.76 ms`), but `--checkpoint-cache` still trails plain `ddmin` on `dispatch_std_2048` (`0.85x`) and `retry_std_2048` (`0.92x`) because snapshot copies still dominate fast small traces:
 
 | Workload | `ddmin` med ms / RSS | `ddmin_cached` med ms / RSS | Wall Ratio | Cache H/M |
 | --- | ---: | ---: | ---: | :---: |
@@ -53,7 +53,7 @@ Therefore `--checkpoint-cache` remains **opt-in** and off by default. The CLI al
 
 ## 5. Streaming Mode (`--stream`) Scope & Tradeoffs
 
-Opt-in `--stream` mode ([stream.cpp](../src/stream.cpp)) supports `generate` and `replay` up to **1,000,000 events / 512 MiB** (measured in [RESULTS.md](benchmarks/RESULTS.md)):
+Opt-in `--stream` mode ([stream.cpp](../core/src/stream.cpp)) supports `generate` and `replay` up to **1,000,000 events / 512 MiB** (measured in [RESULTS.md](benchmarks/RESULTS.md)):
 
 - `retry_clean_1000000_stream` (`111.22 MiB`): `1,822.54 ms`, **`29.38 MiB` peak RSS** (`548,684` records/s).
 - `dispatch_clean_1000000_stream` (`134.80 MiB`): `2,876.62 ms`, **`158.61 MiB` peak RSS** (`347,630` records/s) — higher because `DispatchMachine` retains `O(events)` release/reservation observer histories.
@@ -69,10 +69,10 @@ Opt-in `--stream` mode ([stream.cpp](../src/stream.cpp)) supports `generate` and
 
 ## 7. Unverified Platforms & Tooling
 
-Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [Containerfile](../Containerfile), and [.github/workflows/ci.yml](../.github/workflows/ci.yml):
+Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [packaging/Containerfile](../packaging/Containerfile), and [.github/workflows/ci.yml](../.github/workflows/ci.yml):
 
 - **Linux GCC / Clang builds & Linux ASan/UBSan**: configured in CI, **not executed locally** (WSL returned `E_ACCESSDENIED`). (Windows Clang 21 ASan and UBSan **were** verified locally: `7/7` CTest passed.)
-- **Docker container (`Containerfile`)**: **not built or run locally** (Docker unavailable; uses unpinned `debian:bookworm-slim` tag).
+- **Docker container (`packaging/Containerfile`)**: **not built or run locally** (Docker unavailable; uses unpinned `debian:bookworm-slim` tag).
 - **GNU Make (`Makefile`)**: **not tested locally** (unavailable on Windows).
 - **Remote GitHub Actions**: **never executed** (no remote configured; local Git only).
 - **Manual screen-reader narration (NVDA/VoiceOver)**: not run. (Live headless Chrome CDP audit + automated WCAG 2.2 AA luminance checks passed with min `4.99:1` contrast.)
@@ -87,6 +87,6 @@ Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [Containerfile](../Contain
 
 ## 9. Remaining Technical Risks
 
-- Custom zero-dependency JSON parser (`src/json_strict.cpp`) has strong unit tests, deterministic mutation fuzz smoke coverage (`tests/test_fuzz_smoke.cpp`: `25k` mutated + `5k` random inputs), and passed Windows Clang 21 ASan/UBSan (`7/7`), but has not run a continuous standalone `libFuzzer` campaign.
+- Custom zero-dependency JSON parser (`core/src/json_strict.cpp`) has strong unit tests, deterministic mutation fuzz smoke coverage (`tests/test_fuzz_smoke.cpp`: `25k` mutated + `5k` random inputs), and passed Windows Clang 21 ASan/UBSan (`7/7`), but has not run a continuous standalone `libFuzzer` campaign.
 - Heavily coupled histories (`dispatch_interdep_512`) still cause high evaluation counts under `ddmin` (`15,010`) and `dependency` (`6,116`) when hints cannot disconnect events.
 - `replayfold` has not been audited or certified for safety-critical or hostile multi-tenant environments.

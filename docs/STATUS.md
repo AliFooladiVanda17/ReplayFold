@@ -1,10 +1,35 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local Verified)
+Last updated: 2026-12-26 (Milestone 11: Monorepo Layout, Public Header Doxygen & Docs Streamlining — Local Verified)
 
 ## Current State
 
-- **Release status: Release-Candidate Ready (Local Verified)** — active branch `polish/v0.1-ux-docs-standards` (branched off `main` at `c5ce0a9`; commits `5593086..bee8364` + audit remediation local pending user push; `origin/main` at `53c3e3d`; no release tags created).
+- **Active branch: `refactor/repo-layout-and-docs`** (branched from `main` `3022ab5` with `release/v0.1` `0269e7a` merged in via `eb72ae8`; `main` untouched at `3022ab5`, `release/v0.1` untouched at `0269e7a`; no remote push, no new tags, no published release).
+- **Milestone 11 — International-Standard Project Layout, Public Header Doxygen & Simplified Docs (read-only audit Verdict: GO — 0 Critical, 0 High, 0 Medium after `Containerfile` fix):**
+  - **Monorepo reorganization (`git mv`, `64/64` pure `100%` renames):** moved core C++20 engine to `core/` (`include/replayfold/`, `src/`), C99/C++11–23 SDK & shims + export maps to `sdk/{c,cpp,shims}/`, CLI & query bridge to `cli/`, Canvas2D Studio to `workbench/`, packaging templates/manifests/Containerfile to `packaging/{cmake,conan,vcpkg,Containerfile}`, and kept offline Case A/B viewer assets under `web/` & `tools/`. Added honest placeholder `README.md` files for `plugins/` (`sdk/`, `first_party/`), `bindings/`, and `mcp/`, plus index READMEs for `examples/` and `packaging/`.
+  - **Build/CI/packager parity:** updated `CMakeLists.txt`, `tests/CMakeLists.txt` (added `core/include` private include dir on `test_c_sdk_abi`), `examples/legacy_integration/CMakeLists.txt`, `.gitignore`, `.github/workflows/ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `packaging/Containerfile` (added `COPY web/ web/` and `COPY workbench/ workbench/` for in-container `unittest`), `packaging/conan/conanfile.py` (`export_sources()`), `scripts/package_release.py`, `tools/studio_server.py`, `tests/test_studio_core.mjs`, `tests/fuzz_trace.cpp`, and `core/src/pal.hpp`.
+  - **Public header Doxygen & ABI safety:** added concise Doxygen doc comments covering ownership/lifetime, thread safety, and error codes across all `15` public headers (`12` core + `3` SDK/shim) with `0` non-comment code changes (strict C99 `/* ... */` / `/** ... */` only in `replayfold_c.h` and `legacy_shims.h`). Also corrected `rf_recorder_close` (`RF_ERR_INVALID_ARG` on `NULL`) and `WriteFileAtomic` `@return` comments from audit Low findings.
+  - **Simplified documentation:** replaced obsolete M0–M5 `docs/PLAN.md` (`git rm`) with 1-page [ARCHITECTURE.md](ARCHITECTURE.md) (with Mermaid module-dependency diagram) and concise authoritative [REQUIREMENTS.md](REQUIREMENTS.md); updated paths/links across `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AI_USAGE.md`, and active `docs/*.md` (`0` broken relative links across all markdown files).
+  - **Milestone 11 verification gates (exact observed results):**
+    | Gate | Result |
+    | --- | --- |
+    | `win-msvc-debug` / `win-msvc-release` | **`23/23`** (`60.50s` / `23.90s`, `0` warnings) |
+    | `win-clang-debug` / `win-clang-release` | **`23/23`** (`44.14s` / `26.60s`, `0` warnings) |
+    | `win-clang-asan-rel` (LLVM 21 runtime DLL first on `PATH`) | **`23/23`** (`16.76s`, `0` ASan errors) |
+    | `win-clang-ubsan-mt` | **`23/23`** (`61.48s`, `0` UB errors; 5 benign `clang_rt.ubsan_standalone` `LNK4217` per exe) |
+    | `cmake --install` + out-of-tree consumers + `FetchContent` | MSVC & Clang: **`15`** flattened headers, **`0`** build-tree leaks, **`4/4`** `consumer_cmake`, **`1/1`** `consumer_fetchcontent` |
+    | DLL exports (`llvm-readobj --coff-exports`) | **`38/38`** `rf_*` exports on both MSVC & Clang DLLs (`0` non-`rf_*`) |
+    | Python suite (`REPLAYFOLD_BIN=build/win-msvc-release/replayfold.exe`) | **`62/62`** (`17.477s`) |
+    | Studio JS (`node --check` + `node --test tests/test_studio_core.mjs`) | **`7/7`** (`116.7104ms`) |
+    | Formatting / `py_compile` / report drift | `clang-format OK (98 files)`, `py_compile OK`, `report.py --check-drift` OK (`348,539 B`) |
+    | Release packager (`scripts/package_release.py --verify-package`) | **`VERIFIED OK`** (`15,331,712 B`, SHA-256 `276cdf93e83716192d84183ddebfdab50aad626f077828e362146a736b6f8259`) |
+- **Release status: Release-Candidate Ready (Local Verified)** — prior `release/v0.1` (`0269e7a`) details retained below:
+- Release engineering (`release/v0.1`, read-only audit Verdict: GO — 0 Critical, 0 High, 0 Medium):
+  - **Deterministic packager (`scripts/package_release.py`):** stages `replayfold-<version>-<os>-<arch>/` (`bin/`, `include/replayfold/`, `lib/`, `studio/`, `examples/legacy_integration/`, `README.md`, `CHANGELOG.md`, `LICENSE`, `SECURITY.md`) with reproducible `.zip` / `.tar.gz` metadata + `SHA256SUMS.txt` and `--verify-package` (strict SHA-256 + zip-slip/tar-slip/symlink protections, `--version`, packaged `studio/generate_studio_samples.py` + `verify-cpg` + `bundle-verify --require-causal-order`, `studio_server.STUDIO_DIR` check, and external out-of-tree pure C99 CMake `find_package(ReplayFold)` consumer). Verified locally against `win-msvc-release` (`15,326,227 B`, SHA-256 `1bfe3d8ab3bd2dd09666c43464cb8f310d01d86b6f77ce8384f521d5f20550f0`, two independent runs byte-identical via `fc /b`), `.tar.gz` builder exercised (`15,080,984 B`), and negative zip-slip/tar-slip/symlink/reparse/FIFO/duplicate-SHA256/ADS/token tests passed.
+  - **Relocatable Studio tools (`tools/studio_server.py`, `tools/generate_studio_samples.py`):** work identically in both the source tree (`tools/`) and extracted release archives (`studio/`).
+  - **Automated Release workflow (`.github/workflows/release.yml`):** tag-triggered (`v*`), top-level `contents: read`, `contents: write` scoped strictly to `publish-release`, all 11 actions pinned to verified 40-char SHAs (matching `ci.yml` + `actions/download-artifact` `v4.2.1`), `TAG_NAME` passed via `env:` (no raw `${{ github.ref_name }}` in `run:`), builds/tests/packages/verifies Windows x64, Ubuntu x64, and macOS arm64, merges/checks `SHA256SUMS.txt`, and publishes via `gh release create` with automatic `--prerelease` for `-rc`/`-alpha`/`-beta` tags. **CI-configured; unexecuted remotely.**
+  - **Publication-ready notes (`docs/RELEASE_NOTES_v0.1.0.md`) & aligned `CHANGELOG.md`:** verbatim `ff17d55` (`dirty=false`) metrics, honest external solver (`z3`/`cvc5`/`tlc`) and CI-configured platform disclosures.
+  - **Release-prep verification gates:** `clang-format --dry-run --Werror`, `py_compile` (incl. `scripts/package_release.py`), `node --check`, `node --test tests/test_studio_core.mjs` (`7/7` in `69.0521ms`), all 6 local CTest configs (`23/23` each), and Python suite (`62/62` in `14.467s`).
 - UX, docs & governance branch (`polish/v0.1-ux-docs-standards`, `5593086..ff17d55` + this benchmark refresh):
   - **Studio UX overhaul (`5593086`, `web/studio/`, `tests/test_studio_core.mjs`):** 1-click sample switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic status badges with icons (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), collapsible right-hand Inspector drawer (`i`), `?` Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons (Merkle root, `.rfbundle` hash, CLI repro command, TLA+/SMT previews). Verified in live headless Chrome (`2×` HiDPI, `page_errors: []`, `collapsed_ok: true`, `help_open: true`, `131,072` events `257` DOM nodes / `2.4 ms` steady-state render).
   - **Architecture SVG & Studio screenshots (`d4636a7`, `docs/assets/`):** theme-friendly vector `architecture.svg` (valid XML) + visually inspected `studio-overview.png`, `studio-causal-cone.png`, and `studio-diff.png` (zero clipping after CSS/label pass).
@@ -203,6 +228,9 @@ Last updated: 2026-12-25 (Milestone 9 Final: Release-Candidate Ready — Local V
 - `d4636a7` — `docs(assets): add architecture SVG and high-DPI Studio screenshots`
 - `39c9275` — `chore(governance): add CoC, YAML issue forms, LF rules, and changelog`
 - `ff17d55` — `docs(readme): align hero view, architecture SVG, and 3-path navigation`
+- `bee8364` — `perf(bench): refresh Release benchmarks on clean ff17d55 tree`
+- `435482a` — `fix(studio): guard lossy/mismatch badges, copy status, and key casing`
+- `81980e5` — `docs(audit): label SVG stage 04 and correct origin/main SHA in STATUS` (latest commit on `polish/v0.1-ux-docs-standards`, base for `release/v0.1`)
 
 ## Milestone Checklist
 

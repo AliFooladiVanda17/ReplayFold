@@ -17,11 +17,11 @@ JSONL v1 (`replayfold.trace`, `schema_version = 1`), existing `replayfold_core` 
    - Framed chunks with 16-byte header + payload + 4-byte CRC32C (Castagnoli `0x82F63B78` reflected, pure portable `constexpr` slice-by-8). Unknown chunks with `kOptional` are CRC-verified and stream-skipped in fixed scratch buffers; unknown mandatory chunks/flags are rejected.
    - Mandatory 64-byte `kEofTrailer` (`0xFFFF`, `"RFTE"`, exact counts, optional `kChunkIndex` offset, `trailer_offset`, CRC32C) so clean completion (`kEofComplete`) is cleanly distinguished from chunk-boundary crash truncation (`kEofTruncatedCleanBoundary`) and mid-record truncation (`kEofTruncatedMidRecord`).
    - All multi-byte fields decoded/encoded solely via byte shifts / `std::memcpy` with overflow-safe bounds checks and zero aliasing casts.
-2. **Dual Causal Clocks (`include/replayfold/causal_clock.hpp`):**
+2. **Dual Causal Clocks (`core/include/replayfold/causal_clock.hpp`):**
    - `VectorClock`: canonical sparse sorted `(actor_id, counter)` pairs for fixed/small actor sets with bounded `max_actors`.
    - `IntervalTreeClock` (ITC, Almeida, Shoker, Baquero 2008): flat index-based `(Id, Event)` binary trees with mandatory canonical `Norm`, explicit `Peek` (zero `Id` consumed), `kOverlappingIds` detection on `Join`, lexicographic `GrowCost`, and iterative canonical ULEB128 codec bounded by `max_itc_depth` / `max_itc_nodes`.
    - `IsConsistentCut`: tri-state (`kConsistent`, `kConsistentWithGap`, `kInconsistent`) verifying causal-edge closure, program-order closure, and pairwise clock happens-before closure (avoiding the false-positive `join(C)` shortcut).
-3. **Wait-Free/Lock-Free Per-Thread Recorder (`include/replayfold/recorder.hpp`):**
+3. **Wait-Free/Lock-Free Per-Thread Recorder (`core/include/replayfold/recorder.hpp`):**
    - Power-of-2 bounded SPSC ring buffer per thread with explicit `alignas(64)` cache-line separation and preallocated 512-byte inline slots (zero hot-path heap allocation, zero global mutex).
    - Explicit `BackpressurePolicy::{kBlock, kDropWithMarker, kFlushAsync}`. Never silently drops events: `kDropWithMarker` (and overflow under `kFlushAsync`) records gaps in producer-local counters and a Boehm C++20 UB-free atomic seqlock mailbox with `snap_head` ordering gate so even final drops before thread exit or idle `Flush()` emit explicit `kDiscontinuityGap` records.
    - Thread retirement and `Recorder::~Recorder()` lifetime safety via `std::shared_ptr<ProducerRing>` + `std::shared_ptr<WakeState>` keyed by monotonic `recorder_id_` with zero `Recorder*` back-pointers.

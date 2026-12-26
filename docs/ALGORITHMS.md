@@ -4,7 +4,7 @@ This document covers deterministic sampling, simulated queue-limit checking, gen
 
 ## 1. Deterministic Sampling (`SplitMix64`)
 
-Defined in [scheduler.hpp](../src/scheduler.hpp) with fixed constants so MSVC, Clang, and GCC emit identical sequences:
+Defined in [scheduler.hpp](../core/src/scheduler.hpp) with fixed constants so MSVC, Clang, and GCC emit identical sequences:
 
 - `Next()` increments state by `0x9E3779B97F4A7C15ULL`, applies two xorshift-multiply mixes (`0xBF58476D1CE4E5B9ULL`, `0x94D049BB133111EBULL`), and returns `z ^ (z >> 31U)`.
 - `NextBounded(bound)` eliminates modulo bias via rejection sampling: it computes `threshold = (0ULL - bound) % bound` (i.e., `2^64 mod bound`) and rejects draws `< threshold` before returning `r % bound`. For `bound <= 1`, it returns `0`.
@@ -13,7 +13,7 @@ Expected draws per sample are strictly `< 2` (and near `1` when `bound << 2^64`)
 
 ## 2. Simulated Queue-Limit Sweep (`CheckSimulatedQueueLimit`)
 
-Implemented in `src/scheduler.cpp` (declared in [scheduler.hpp](../src/scheduler.hpp)):
+Implemented in `core/src/scheduler.cpp` (declared in [scheduler.hpp](../core/src/scheduler.hpp)):
 
 - Each delayed event with `emit_tick < tick` contributes two half-open `[emit_tick, tick)` transitions:
   - admission: `{at = emit_tick, is_emit = true, event_id}`
@@ -22,14 +22,14 @@ Implemented in `src/scheduler.cpp` (declared in [scheduler.hpp](../src/scheduler
 - A single scan maintains `in_flight`; if `in_flight > effective_queue_limit`, it returns `Verdict::kResourceExhaustion` (`simulated_queue_overflow`) with the offending `event_id`.
 - **Complexity**: `O(D log D)` time and `O(D)` memory where `D` is the count of delayed events — independent of `queue_limit` value and tick span (e.g., ticks near `UINT64_MAX` allocate zero tick-indexed arrays).
 
-## 3. Generic Reduction Contract ([reduce.hpp](../src/reduce.hpp))
+## 3. Generic Reduction Contract ([reduce.hpp](../core/src/reduce.hpp))
 
 Every strategy operates on strictly ordered subsequences of `input` (length `N`), preserving original `event_id` values:
 
 - **Acceptance gate**: A trial is accepted iff `pred.status == Verdict::kTargetReproduced && pred.failure_key.has_value() && *pred.failure_key == baseline_target`.
 - **Rejected verdicts**: `kClean`, `kInvalidHistory`, `kMalformedInput`, `kDifferentFailure` (or mismatched `failure_key`), `kResourceExhaustion`, and missing `failure_key`.
 - **Immediate abort verdicts**: `kInternalError`, `kCancelled`, `kBudgetExhausted`.
-- **Guarantee**: `one_minimal_verified = true` is set **only** after an uninterrupted exhaustive single-deletion pass over every item in the exact returned `reduced_items` rejects every deletion. `cold_replay_verified` is set by the caller (`src/main.cpp`) only after writing to disk, re-parsing, and replaying cold.
+- **Guarantee**: `one_minimal_verified = true` is set **only** after an uninterrupted exhaustive single-deletion pass over every item in the exact returned `reduced_items` rejects every deletion. `cold_replay_verified` is set by the caller (`cli/main.cpp`) only after writing to disk, re-parsing, and replaying cold.
 
 ## 4. Reduction Strategies
 
@@ -58,14 +58,14 @@ Consumes an optional, **strictly advisory** `DependencyHint` (`edges` of `{from_
   5. **Stage 4 (`final_verify`)**: Runs priority-ordered exhaustive single-deletion verification (ascending `(priority, -orig_index)`) while emitting `single_deletion_checks` in canonical source order.
 - **Without advisory hints**: Runs right-to-left `ddmin`, adjacent-pair sweeps (`dependency_group`), and reverse-order exhaustive `final_verify`.
 
-### CLI Model-Rule `BuildDependencyHint` ([main.cpp](../src/main.cpp))
+### CLI Model-Rule `BuildDependencyHint` ([main.cpp](../cli/main.cpp))
 
 - **Case A (`retry`)**: Links each event to the actor's previous event, each `RESTART` to the actor's most recent non-faulty `SAVE`, and each `STEP` to the previous `STEP` with the same `(actor, command_id)`. Sets `removal_priority = 2` for `target.actor` up to `trigger_idx`, `1` for `target.actor` after `trigger_idx`, and `0` for other actors.
 - **Case B (`dispatch`)**: Links `RELEASE` to the prior matching `(actor, bay, reservation_id)` `REQUEST`, and `REDELIVER` to its `causal_ref` event (inheriting the referenced `RELEASE`'s bay). Propagates `removal_priority = 2` backward across those edges from all `target.bay` events up to `trigger_idx`; `target.bay` events after `trigger_idx` get `1`; unrelated bays get `0`.
 
 ## 5. Worst-Case Calls, Memory, and Termination
 
-From [reduce.hpp](../src/reduce.hpp) (`N = input.size()`, `m = current.size()`, `E` = sanitized unique advisory edges):
+From [reduce.hpp](../core/src/reduce.hpp) (`N = input.size()`, `m = current.size()`, `E` = sanitized unique advisory edges):
 
 | Strategy | Termination Variant | Worst-Case Predicate Calls | Typical Monotone Calls (core `k`) | Extra Working Memory |
 | --- | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ From [reduce.hpp](../src/reduce.hpp) (`N = input.size()`, `m = current.size()`, 
 | `dependency` (with hints) | Bounded Stage 1 + single Stage 2 + `(m, m - n)` Stage 3 + `final_verify` | `1 + (2N + floor(log2(max(N,1)))) + (floor(N/2) + N) + (N^2 + 2N - 4) + final_verify`; `O(N^2)` | Near `O(k)` when disconnected noise drops in 1 trial | `O(N + E)` + capped dedup (`<= 256` sets, `<= 32,768` indices) |
 | `dependency` (no hints) | `(m, m - n)` + pair sweep + `final_verify` | `1 + (N^2 + 2N - 4) + floor(N^2/4) + N(N+1)/2`; `O(N^2)` | Same order as `ddmin` + pair sweep | `O(N)` |
 
-Per evaluation cost: `O(m)` candidate materialization + 1 predicate invocation + `O(N)` bounded monotonicity bookkeeping while `!non_monotonic_observed`. Trial records are capped by `options.max_trial_log_entries` (`2000` default in `src/reduce.hpp`; `256` in CLI `HandleReduce`).
+Per evaluation cost: `O(m)` candidate materialization + 1 predicate invocation + `O(N)` bounded monotonicity bookkeeping while `!non_monotonic_observed`. Trial records are capped by `options.max_trial_log_entries` (`2000` default in `core/src/reduce.hpp`; `256` in CLI `HandleReduce`).
 
 ## 6. 1-Minimality vs Global Minimum
 
@@ -94,7 +94,7 @@ Per evaluation cost: `O(m)` candidate materialization + 1 predicate invocation +
 
 ## 8. Non-Monotonicity Tracking
 
-`NonMonotonicityTracker` ([reduce.hpp](../src/reduce.hpp)) witnesses non-monotonicity whenever a candidate `A` is accepted after a strict superset `B` (`A ⊆ B`, equivalently `Removed(B) ⊆ Removed(A)`) was previously rejected:
+`NonMonotonicityTracker` ([reduce.hpp](../core/src/reduce.hpp)) witnesses non-monotonicity whenever a candidate `A` is accepted after a strict superset `B` (`A ⊆ B`, equivalently `Removed(B) ⊆ Removed(A)`) was previously rejected:
 
 - Single-element rejections from the original input are tracked unboundedly in `O(N)` bytes (`rejected_single_removal_`).
 - Multi-element rejections are capped at `kMaxTrackedRejectedSets = 4096` sets and `kMaxTrackedRejectedIndices = 262144` indices.

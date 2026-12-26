@@ -19,7 +19,7 @@ compile_commands.json
 *.ilk
 *.idb
 *.exp
-!src/replayfold_c.exp
+!sdk/c/src/replayfold_c.exp
 *.lib
 *.a
 *.so

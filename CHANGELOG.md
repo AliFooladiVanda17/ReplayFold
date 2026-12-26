@@ -7,18 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Interactive Studio UX overhaul (`web/studio/`): 1-click sample/artifact switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic badges with iconography, collapsible right-hand Inspector drawer (`i`), `?` Keyboard Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
-- Theme-friendly vector architecture diagram (`docs/assets/architecture.svg`) and high-DPI Studio screenshots (`docs/assets/studio-overview.png`, `docs/assets/studio-causal-cone.png`, `docs/assets/studio-diff.png`).
-- Open-source governance files: `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, expanded `.gitattributes` LF rules, and updated `CONTRIBUTING.md`, `SECURITY.md`, and `.github/PULL_REQUEST_TEMPLATE.md`.
-
-### Changed
-- Re-aligned `README.md` with 3-path quick navigation, installation/embedding guides, architecture SVG, and Studio screenshots.
-- Refreshed Release benchmarks (`docs/BENCHMARKS.md` and `docs/benchmarks/m8_raw_{msvc,clang}.json`) on a clean (`dirty=false`) working tree.
+- Nothing yet.
 
 ## [0.1.0] - 2026-12-25 (Local Release Candidate)
 
 ### Added
+- **Interactive Studio UX overhaul (`web/studio/`):** 1-click sample/artifact switcher (`Bounded Queue Fault`, `Pass-vs-Fail Diff`, `131k Folded Trace`, `Gap-Inconclusive`, `Local File…`), color-blind-safe semantic badges with iconography (refusing `SATISFIED` on gaps, truncations, lossy traces, or mismatches), collapsible right-hand Inspector drawer (`i`), `?` Keyboard Shortcuts & Visual Legend dialog, loading/empty states, and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
+- **Documentation & open-source governance:** theme-friendly vector architecture diagram (`docs/assets/architecture.svg`), high-DPI Studio screenshots (`docs/assets/studio-{overview,causal-cone,diff}.png`), aligned `README.md` with 3-path quick navigation, `CODE_OF_CONDUCT.md`, `.github/ISSUE_TEMPLATE/{bug_report,feature_request}.yml`, expanded `.gitattributes` LF rules, and updated `CONTRIBUTING.md`, `SECURITY.md`, and `.github/PULL_REQUEST_TEMPLATE.md`.
 - **Discrete-event simulation & reduction core (Milestones 0–3, Phase 2):**
   - Strict zero-dependency RFC 8259 / UTF-8 JSON Lines v1 parser and validator, bounded-memory `--stream` mode (up to `1M` events).
   - Case A (`retry`, 4-event golden + 512-event noise fixture) and Case B (`dispatch`, 5-event golden + 100-rover warehouse + deterministic fault profiles), `TimeTravelSession`, and `PrefixCheckpointCache` v2.
@@ -31,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Portability & packaging:** internal PAL (`src/pal.hpp`), relocatable `cmake --install` (`ReplayFold::core`, `ReplayFold::c_static`, `ReplayFold::c_shared`), LF-only `pkg-config` `.pc` files, `FetchContent` subproject guards, starter `vcpkg`/`Conan 2` manifests, macOS Mach-O `src/replayfold_c.exp`, out-of-tree consumer tests, and cross-platform golden equivalence tests.
 - **Interactive Canvas2D Studio:** bounded C++ `studio-summary`/`studio-blocks`/`studio-range` CLI endpoints, hardened loopback-only `127.0.0.1` bridge (`tools/studio_server.py`), and zero-dependency Canvas2D UI (`web/studio/`).
 - **Fuzzing, chaos stress & benchmarks:** 5 `LLVMFuzzerTestOneInput` targets + `558`-input CTest regression corpus (`tests/fuzz_corpus/`), concurrency chaos + `1,600`-seed determinism suite (`tests/test_concurrency_chaos.cpp`), and controlled MSVC/Clang Release benchmarks (`docs/BENCHMARKS.md`).
+- **Release engineering & automated packaging:** deterministic cross-platform `scripts/package_release.py` (`--verify-package` with zip-slip/tar-slip guards, SHA-256 verification, CLI/bundle checks, and out-of-tree C99 consumer test), relocatable `studio/` path resolution in `tools/studio_server.py` and `tools/generate_studio_samples.py`, tag-triggered `.github/workflows/release.yml` (least-privilege `contents: write` scoped strictly to `publish-release`), and publication-ready `docs/RELEASE_NOTES_v0.1.0.md`.
 - **Release documentation:** `docs/LEGACY_INTEGRATION_GUIDE.md`, `docs/FORMAL_MODEL.md`, `docs/ENGINEERING_PROCESS.md`, and `docs/VERIFICATION_MATRIX.md`.
 
 ### Fixed

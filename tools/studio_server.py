@@ -1,6 +1,6 @@
 """Hardened local-only (127.0.0.1) HTTP query bridge for ReplayFold Studio.
 
-Serves the zero-dependency Studio UI from web/studio/ and exposes read-only JSON
+Serves the zero-dependency Studio UI from workbench/ and exposes read-only JSON
 endpoints backed directly by the C++ `replayfold` CLI binary. Never parses raw
 binary traces in Python or JavaScript and never binds to external interfaces.
 """
@@ -20,8 +20,20 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlparse
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-STUDIO_DIR = REPO_ROOT / "web" / "studio"
+_HERE = Path(__file__).resolve().parent
+REPO_ROOT = _HERE.parent
+# Works both inside the source repo (tools/studio_server.py) and inside a
+# packaged release archive (studio/studio_server.py).
+STUDIO_DIR = _HERE if (_HERE / "index.html").is_file() else (REPO_ROOT / "workbench")
+
+
+def _default_cli_bin() -> str:
+    pkg_exe = REPO_ROOT / "bin" / ("replayfold.exe" if os.name == "nt" else "replayfold")
+    if pkg_exe.is_file():
+        return str(pkg_exe)
+    return str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe")
+
+
 ALLOWED_EXTENSIONS = {".rftb", ".rftf", ".rfbundle", ".json"}
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -510,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", required=True, help="Allowlisted artifact root directory")
     parser.add_argument(
         "--cli",
-        default=str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe"),
+        default=_default_cli_bin(),
         help="Path to replayfold CLI binary",
     )
     parser.add_argument("--host", default=LOOPBACK_HOST, help="Bind host (strictly 127.0.0.1)")

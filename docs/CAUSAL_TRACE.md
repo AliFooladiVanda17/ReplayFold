@@ -1,6 +1,6 @@
 # Portable Causal Trace Format (`RFTB` v1) & Recording Core Specification
 
-Status: Authoritative specification for `include/replayfold/causal_clock.hpp`, `include/replayfold/cpg_format.hpp`, and `include/replayfold/recorder.hpp`. See also [ADR-0003](ADR/0003-binary-causal-trace-and-clocks.md).
+Status: Authoritative specification for `core/include/replayfold/causal_clock.hpp`, `core/include/replayfold/cpg_format.hpp`, and `core/include/replayfold/recorder.hpp`. See also [ADR-0003](ADR/0003-binary-causal-trace-and-clocks.md).
 
 ReplayFold's existing JSONL v1 format (`replayfold.trace`, [TRACE.md](TRACE.md)) remains completely unchanged and 100% backward compatible.
 

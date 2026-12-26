@@ -93,10 +93,10 @@ Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
 | --- | --- | --- |
 | Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`23/23` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `38/38` DLL exports) |
 | Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`23/23` CTest on all 4 builds, `0` ASan/UBSan errors, `100k` libFuzzer runs) |
-| Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
-| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `src/replayfold_c.exp` (`38` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `sdk/c/src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
+| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `sdk/c/src/replayfold_c.exp` (`38` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 | `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
-| `Conan 2` | [conanfile.py](conanfile.py) | **Starter recipe only** (unexecuted locally) |
+| `Conan 2` | [packaging/conan/conanfile.py](packaging/conan/conanfile.py) | **Starter recipe only** (unexecuted locally) |
 
 ---
 
@@ -218,7 +218,7 @@ For isolated optional link-time or compiler-assisted hooking, see [examples/lega
 
 ## 5. Interactive Studio & Classic Case A/B Viewer
 
-The zero-dependency Canvas2D Studio (`web/studio/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with a 1-click sample switcher, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), a collapsible right-hand Inspector drawer (`i`), a `?` Keyboard Shortcuts & Visual Legend dialog, Dark/Light themes (`t`), and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
+The zero-dependency Canvas2D Studio (`workbench/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with a 1-click sample switcher, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), a collapsible right-hand Inspector drawer (`i`), a `?` Keyboard Shortcuts & Visual Legend dialog, Dark/Light themes (`t`), and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
 
 | First-Violation & Backward Causal Cone (Dark Theme) | Sublinear Merkle Trace Diff (Light Theme) |
 | :---: | :---: |
@@ -288,6 +288,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / m
 
 | Guide | Purpose |
 | --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 1-page monorepo layout, module dependency diagram, and concise requirements baseline |
 | [docs/LEGACY_INTEGRATION_GUIDE.md](docs/LEGACY_INTEGRATION_GUIDE.md) | Phased rollout playbook for embedding ReplayFold in huge legacy C/C++ codebases |
 | [docs/FORMAL_MODEL.md](docs/FORMAL_MODEL.md) | Concise math/contract summary: CPG, clocks, folding, Merkle, monitors, causal reduction & TLA+/SMT |
 | [docs/C_SDK.md](docs/C_SDK.md) | Authoritative C99 ABI v1.0, C++11–23 wrapper, host-safety, and interposition specification |

@@ -33,7 +33,14 @@ endfunction()
 # Shared-SDK variant (links replayfold_c DLL / .so).
 add_library(legacy_worker_shared OBJECT legacy_worker.cpp)
 rf_configure_noexc_nortti(legacy_worker_shared)
-target_include_directories(legacy_worker_shared PRIVATE "${CMAKE_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(
+  legacy_worker_shared
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/sdk/c/include"
+    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
+    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
 
 add_executable(legacy_integration_demo legacy_main.cpp legacy_store.c $<TARGET_OBJECTS:legacy_worker_shared>)
 target_include_directories(legacy_integration_demo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -64,7 +71,14 @@ endif()
 add_library(legacy_worker_disabled OBJECT legacy_worker.cpp)
 rf_configure_noexc_nortti(legacy_worker_disabled)
 target_compile_definitions(legacy_worker_disabled PRIVATE RF_STATIC REPLAYFOLD_DISABLE=1)
-target_include_directories(legacy_worker_disabled PRIVATE "${CMAKE_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(
+  legacy_worker_disabled
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/sdk/c/include"
+    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
+    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
 
 add_executable(legacy_integration_disabled legacy_main.cpp legacy_store.c $<TARGET_OBJECTS:legacy_worker_disabled>)
 target_include_directories(legacy_integration_disabled PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

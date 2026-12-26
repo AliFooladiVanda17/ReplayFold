@@ -9,9 +9,13 @@ import struct
 import subprocess
 import sys
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT / "tests") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "tests"))
+_HERE = Path(__file__).resolve().parent
+REPO_ROOT = _HERE.parent
+# Support both source-tree (tools/) and packaged-archive (studio/) layouts.
+_SUPPORT_DIR = _HERE / "support"
+_ORACLE_DIR = _SUPPORT_DIR if (_SUPPORT_DIR / "test_cpg_oracle.py").is_file() else (REPO_ROOT / "tests")
+if str(_ORACLE_DIR) not in sys.path:
+    sys.path.insert(0, str(_ORACLE_DIR))
 
 from test_cpg_oracle import (  # noqa: E402
     CHUNK_ACTOR_TABLE,
@@ -52,8 +56,16 @@ def run_cli(cli: Path, *args: str) -> None:
 
 def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    bq_spec = REPO_ROOT / "examples" / "bounded_queue_case" / "bounded_queue_spec.json"
-    legacy_spec = REPO_ROOT / "examples" / "legacy_integration" / "legacy_spec.json"
+    bq_spec = (
+        _SUPPORT_DIR / "bounded_queue_spec.json"
+        if (_SUPPORT_DIR / "bounded_queue_spec.json").is_file()
+        else (REPO_ROOT / "examples" / "bounded_queue_case" / "bounded_queue_spec.json")
+    )
+    legacy_spec = (
+        _SUPPORT_DIR / "legacy_spec.json"
+        if (_SUPPORT_DIR / "legacy_spec.json").is_file()
+        else (REPO_ROOT / "examples" / "legacy_integration" / "legacy_spec.json")
+    )
     (out_dir / "bounded_queue_spec.json").write_bytes(bq_spec.read_bytes())
     (out_dir / "legacy_spec.json").write_bytes(legacy_spec.read_bytes())
 
@@ -153,7 +165,9 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--cli", default=str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe"))
+    pkg_exe = REPO_ROOT / "bin" / ("replayfold.exe" if sys.platform == "win32" else "replayfold")
+    default_cli = str(pkg_exe) if pkg_exe.is_file() else str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe")
+    ap.add_argument("--cli", default=default_cli)
     ap.add_argument("--large-events", type=int, default=131072)
     args = ap.parse_args()
     print(json.dumps(generate_samples(Path(args.out_dir), Path(args.cli), args.large_events)))

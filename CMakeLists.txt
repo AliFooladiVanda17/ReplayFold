@@ -63,36 +63,36 @@ endif()
 add_library(
   replayfold_core
   STATIC
-  src/types.cpp
-  src/json_strict.cpp
-  src/trace.cpp
-  src/stream.cpp
-  src/scheduler.cpp
-  src/rover.cpp
-  src/dispatch.cpp
-  src/timetravel.cpp
-  src/compare.cpp
-  src/export_test.cpp
-  src/causal_clock.cpp
-  src/crc32c.cpp
-  src/cpg_format.cpp
-  src/recorder.cpp
-  src/merkle.cpp
-  src/fold.cpp
-  src/causal_reduce.cpp
-  src/monitor.cpp
-  src/formal_export.cpp
-  src/proof_bundle.cpp
-  src/safe_io.cpp
+  core/src/types.cpp
+  core/src/json_strict.cpp
+  core/src/trace.cpp
+  core/src/stream.cpp
+  core/src/scheduler.cpp
+  core/src/rover.cpp
+  core/src/dispatch.cpp
+  core/src/timetravel.cpp
+  core/src/compare.cpp
+  core/src/export_test.cpp
+  core/src/causal_clock.cpp
+  core/src/crc32c.cpp
+  core/src/cpg_format.cpp
+  core/src/recorder.cpp
+  core/src/merkle.cpp
+  core/src/fold.cpp
+  core/src/causal_reduce.cpp
+  core/src/monitor.cpp
+  core/src/formal_export.cpp
+  core/src/proof_bundle.cpp
+  core/src/safe_io.cpp
 )
 add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
 target_include_directories(
   replayfold_core
   PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   replayfold_core
@@ -111,16 +111,18 @@ set_target_properties(
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-add_library(replayfold_c_static STATIC src/replayfold_c.cpp)
+add_library(replayfold_c_static STATIC sdk/c/src/replayfold_c.cpp)
 add_library(ReplayFold::c_static ALIAS replayfold_c_static)
 target_compile_features(replayfold_c_static PRIVATE cxx_std_20)
 target_compile_definitions(replayfold_c_static PUBLIC RF_STATIC)
 target_include_directories(
   replayfold_c_static
   PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/cpp/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/shims/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   replayfold_c_static
@@ -138,16 +140,18 @@ set_target_properties(
     VISIBILITY_INLINES_HIDDEN ON
 )
 
-add_library(replayfold_c SHARED src/replayfold_c.cpp)
+add_library(replayfold_c SHARED sdk/c/src/replayfold_c.cpp)
 add_library(ReplayFold::c_shared ALIAS replayfold_c)
 target_compile_features(replayfold_c PRIVATE cxx_std_20)
 target_compile_definitions(replayfold_c PRIVATE RF_EXPORTS)
 target_include_directories(
   replayfold_c
   PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/cpp/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/shims/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   replayfold_c
@@ -169,28 +173,31 @@ if(APPLE)
   target_link_options(
     replayfold_c
     PRIVATE
-      "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.exp"
+      "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/src/replayfold_c.exp"
   )
   set_target_properties(
     replayfold_c
-    PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.exp"
+    PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/src/replayfold_c.exp"
   )
 elseif(UNIX)
   target_link_options(
     replayfold_c
     PRIVATE
       "-Wl,--exclude-libs,ALL"
-      "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.map"
+      "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/src/replayfold_c.map"
   )
   set_target_properties(
     replayfold_c
-    PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/replayfold_c.map"
+    PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/src/replayfold_c.map"
   )
 endif()
 
-add_executable(replayfold src/main.cpp src/studio_query.cpp)
+add_executable(replayfold cli/main.cpp cli/studio_query.cpp)
 target_compile_features(replayfold PRIVATE cxx_std_20)
-target_include_directories(replayfold PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(
+  replayfold
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli" "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
+)
 target_link_libraries(replayfold PRIVATE replayfold_core replayfold_warnings)
 
 if(REPLAYFOLD_ENABLE_INSTALL)
@@ -206,7 +213,11 @@ if(REPLAYFOLD_ENABLE_INSTALL)
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
   )
   install(
-    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/replayfold"
+    DIRECTORY
+      "${CMAKE_CURRENT_SOURCE_DIR}/core/include/replayfold"
+      "${CMAKE_CURRENT_SOURCE_DIR}/sdk/c/include/replayfold"
+      "${CMAKE_CURRENT_SOURCE_DIR}/sdk/cpp/include/replayfold"
+      "${CMAKE_CURRENT_SOURCE_DIR}/sdk/shims/include/replayfold"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     FILES_MATCHING
       PATTERN "*.h"
@@ -219,7 +230,7 @@ if(REPLAYFOLD_ENABLE_INSTALL)
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ReplayFold"
   )
   configure_package_config_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReplayFoldConfig.cmake.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/cmake/ReplayFoldConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/ReplayFoldConfig.cmake"
     INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/ReplayFold"
   )
@@ -270,13 +281,13 @@ if(REPLAYFOLD_ENABLE_INSTALL)
     set(REPLAYFOLD_PC_LIBS_PRIVATE_LINE "Libs.private: -lpthread\n")
   endif()
   configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold-c.pc.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/cmake/replayfold-c.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/replayfold-c.pc"
     @ONLY
     NEWLINE_STYLE LF
   )
   configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/replayfold.pc.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/cmake/replayfold.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/replayfold.pc"
     @ONLY
     NEWLINE_STYLE LF
@@ -302,7 +313,7 @@ if(REPLAYFOLD_BUILD_BENCHMARKS)
   target_compile_features(replayfold_m8_bench PRIVATE cxx_std_20)
   target_include_directories(
     replayfold_m8_bench
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
   )
   target_link_libraries(
     replayfold_m8_bench

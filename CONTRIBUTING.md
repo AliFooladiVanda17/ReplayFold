@@ -38,8 +38,8 @@ $env:REPLAYFOLD_BIN = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # Studio JS syntax & unit tests (7 tests)
-node --check web/studio/studio_core.js
-node --check web/studio/studio.js
+node --check workbench/studio_core.js
+node --check workbench/studio.js
 node --test tests/test_studio_core.mjs
 ```
 
@@ -56,8 +56,8 @@ cmake --preset linux-clang-tsan && cmake --build --preset linux-clang-tsan && ct
 1. **Synthetic data only.** Never commit proprietary logs, employer code, personal data, or credentials.
 2. **Determinism.** Do not introduce wall clocks, ambient randomness, platform hash iteration order, or host thread scheduling into simulated outcomes.
 3. **Oracle independence & gap honesty.** Keep runtime state separate from observers/monitors. Never certify `satisfied` across a `kDiscontinuityGap` or tainted scope, and never special-case golden seeds or IDs.
-4. **C99 ABI discipline.** Keep zero C++ types, STL containers, or exceptions crossing `extern "C"` in `include/replayfold/replayfold_c.h` (`struct_size` + `abi_version` validated on every descriptor).
-5. **Offline / loopback UI security.** Keep zero external CDNs, fonts, `innerHTML`, or `'unsafe-inline'` CSP relaxations in `web/` and `web/studio/`.
+4. **C99 ABI discipline.** Keep zero C++ types, STL containers, or exceptions crossing `extern "C"` in `sdk/c/include/replayfold/replayfold_c.h` (`struct_size` + `abi_version` validated on every descriptor).
+5. **Offline / loopback UI security.** Keep zero external CDNs, fonts, `innerHTML`, or `'unsafe-inline'` CSP relaxations in `web/` and `workbench/`.
 6. **Honest evidence.** Record exact commands run, real measured timings, and explicitly label CI-only or unavailable platforms/tools.
 
 ## Pre-PR Checklist

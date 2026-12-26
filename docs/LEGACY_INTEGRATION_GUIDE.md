@@ -21,13 +21,13 @@ See [C_SDK.md](C_SDK.md) for the authoritative ABI contract and [examples/legacy
    - C99: `RF_PROBE_ENTER`, `RF_PROBE_EXIT`, `RF_PROBE_EDGE`, `RF_PROBE_CHECKPOINT`.
    - C++11–C++23: `RF_CPP_PROBE_OP`, `RF_CPP_PROBE_CHECKPOINT`.
 2. **`errno` & `GetLastError()` preservation:** All public probe, seam, toggle, checkpoint, and recording APIs save and restore `errno` (and Win32 `GetLastError()`) before returning. Existing error checks in legacy callers remain intact.
-3. **Static initialization / destruction order (SIOF/SDOF):** `src/replayfold_c.cpp` holds zero non-trivial namespace-scope globals. Probes invoked during global C++ constructors, destructors, or `atexit` handlers safely observe the immortal relaxed atomic toggle.
+3. **Static initialization / destruction order (SIOF/SDOF):** `sdk/c/src/replayfold_c.cpp` holds zero non-trivial namespace-scope globals. Probes invoked during global C++ constructors, destructors, or `atexit` handlers safely observe the immortal relaxed atomic toggle.
 4. **Custom allocator (`rf_allocator_t`):** Optionally supply `alloc_fn`/`free_fn` in `rf_context_options_t` to account for the 4 SDK-owned handle objects (`rf_context_t`, `rf_recorder_t`, `rf_monitor_t`, `rf_replay_t`). Note that internal C++20 core containers outside the steady-state hot path use standard `operator new`.
 5. **Async-signal safety:** Only `rf_abi_version()`, `rf_version_string()`, `rf_global_is_active()`, and `rf_context_is_active(live_ctx)` are safe inside async signal handlers. Never call `rf_recorder_*`, `rf_monitor_*`, `rf_replay_*`, `rf_bundle_*`, or `rf_last_error_message()` from a signal handler.
 
 ## Phase 3: Wrapping Legacy Non-Determinism With Seams
 
-Replace direct OS calls incrementally using [legacy_shims.h](../include/replayfold/legacy_shims.h):
+Replace direct OS calls incrementally using [legacy_shims.h](../sdk/shims/include/replayfold/legacy_shims.h):
 
 | Legacy Call | Shim | Seam Callback (`rf_seams_t`) |
 | --- | --- | --- |

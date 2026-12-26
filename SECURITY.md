@@ -14,7 +14,7 @@ Do not open public GitHub issues with exploit details. If Private Vulnerability 
 
 ReplayFold treats every trace file, identifier string, and embedded JSON payload as untrusted data:
 
-- **Strict parsing (`src/json_strict.cpp`, `src/trace.cpp`)**: rejects invalid UTF-8, BOM, overlong encodings, lone surrogates, NUL bytes, duplicate object keys after JSON unescaping, unknown fields, mismatched `event_count`, bare CR, and truncated records without trailing newlines.
+- **Strict parsing (`core/src/json_strict.cpp`, `core/src/trace.cpp`)**: rejects invalid UTF-8, BOM, overlong encodings, lone surrogates, NUL bytes, duplicate object keys after JSON unescaping, unknown fields, mismatched `event_count`, bare CR, and truncated records without trailing newlines.
 - **Bounded resource limits**: enforces file size (64 MiB default), line length (16 KiB), nesting depth (16), object key count (32), string byte length (256), event count (100,000 default), actors/bays (4,096), and simulated queue limit (4,096).
 - **Safe file handling**: `WriteFileAtomic` refuses overwrites and dangling symlinks unless `--force` is specified, creates temporary files exclusively (`CREATE_NEW` / `O_CREAT | O_EXCL | O_NOFOLLOW`), and validates output paths before running multi-file commands.
 - **No code execution from trace data**: traces are never parsed as code, HTML, or shell commands. Exported `test_regression.py` reads `trace.jsonl` and `manifest.json` as pure data and executes the CLI with `shell=False`.
