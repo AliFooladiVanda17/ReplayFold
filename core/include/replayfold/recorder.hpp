@@ -17,6 +17,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace replayfold {
 
@@ -140,6 +141,15 @@ public:
   // Drains all currently queued events and quiescent seqlock gap markers, then
   // flushes the underlying RFTB writer and sink.
   Verdict Flush(bool sync_storage, Diagnostic& error);
+
+  /**
+   * @brief Queues an optional RFTB chunk (e.g. `kTraceContextTable`) flushed before EOF trailer.
+   *
+   * Never touched by `Record()`/`RecordOp()` hot paths; written on the consumer thread before
+   * `Finalize()` inside `Stop()`.
+   */
+  Verdict QueueOptionalChunk(std::uint16_t chunk_type, std::uint32_t record_count,
+                             std::vector<std::uint8_t> payload, Diagnostic& error);
 
   // Idempotent graceful shutdown: stops accepting new records, wakes all kBlock
   // producers, drains every ring (including retired threads) and pending gaps,

@@ -73,6 +73,7 @@ enum class CpgChunkType : std::uint16_t {
   kActorTable = 0x0002U,
   kMetadata = 0x0003U,
   kChunkIndex = 0x0004U,
+  kTraceContextTable = 0x0005U,
   kEofTrailer = 0xFFFFU,
 };
 
@@ -86,6 +87,8 @@ enum class CpgEventKind : std::uint8_t {
   kDiscontinuityGap = 7U,
   kThreadExit = 8U,
   kMetadata = 9U,
+  kSend = 10U,
+  kRecv = 11U,
 };
 
 enum class ClockTag : std::uint8_t {

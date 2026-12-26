@@ -130,6 +130,7 @@ bool IsKnownChunkType(std::uint16_t chunk_type) noexcept {
     case static_cast<std::uint16_t>(CpgChunkType::kActorTable):
     case static_cast<std::uint16_t>(CpgChunkType::kMetadata):
     case static_cast<std::uint16_t>(CpgChunkType::kChunkIndex):
+    case static_cast<std::uint16_t>(CpgChunkType::kTraceContextTable):
     case static_cast<std::uint16_t>(CpgChunkType::kEofTrailer):
       return true;
     default:
@@ -139,7 +140,7 @@ bool IsKnownChunkType(std::uint16_t chunk_type) noexcept {
 
 bool IsValidEventKind(std::uint8_t raw) noexcept {
   return raw >= static_cast<std::uint8_t>(CpgEventKind::kOp) &&
-         raw <= static_cast<std::uint8_t>(CpgEventKind::kMetadata);
+         raw <= static_cast<std::uint8_t>(CpgEventKind::kRecv);
 }
 
 bool IsValidClockTag(std::uint8_t raw) noexcept {
@@ -649,6 +650,10 @@ std::string_view ToString(CpgEventKind kind) noexcept {
       return "thread_exit";
     case CpgEventKind::kMetadata:
       return "metadata";
+    case CpgEventKind::kSend:
+      return "send";
+    case CpgEventKind::kRecv:
+      return "recv";
   }
   return "unknown";
 }
@@ -2614,6 +2619,11 @@ Verdict CpgStreamReader::NextEvent(CpgEvent& out, CpgReadStatus& status, Diagnos
       if (pv != Verdict::kClean) {
         return pv;
       }
+      (void)impl_->RecordSeenChunk(CpgChunkIndexEntry{chunk_offset, ch.payload_len, ch.record_count,
+                                                      ch.chunk_type, ch.chunk_flags, 0ULL, 0ULL});
+    } else if (ch.chunk_type == static_cast<std::uint16_t>(CpgChunkType::kTraceContextTable)) {
+      // Optional distributed trace-context chunk: record in seen_chunks so kChunkIndex
+      // verification matches while NextEvent() streams events transparently.
       (void)impl_->RecordSeenChunk(CpgChunkIndexEntry{chunk_offset, ch.payload_len, ch.record_count,
                                                       ch.chunk_type, ch.chunk_flags, 0ULL, 0ULL});
     } else if (ch.chunk_type == static_cast<std::uint16_t>(CpgChunkType::kChunkIndex)) {

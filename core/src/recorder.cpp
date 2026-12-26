@@ -58,7 +58,7 @@ bool IsPowerOfTwo(std::size_t value) noexcept {
 bool IsValidEventKind(CpgEventKind kind) noexcept {
   const auto raw = static_cast<std::uint8_t>(kind);
   return raw >= static_cast<std::uint8_t>(CpgEventKind::kOp) &&
-         raw <= static_cast<std::uint8_t>(CpgEventKind::kMetadata);
+         raw <= static_cast<std::uint8_t>(CpgEventKind::kRecv);
 }
 
 bool IsValidClockTag(ClockTag tag) noexcept {
@@ -753,6 +753,14 @@ struct Recorder::Impl {
   std::uint64_t consumer_next_id = 0ULL;
   std::uint64_t consumer_id_block_end = 0ULL;
   CpgEvent event_scratch;
+
+  struct OptionalChunkItem {
+    std::uint16_t chunk_type = 0U;
+    std::uint32_t record_count = 0U;
+    std::vector<std::uint8_t> payload;
+  };
+  std::mutex optional_chunks_mutex;  // strict leaf lock
+  std::vector<OptionalChunkItem> optional_chunks;
   std::thread consumer_thread;
 
   Impl(RecorderConfig cfg, std::shared_ptr<CpgSink> out_sink)
@@ -1211,6 +1219,24 @@ struct Recorder::Impl {
     }
 
     if (!consumer_failed.load(std::memory_order_acquire)) {
+      std::vector<OptionalChunkItem> opt_pending;
+      {
+        std::lock_guard<std::mutex> olock(optional_chunks_mutex);
+        opt_pending = std::move(optional_chunks);
+        optional_chunks.clear();
+      }
+      for (const auto& item : opt_pending) {
+        Diagnostic opt_err;
+        const Verdict opt_v = writer.WriteRawChunk(item.chunk_type, kRftbChunkFlagOptional,
+                                                   item.record_count, item.payload, opt_err);
+        if (opt_v != Verdict::kClean) {
+          RecordFatalError(opt_v, opt_err);
+          break;
+        }
+      }
+    }
+
+    if (!consumer_failed.load(std::memory_order_acquire)) {
       Diagnostic fin_err;
       const Verdict fin_v = writer.Finalize(/*sync_storage=*/true, fin_err);
       if (fin_v != Verdict::kClean) {
@@ -1645,6 +1671,18 @@ Verdict Recorder::Flush(bool sync_storage, Diagnostic& error) {
         lock, [&] { return impl_->flush_completed_seq >= req || impl_->consumer_exited; });
   }
   return impl_->GetLastError(error);
+}
+
+Verdict Recorder::QueueOptionalChunk(std::uint16_t chunk_type, std::uint32_t record_count,
+                                     std::vector<std::uint8_t> payload, Diagnostic& error) {
+  if (!impl_ || !impl_->running.load(std::memory_order_acquire)) {
+    error = Diagnostic{"recorder_stopped", "recorder is not running", 0U, 0U, 0U};
+    return Verdict::kMalformedInput;
+  }
+  std::lock_guard<std::mutex> lock(impl_->optional_chunks_mutex);
+  impl_->optional_chunks.push_back(
+      Impl::OptionalChunkItem{chunk_type, record_count, std::move(payload)});
+  return Verdict::kClean;
 }
 
 Verdict Recorder::Stop(Diagnostic& error) {

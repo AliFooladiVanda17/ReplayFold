@@ -319,6 +319,81 @@ private:
   rf_replay_t* handle_;
 };
 
+/** @brief Thin C++11–23 no-exc wrapper for `rf_shm_ring_t` (zero-alloc SHM publish). */
+class ShmRing {
+public:
+  ShmRing() : handle_(NULL) {}
+
+  ~ShmRing() {
+    reset();
+  }
+
+  ShmRing(const ShmRing&) = delete;
+  ShmRing& operator=(const ShmRing&) = delete;
+
+  ShmRing(ShmRing&& other) noexcept : handle_(other.handle_) {
+    other.handle_ = NULL;
+  }
+
+  ShmRing& operator=(ShmRing&& other) noexcept {
+    if (this != &other) {
+      reset();
+      handle_ = other.handle_;
+      other.handle_ = NULL;
+    }
+    return *this;
+  }
+
+  RF_CPP_NODISCARD rf_status_t create(Context& ctx, const char* name_utf8,
+                                      const rf_shm_config_t& cfg) noexcept {
+    reset();
+    rf_shm_ring_t* raw = NULL;
+    rf_status_t st = rf_shm_create(ctx.raw(), name_utf8, &cfg, &raw);
+    if (st == RF_OK) {
+      handle_ = raw;
+    }
+    return st;
+  }
+
+  RF_CPP_NODISCARD rf_status_t open(Context& ctx, const char* name_utf8) noexcept {
+    reset();
+    rf_shm_ring_t* raw = NULL;
+    rf_status_t st = rf_shm_open(ctx.raw(), name_utf8, &raw);
+    if (st == RF_OK) {
+      handle_ = raw;
+    }
+    return st;
+  }
+
+  void reset() noexcept {
+    if (handle_ != NULL) {
+      rf_shm_close(handle_);
+      handle_ = NULL;
+    }
+  }
+
+  rf_status_t publish(const rf_event_desc_t& desc, const rf_trace_ctx_t* trace_ctx = NULL,
+                      std::uint64_t* out_id = NULL) noexcept {
+    return rf_shm_publish(handle_, &desc, trace_ctx, out_id);
+  }
+
+  rf_status_t mark_producer_exit() noexcept {
+    return rf_shm_mark_producer_exit(handle_);
+  }
+
+  RF_CPP_NODISCARD rf_status_t stats(rf_shm_stats_t& out) const noexcept {
+    RF_INIT_STRUCT(&out, rf_shm_stats_t);
+    return rf_shm_get_stats(handle_, &out);
+  }
+
+  RF_CPP_NODISCARD rf_shm_ring_t* raw() const noexcept {
+    return handle_;
+  }
+
+private:
+  rf_shm_ring_t* handle_;
+};
+
 } /* namespace replayfold_sdk */
 
 /* --- C++11–C++23 Probe Macros with REPLAYFOLD_DISABLE Compile-Out --- */
