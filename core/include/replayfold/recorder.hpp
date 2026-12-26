@@ -1,3 +1,11 @@
+/**
+ * @file recorder.hpp
+ * @brief Multi-producer, single-consumer lock-free causal trace recorder.
+ *
+ * Producers write to per-thread bounded SPSC rings with zero heap allocations and zero global
+ * mutexes on the hot path after one-time thread registration. Drops emit explicit
+ * `kDiscontinuityGap` markers so downstream proofs never silently claim completeness.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -70,7 +78,12 @@ struct RecorderStats {
   std::uint64_t active_threads = 0U;
 };
 
-// Single-threaded consumer sink interface (never invoked from producer threads).
+/**
+ * @brief Consumer-side sink interface (invoked exclusively from the background drain thread).
+ *
+ * Implementations do not need to be re-entrant across producer threads, but must outlive the
+ * `Recorder` (guaranteed via `std::shared_ptr<CpgSink>`).
+ */
 class CpgSink {
 public:
   virtual ~CpgSink() = default;
@@ -94,8 +107,13 @@ struct EventInput {
   bool has_state_snapshot = false;
 };
 
-// Multi-producer, single-consumer causal trace recorder backed by per-thread
-// bounded lock-free/wait-free SPSC ring buffers and a background drain thread.
+/**
+ * @brief Multi-producer, single-consumer causal trace recorder writing RFTB v1 streams.
+ *
+ * Thread safety: `Record`, `RecordOp`, `CurrentActorId`, `Flush`, `Stop`, `Stats`, `LastError`,
+ * and `IsRunning` are safe to call concurrently from multiple threads. Call `Stop()` to obtain
+ * final flush/close errors; the destructor also performs idempotent shutdown.
+ */
 class Recorder {
 public:
   static Verdict OpenFile(const std::filesystem::path& path, const RecorderConfig& config,

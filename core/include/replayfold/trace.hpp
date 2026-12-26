@@ -1,3 +1,10 @@
+/**
+ * @file trace.hpp
+ * @brief JSONL v1 trace model, strict RFC 8259 parser/serializer, and atomic file writer.
+ *
+ * All returned `Trace` objects own their buffers and are independent of input views.
+ * Functions hold no global mutable state and are safe to call concurrently on distinct paths.
+ */
 #pragma once
 
 #include "replayfold/types.hpp"
@@ -65,20 +72,30 @@ struct ParseResult {
 std::string_view ToString(Action action) noexcept;
 std::string_view ToString(FaultKind fault) noexcept;
 
-// Strictly validates UTF-8, RFC 8259 syntax, duplicate keys after unescaping,
-// schema version, canonical 64-bit decimal strings, unique event IDs, exact
-// event_count, trailing newline, and documented resource limits.
+/**
+ * @brief Parses and validates a JSONL v1 trace from UTF-8 bytes.
+ *
+ * Enforces strict UTF-8, RFC 8259 syntax, duplicate-key rejection after unescaping,
+ * schema version, canonical 64-bit decimal strings, unique event IDs, exact
+ * `event_count`, trailing LF newline, and `limits`.
+ * @return `kClean` with populated `trace`, or `kMalformedInput`/`kResourceExhaustion` with `error`.
+ */
 ParseResult ParseTraceJsonl(std::string_view content, const Limits& limits = {});
+/** @brief Safely reads and strictly parses a regular JSONL v1 trace file within `limits`. */
 ParseResult ParseTraceFile(const std::filesystem::path& path, const Limits& limits = {});
 
-// Serializes trace with header and events using LF line endings.
+/** @brief Serializes `trace` with header and events using LF line endings. */
 std::string SerializeTraceJsonl(const Trace& trace);
 
-// Orders events strictly by numeric (tick, event_id).
+/** @brief Sorts `events` in place strictly by numeric `(tick, event_id)`. */
 void CanonicalizeOrder(std::vector<Event>& events);
 
-// Writes content atomically (temp file in destination dir + rename) in binary
-// LF mode. Refuses to overwrite an existing destination unless force == true.
+/**
+ * @brief Writes `content` atomically via a temp sibling and rename in binary LF mode.
+ *
+ * Refuses to overwrite an existing destination unless `force == true`.
+ * @return `kClean` on success, otherwise `kMalformedInput` or `kInternalError` with `error`.
+ */
 Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view content, bool force,
                         Diagnostic& error);
 

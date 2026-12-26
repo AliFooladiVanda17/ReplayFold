@@ -1,3 +1,10 @@
+/**
+ * @file causal_reduce.hpp
+ * @brief Happens-before-preserving causal-slice and hierarchical delta-debugging (`ddmin`) reducer.
+ *
+ * Every candidate evaluated obeys `ClosureMode` so reducers never emit impossible schedules.
+ * Functions are stateless; `options.folded_hint` (if supplied) is borrowed for the call duration.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -60,10 +67,12 @@ struct CausalReduceOptions {
   CpgLimits cpg_limits{};
 };
 
-// Dual CSR happens-before graph over a CpgEvent sequence.
-// Note: kCausalAndProgramOrder enforces explicit causal_deps and contiguous
-// intra-actor program-order prefixes in O(V + E), NOT implicit pairwise clock
-// happens-before edges without an explicit dependency.
+/**
+ * @brief Dual CSR happens-before graph over a `CpgEvent` sequence.
+ *
+ * `kCausalAndProgramOrder` enforces explicit `causal_deps` and contiguous intra-actor program-order
+ * prefixes in O(V + E), not implicit pairwise clock edges without an explicit dependency.
+ */
 struct CausalClosureGraph {
   std::size_t node_count = 0U;
   ClosureMode closure_mode = ClosureMode::kCausalAndProgramOrder;
@@ -111,24 +120,33 @@ struct CausalReduceResult {
 CausalClosureGraph BuildCausalClosureGraph(std::span<const CpgEvent> events,
                                            ClosureMode mode = ClosureMode::kCausalAndProgramOrder);
 
-// Returns sorted ascending indices: seed U transitive parents (O(V + E), cycle-safe).
+/** @brief Returns sorted ascending indices: `seed U transitive parents` (O(V + E), cycle-safe). */
 std::vector<std::size_t> ComputeBackwardCausalSlice(const CausalClosureGraph& graph,
                                                     std::span<const std::size_t> seed_indices);
 
-// Returns sorted ascending indices: cur_keep \ (drop_seeds U transitive children in cur_keep).
-// Preserves happens-before closure in O(V + E) and is cycle-safe.
+/**
+ * @brief Returns sorted ascending indices: `cur_keep \ (drop_seeds U transitive children in
+ * cur_keep)`.
+ *
+ * Preserves happens-before closure in O(V + E) and handles cyclic corrupted graphs safely.
+ */
 std::vector<std::size_t> ComputeForwardDependentRemoval(const CausalClosureGraph& graph,
                                                         std::span<const std::size_t> cur_keep,
                                                         std::span<const std::size_t> drop_seeds);
 
-// Zero-copy trace-aware reducer: Trigger slice -> Hierarchical folded-block ddmin
-// -> Event-level causal ddmin -> Exact causal 1-minimality verification pass.
+/**
+ * @brief Zero-copy trace-aware reducer: trigger slice, optional folded-block HDD, causal ddmin, and
+ * 1-minimality check.
+ *
+ * Never mutates `events`. `causal_one_minimal` is set true only after an uninterrupted exhaustive
+ * check.
+ */
 CausalReduceResult ReduceCausalTraceIndices(std::span<const CpgEvent> events,
                                             const CausalIndexPredicate& predicate,
                                             const CausalReduceOptions& options = {});
 
-// Convenience wrapper materializing candidates for CausalPredicate and
-// populating result.retained_events.
+/** @brief Convenience wrapper materializing candidates for `CausalPredicate` and populating
+ * `retained_events`. */
 CausalReduceResult ReduceCausalTrace(std::span<const CpgEvent> events,
                                      const CausalPredicate& predicate,
                                      const CausalReduceOptions& options = {});

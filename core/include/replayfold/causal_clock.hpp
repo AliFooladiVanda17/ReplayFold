@@ -1,3 +1,10 @@
+/**
+ * @file causal_clock.hpp
+ * @brief Canonical Vector Clocks, Interval Tree Clocks (ITC), and consistent-cut verification.
+ *
+ * Value types are not internally synchronized; synchronize concurrent mutation externally.
+ * Mutating methods documented as strongly failure-safe leave `*this` unchanged on error.
+ */
 #pragma once
 
 #include "replayfold/types.hpp"
@@ -29,17 +36,22 @@ enum class ClockStatus : std::uint8_t {
 
 std::string_view ToString(ClockStatus status) noexcept;
 
-// Canonical sparse sorted vector clock omitting zero counters.
-// Every stored entry satisfies actor_id >= 1 and counter >= 1, sorted strictly
-// ascending by actor_id.
+/**
+ * @brief Canonical sparse sorted vector clock omitting zero counters.
+ *
+ * Every stored entry satisfies `actor_id >= 1` and `counter >= 1`, sorted strictly ascending by
+ * `actor_id`.
+ */
 class VectorClock {
 public:
   using Entry = std::pair<ActorId, std::uint64_t>;
 
   VectorClock() = default;
 
-  // Strong failure safety: leaves *this unmodified unless returning kOk.
+  /** @brief Increments `actor_id`. Strong failure safety: leaves `*this` unmodified unless
+   * returning `kOk`. */
   ClockStatus Tick(ActorId actor_id, std::size_t max_actors = 4096U);
+  /** @brief Pointwise max merge of `other` into `*this`. Strong failure safety on error. */
   ClockStatus Merge(const VectorClock& other, std::size_t max_actors = 4096U);
 
   std::uint64_t Get(ActorId actor_id) const noexcept;
@@ -195,9 +207,13 @@ struct CutCheckResult {
   bool missing_dep_with_trace_gap = false;
 };
 
-// Verifies causal-edge closure, program-order closure, and pairwise clock
-// happens-before closure for cut_ids over events. Never uses join(C) pruning
-// shortcuts that produce false positives on concurrent events.
+/**
+ * @brief Verifies causal-edge, program-order, and pairwise clock happens-before closure for
+ * `cut_ids`.
+ *
+ * Never uses `join(C)` pruning shortcuts that produce false positives on concurrent events.
+ * Returned `CutCheckResult` owns its strings and flags gap-obscured cuts explicitly.
+ */
 CutCheckResult IsConsistentCut(std::span<const CutEventView> events,
                                std::span<const EventId> cut_ids);
 

@@ -1,3 +1,11 @@
+/**
+ * @file fold.hpp
+ * @brief Equivalence-preserving hierarchical trace folding (`RFTF` v1) with indexed random access.
+ *
+ * Bit-identical by default (`FoldMode::kBitIdentical`); lossy observational modes explicitly set
+ * mandatory header flags so monitors never silently certify completeness. Const query methods on a
+ * constructed `FoldedTrace` are safe to call concurrently across threads.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -166,9 +174,11 @@ struct FoldStats {
   bool rules_saturated = false;
 };
 
-// Lossless (by default) hierarchical folded causal trace with O(log L + D)
-// random access, exact RFC 6962 Merkle state commitments, and unmaterialized
-// crossing-edge queries.
+/**
+ * @brief Hierarchical folded causal trace with O(log L + D) random access and RFC 6962 commitments.
+ *
+ * Move-only owner of templates, grammar rules, block summaries, and deduplicated `ChunkStore`.
+ */
 class FoldedTrace {
 public:
   FoldedTrace();

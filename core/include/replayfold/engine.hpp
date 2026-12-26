@@ -1,3 +1,11 @@
+/**
+ * @file engine.hpp
+ * @brief Deterministic replay, lockstep policy comparison, and synthetic trace generation for Case
+ * A/B.
+ *
+ * All entry points are pure over their inputs (no wall clock, ambient RNG, or shared mutable state)
+ * and return owned results.
+ */
 #pragma once
 
 #include "replayfold/trace.hpp"
@@ -81,14 +89,23 @@ struct GenerateResult {
   Diagnostic error;
 };
 
+/** @brief Replays `trace` deterministically under `options.policy` and returns verdicts and
+ * optional frames. */
 ReplayResult ReplayTrace(const Trace& trace, const ReplayOptions& options = {});
+/** @brief Lockstep-compares faulty vs. fixed policies over `trace` to locate first divergence and
+ * violation. */
 ComparisonResult CompareTrace(const Trace& trace, bool record_frames = true,
                               bool validate_full_history = false);
 
+/** @brief Generates a deterministic synthetic trace using SplitMix64 with all faults persisted in
+ * the output. */
 GenerateResult GenerateTrace(Model model, std::uint64_t seed, std::uint64_t event_count);
+/** @brief Returns the canonical minimal golden regression trace for `model`. */
 Trace GenerateGoldenTrace(Model model);
 
+/** @brief Serializes a `ReplayResult` as deterministic JSON. */
 std::string SerializeReplayJson(const ReplayResult& result, Model model, Policy policy);
+/** @brief Serializes a `ComparisonResult` as a `report.v1` JSON document. */
 std::string SerializeComparisonJson(const ComparisonResult& result, const Trace& trace,
                                     const std::string& reduction_json = "null",
                                     bool static_precomputed = true);

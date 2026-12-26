@@ -1,3 +1,11 @@
+/**
+ * @file merkle.hpp
+ * @brief Zero-dependency FIPS 180-4 SHA-256, domain-separated RFC 6962 Merkle trees, and
+ * `ChunkStore`.
+ *
+ * Pure hash helpers are stateless and thread-safe. Mutable containers (`Sha256Hasher`, `HashChain`,
+ * `MerkleBuilder`, `ChunkStore`) require external synchronization for concurrent mutation.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -194,7 +202,12 @@ struct ChunkStoreStats {
   std::uint64_t logical_bytes = 0ULL;
 };
 
-// Bounded content-addressed chunk deduplication store keyed by domain-0x05 SHA-256.
+/**
+ * @brief Bounded content-addressed chunk deduplication store keyed by domain-0x05 SHA-256.
+ *
+ * `GetView` borrows internal storage and is invalidated by mutating calls (`Put`, `Release`,
+ * `Clear`).
+ */
 class ChunkStore {
 public:
   explicit ChunkStore(const ChunkStoreLimits& limits = {});
@@ -208,7 +221,8 @@ public:
   bool Contains(const Digest256& digest) const noexcept;
   void Clear() noexcept;
 
-  // Test/tamper-simulation helper? No — expose ordered digests for deterministic RFTF export.
+  /** @brief Returns all stored chunk digests in ascending lexicographic order for deterministic
+   * RFTF export. */
   std::vector<Digest256> SortedDigests() const;
   ChunkStoreStats Stats() const noexcept;
   const ChunkStoreLimits& Limits() const noexcept {

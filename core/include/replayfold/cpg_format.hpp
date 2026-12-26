@@ -1,3 +1,12 @@
+/**
+ * @file cpg_format.hpp
+ * @brief Portable little-endian RFTB v1 binary Causal Provenance Graph (CPG) codec and DAG
+ * validator.
+ *
+ * Decoders guarantee zero undefined behavior on untrusted or truncated input bytes and enforce
+ * all `CpgLimits` bounds before allocating. `CpgStreamWriter` and `CpgStreamReader` are
+ * single-threaded objects; synchronize external access if shared across threads.
+ */
 #pragma once
 
 #include "replayfold/causal_clock.hpp"
@@ -269,6 +278,12 @@ struct CpgWriterOptions {
   bool force_overwrite = false;
 };
 
+/**
+ * @brief Streaming writer for CRC32C-framed RFTB v1 files or custom sink callbacks.
+ *
+ * Non-copyable and single-threaded; call `Finalize()` before destruction to flush pending chunks
+ * and emit the mandatory `kEofTrailer`.
+ */
 class CpgStreamWriter {
 public:
   using WriteCallback =
@@ -308,6 +323,11 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
+/**
+ * @brief Streaming zero-UB reader for RFTB v1 files and borrowed `std::istream` sources.
+ *
+ * Non-copyable and single-threaded. `NextEvent()` and `NextChunk()` cannot be interleaved.
+ */
 class CpgStreamReader {
 public:
   CpgStreamReader();
@@ -346,13 +366,16 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-// Full-trace DAG validation (2-pass tolerant of cross-thread drain order):
-// uniqueness, missing causal deps, iterative Kahn acyclicity, clock-edge
-// monotonicity, and per-actor sequence/gap contiguity.
+/**
+ * @brief Two-pass full-trace DAG validator (tolerant of cross-thread drain order).
+ *
+ * Verifies ID uniqueness, missing causal deps, iterative Kahn acyclicity, clock-edge
+ * monotonicity, and per-actor sequence/gap contiguity within `limits`.
+ */
 CpgDagValidationResult ValidateCpgDag(std::span<const CpgEvent> events,
                                       const CpgLimits& limits = {});
 
-// Convenience wrapper adapting CpgEvent records into IsConsistentCut.
+/** @brief Convenience wrapper adapting `CpgEvent` records into `IsConsistentCut`. */
 CutCheckResult CheckConsistentCut(std::span<const CpgEvent> events,
                                   std::span<const EventId> cut_ids,
                                   const ItcLimits& itc_limits = {});

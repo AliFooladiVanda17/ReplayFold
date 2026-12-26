@@ -1,3 +1,10 @@
+/**
+ * @file types.hpp
+ * @brief Core vocabulary types, semantic failure identity, resource limits, and exit-code mappings.
+ *
+ * Value types are self-contained and thread-safe for concurrent reads; functions are stateless
+ * and perform no global locking.
+ */
 #pragma once
 
 #include <compare>
@@ -49,9 +56,12 @@ struct ClaimPair {
   auto operator<=>(const ClaimPair&) const = default;
 };
 
-// Semantic identity of the first invariant violation.
-// Deliberately excludes incidental fields such as position, tick, wall time,
-// display index, and stale_release_event_id.
+/**
+ * @brief Semantic identity of the first invariant violation.
+ *
+ * Deliberately excludes incidental fields such as position, tick, wall time,
+ * display index, and `stale_release_event_id` so reducers match the exact fault.
+ */
 struct FailureKey {
   Model model = Model::kRetry;
   std::string invariant;
@@ -72,6 +82,7 @@ struct Diagnostic {
   EventId event_id = 0;
 };
 
+/** @brief Default parser and simulation bounds for JSONL v1 traces. */
 struct Limits {
   std::size_t max_file_bytes = 64ULL * 1024ULL * 1024ULL;
   std::size_t max_line_bytes = 16ULL * 1024ULL;
@@ -94,10 +105,14 @@ std::optional<Policy> ParsePolicy(std::string_view text) noexcept;
 std::string_view ToString(Verdict verdict) noexcept;
 std::optional<Verdict> ParseVerdict(std::string_view text) noexcept;
 
+/** @brief Maps a replay `Verdict` to its CLI exit code (noexcept). */
 int ReplayExitCode(Verdict verdict) noexcept;
+/** @brief Maps a reduction `Verdict` to its CLI exit code (noexcept). */
 int ReduceExitCode(Verdict verdict) noexcept;
 
+/** @brief Escapes UTF-8 bytes as RFC 8259 JSON string content (without surrounding quotes). */
 std::string JsonEscapeString(std::string_view text);
+/** @brief Serializes a `FailureKey` into canonical JSON (throws only on allocation failure). */
 std::string FailureKeyToJson(const FailureKey& key);
 
 }  // namespace replayfold

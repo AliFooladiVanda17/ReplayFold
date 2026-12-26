@@ -1,3 +1,10 @@
+/**
+ * @file formal_export.hpp
+ * @brief Deterministic TLA+ / TLC trace-validation and SMT-LIB2 (`QF_LIA`) exporters.
+ *
+ * Exports emit LF-normalized text bound to the trace's RFC 6962 Merkle root and optional
+ * `MonitorSpec` hash. Functions are stateless and safe for concurrent calls on distinct paths.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -29,16 +36,23 @@ struct SmtExportArtifact {
   std::size_t gap_count = 0U;
 };
 
-// Emits deterministic NDJSON action trace + self-contained TLA+ trace-validation harness.
+/** @brief Emits deterministic NDJSON action trace plus self-contained TLA+ validation module and
+ * `.cfg`. */
 Verdict ExportTlaTrace(std::span<const CpgEvent> events, const MonitorSpec* optional_spec,
                        std::string_view module_name, TlaExportArtifacts& out, Diagnostic& error);
 
+/** @brief Atomically writes TLA+ export files into `out_dir`, rejecting overwrites unless
+ * `force_overwrite`. */
 Verdict WriteTlaExportDirectory(const TlaExportArtifacts& artifacts,
                                 const std::filesystem::path& out_dir, bool force_overwrite,
                                 Diagnostic& error);
 
-// Emits deterministic SMT-LIB2 (QF_LIA) script encoding causal order, snapshots, gaps,
-// and negated invariant violation queries for independent checking (e.g. Z3 / cvc5).
+/**
+ * @brief Emits a deterministic SMT-LIB2 (`QF_LIA`) script encoding causal order, snapshots, gaps,
+ * and negated invariants.
+ *
+ * Intended for independent offline verification with external solvers (e.g., Z3 or cvc5).
+ */
 Verdict ExportSmtLib2(std::span<const CpgEvent> events, const MonitorSpec& spec,
                       SmtExportArtifact& out, Diagnostic& error);
 

@@ -1,3 +1,11 @@
+/**
+ * @file monitor.hpp
+ * @brief Declarative `MonitorSpec` v1 rules, 3-valued streaming monitor engine, and offline
+ * checkers.
+ *
+ * Respects gap markers, event truncation flags, and lossy folded-trace flags so safety/liveness
+ * properties never return `kSatisfied` across missing evidence (`kInconclusiveDueToGap` instead).
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -171,7 +179,12 @@ std::string SerializeMonitorSpecCanonicalJson(const MonitorSpec& spec);
 Digest256 ComputeMonitorSpecHash(const MonitorSpec& spec);
 std::string SerializeMonitorReportCanonicalJson(const MonitorReport& report);
 
-// Composable streaming monitor engine (supports both online FeedEvent and offline checks).
+/**
+ * @brief Composable streaming invariant monitor supporting online (`FeedEvent`) and offline checks.
+ *
+ * Move-only and single-threaded; call `Init()` once before `FeedEvent()` and `Finalize()`.
+ * `SpecHash()` returns the domain-0x07 SHA-256 of the canonicalized specification.
+ */
 class MonitorEngine {
 public:
   MonitorEngine();
@@ -202,6 +215,7 @@ Verdict CheckCpgReaderWithMonitor(CpgStreamReader& reader, const MonitorSpec& sp
                                   const MonitorOptions& options, MonitorReport& out_report,
                                   Diagnostic& error);
 
+/** @brief Maps a `MonitorStatus` verdict to its CLI exit code (noexcept). */
 int MonitorExitCode(MonitorStatus status) noexcept;
 
 }  // namespace replayfold

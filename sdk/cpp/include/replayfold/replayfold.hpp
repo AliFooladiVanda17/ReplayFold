@@ -1,14 +1,13 @@
 #ifndef REPLAYFOLD_CPP_WRAPPER_HPP
 #define REPLAYFOLD_CPP_WRAPPER_HPP
 
-/*
- * Thin, Zero-Overhead C++11–C++23 Wrapper over replayfold_c.h
+/**
+ * @file replayfold.hpp
+ * @brief Thin, zero-overhead C++11–C++23 RAII wrapper over `replayfold_c.h`.
  *
- * - Compatible with -std=c++11 through -std=c++23.
- * - Compatible with -fno-exceptions -fno-rtti (Clang/GCC) and /EHs-c- /GR- (MSVC).
- * - Zero STL container dependencies; zero exceptions thrown.
- * - Strict ISO C++ relaxed atomic hot-toggle (no aliasing casts).
- * - Full REPLAYFOLD_DISABLE compile-out support.
+ * Compatible with `-std=c++11` through `-std=c++23`, `-fno-exceptions -fno-rtti` (Clang/GCC),
+ * and `/EHs-c- /GR-` (MSVC). All handles are move-only and mirror C99 ABI ownership rules:
+ * destroy child handles (`Recorder`, `Monitor`, `Replay`) before `Context`.
  */
 
 #include "replayfold/replayfold_c.h"
@@ -26,6 +25,7 @@
 
 namespace replayfold_sdk {
 
+/** @brief Move-only owner of `rf_context_t` with a cached relaxed atomic active flag. */
 class Context {
 public:
   Context() : handle_(NULL), active_(0u) {}
@@ -110,6 +110,8 @@ private:
   std::atomic<std::uint32_t> active_;
 };
 
+/** @brief Move-only owner of `rf_recorder_t`; recording methods are safe for concurrent producers.
+ */
 class Recorder {
 public:
   Recorder() : handle_(NULL) {}
@@ -194,6 +196,7 @@ private:
   rf_recorder_t* handle_;
 };
 
+/** @brief Move-only owner of `rf_monitor_t` (single-threaded streaming evaluation). */
 class Monitor {
 public:
   Monitor() : handle_(NULL) {}
@@ -251,6 +254,7 @@ private:
   rf_monitor_t* handle_;
 };
 
+/** @brief Move-only owner of `rf_replay_t` (single-threaded deterministic replay cursor). */
 class Replay {
 public:
   Replay() : handle_(NULL) {}

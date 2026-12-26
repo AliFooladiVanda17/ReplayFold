@@ -1,3 +1,11 @@
+/**
+ * @file proof_bundle.hpp
+ * @brief Tamper-evident `.rfbundle` v1 (`RFBD`) proof archive creation and verification.
+ *
+ * Packages a raw `RFTB` or folded `RFTF` trace, canonical `MonitorSpec`, verdict report, optional
+ * TLA+/SMT exports, and a domain-0x08 cryptographic binding hash with strict CRC32C framing.
+ * Functions are stateless; file helpers use `safe_io` symlink/reparse rejection and atomic writes.
+ */
 #pragma once
 
 #include "replayfold/cpg_format.hpp"
@@ -103,18 +111,36 @@ struct ProofBundleSummary {
   std::string report_json;
 };
 
+/**
+ * @brief Packages `options.trace_bytes` and monitor verdict into a deterministic `.rfbundle` v1
+ * byte vector.
+ *
+ * Borrows `options.trace_bytes` for the call duration only; `out_bytes` and `out_summary` own all
+ * outputs.
+ */
 Verdict CreateProofBundleBytes(const ProofBundleCreateOptions& options,
                                std::vector<std::uint8_t>& out_bytes,
                                ProofBundleSummary& out_summary, Diagnostic& error);
 
+/**
+ * @brief Verifies `.rfbundle` v1 wire framing, CRC32C, Merkle root, domain-0x08 binding hash, and
+ * optional monitor recheck.
+ *
+ * Rejects truncated/corrupted inputs with zero UB and enforces
+ * `options.require_causal_order_checked` and expected hashes.
+ */
 Verdict VerifyProofBundleBytes(std::span<const std::uint8_t> bytes,
                                const ProofBundleVerifyOptions& options,
                                ProofBundleSummary& out_summary, Diagnostic& error);
 
+/** @brief Atomically writes `bundle_bytes` to `path`, refusing overwrites unless `force_overwrite`.
+ */
 Verdict WriteProofBundleFile(const std::filesystem::path& path,
                              std::span<const std::uint8_t> bundle_bytes, bool force_overwrite,
                              Diagnostic& error);
 
+/** @brief Safely reads a regular `.rfbundle` file within `options.limits` and runs
+ * `VerifyProofBundleBytes`. */
 Verdict ReadAndVerifyProofBundleFile(const std::filesystem::path& path,
                                      const ProofBundleVerifyOptions& options,
                                      ProofBundleSummary& out_summary, Diagnostic& error);

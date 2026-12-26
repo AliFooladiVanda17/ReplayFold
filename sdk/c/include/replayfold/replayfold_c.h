@@ -1,11 +1,21 @@
 #ifndef REPLAYFOLD_C_H
 #define REPLAYFOLD_C_H
 
-/*
- * ReplayFold ABI-Stable C99 Embeddable SDK (v1.0)
+/**
+ * @file replayfold_c.h
+ * @brief ReplayFold ABI-Stable C99 Embeddable SDK (v1.0).
  *
  * Strict ISO C99 public interface with zero C++ types, zero STL exposure, and
- * zero exceptions crossing the extern "C" boundary.
+ * zero exceptions crossing the extern "C" boundary. Every option/descriptor
+ * struct carries `struct_size` and `abi_version` validated on entry
+ * (`RF_ERR_ABI_MISMATCH` / `RF_ERR_INVALID_ARG`). Callers own all output buffers
+ * and must destroy child handles (`rf_recorder_t`, `rf_monitor_t`, `rf_replay_t`)
+ * before calling `rf_context_destroy()`.
+ *
+ * Ownership & error state: `rf_last_error_message()` is context-scoped and
+ * protected internally; pass a valid `ctx` to read diagnostic text after errors.
+ * All entry points translate `std::bad_alloc` to `RF_ERR_OOM` and unexpected
+ * exceptions to `RF_ERR_INTERNAL`.
  *
  * Async-signal safety:
  *   SAFE:      rf_abi_version, rf_version_string, rf_global_is_active,
@@ -299,26 +309,40 @@ typedef struct rf_bundle_summary_s {
 
 /* --- Version & Error Introspection --- */
 
+/** @brief Returns the packed ABI version `(major << 16) | minor`. Signal-safe. */
 RF_API uint32_t RF_CALL rf_abi_version(void);
+/** @brief Returns a static NUL-terminated library version string (caller must not free).
+ * Signal-safe. */
 RF_API const char* RF_CALL rf_version_string(void);
+/** @brief Returns a static NUL-terminated name for `status` (caller must not free). */
 RF_API const char* RF_CALL rf_status_string(rf_status_t status);
+/** @brief Copies the last diagnostic message for `ctx` into `out_buf`; returns
+ * `RF_ERR_BUFFER_TOO_SMALL` if truncated. */
 RF_API rf_status_t RF_CALL rf_last_error_message(const rf_context_t* ctx, char* out_buf,
                                                  size_t buf_cap, size_t* out_len);
 
 /* --- Context, Hot-Toggle & Seam Management --- */
 
+/** @brief Allocates a new context handle (using `opts->allocator` when provided). Returns `RF_OK`
+ * or error status. */
 RF_API rf_status_t RF_CALL rf_context_create(const rf_context_options_t* opts,
                                              rf_context_t** out_ctx);
-/*
- * Destroy ctx only after closing/destroying all child handles (recorder,
- * monitor, replay) created from it.
+/**
+ * @brief Destroys `ctx` (no-op if NULL).
+ *
+ * Must be called only after closing/destroying all child handles (recorder,
+ * monitor, replay) created from `ctx`.
  */
 RF_API void RF_CALL rf_context_destroy(rf_context_t* ctx);
+/** @brief Thread-safely updates the per-context hot-toggle (`0` dormant, nonzero active). */
 RF_API rf_status_t RF_CALL rf_context_set_active(rf_context_t* ctx, int32_t active);
+/** @brief Relaxed atomic check of the per-context hot-toggle. Signal-safe for a live `ctx`. */
 RF_API int32_t RF_CALL rf_context_is_active(const rf_context_t* ctx);
 
-/* Process-wide relaxed atomic hot-toggle (immortal static; SIOF/SDOF & signal safe). */
+/** @brief Sets the process-wide relaxed atomic hot-toggle (immortal static; SIOF/SDOF safe). */
 RF_API void RF_CALL rf_global_set_active(int32_t active);
+/** @brief Reads the process-wide relaxed atomic hot-toggle (immortal static; SIOF/SDOF & signal
+ * safe). */
 RF_API int32_t RF_CALL rf_global_is_active(void);
 
 RF_API rf_status_t RF_CALL rf_context_set_seams(rf_context_t* ctx, const rf_seams_t* seams);
@@ -333,11 +357,17 @@ RF_API rf_status_t RF_CALL rf_seam_get_env(const rf_context_t* ctx, const char* 
 
 /* --- Multi-Threaded Lock-Free Recording & Checkpoints --- */
 
+/** @brief Opens an RFTB v1 recorder writing to `path_utf8`; `ctx` must outlive `out_rec`. */
 RF_API rf_status_t RF_CALL rf_recorder_open_file(rf_context_t* ctx, const char* path_utf8,
                                                  const rf_recorder_config_t* config,
                                                  rf_recorder_t** out_rec);
+/** @brief Drains pending records, writes EOF trailer, closes the file, and frees `rec`
+ * (returns `RF_ERR_INVALID_ARG` if NULL). */
 RF_API rf_status_t RF_CALL rf_recorder_close(rf_recorder_t* rec);
+/** @brief Returns the calling thread's monotonic actor ID (`0` if stopped or invalid). */
 RF_API uint64_t RF_CALL rf_recorder_actor_id(rf_recorder_t* rec);
+/** @brief Lock-free hot-path record (thread-safe; returns `RF_ERR_DROPPED_*` on
+ * backpressure/oversize). */
 RF_API rf_status_t RF_CALL rf_recorder_record_event(rf_recorder_t* rec, const rf_event_desc_t* desc,
                                                     uint64_t* out_event_id);
 RF_API rf_status_t RF_CALL rf_recorder_record_op(rf_recorder_t* rec, const char* op_utf8,
@@ -355,14 +385,21 @@ RF_API rf_status_t RF_CALL rf_recorder_get_stats(const rf_recorder_t* rec,
 
 /* --- Online & Offline Invariant Monitor --- */
 
+/** @brief Creates a streaming monitor from `MonitorSpec` v1 JSON; single-threaded handle, `ctx`
+ * must outlive it. */
 RF_API rf_status_t RF_CALL rf_monitor_create_from_json(rf_context_t* ctx, const char* spec_json,
                                                        size_t spec_json_len,
                                                        const rf_monitor_options_t* opts,
                                                        rf_monitor_t** out_mon);
+/** @brief Frees `mon` (no-op if NULL). */
 RF_API void RF_CALL rf_monitor_destroy(rf_monitor_t* mon);
+/** @brief Feeds one event to `mon` (not thread-safe across concurrent callers on the same handle).
+ */
 RF_API rf_status_t RF_CALL rf_monitor_feed_event(rf_monitor_t* mon, uint64_t event_id,
                                                  uint64_t actor_id, uint64_t seq_in_actor,
                                                  const rf_event_desc_t* desc);
+/** @brief Finalizes `mon` into `out_report`; returns `RF_ERR_VIOLATION` or
+ * `RF_ERR_INCONCLUSIVE_GAP` when applicable. */
 RF_API rf_status_t RF_CALL rf_monitor_finalize(rf_monitor_t* mon, rf_monitor_report_t* out_report);
 RF_API rf_status_t RF_CALL rf_monitor_check_trace_file(rf_context_t* ctx, const char* trace_path,
                                                        const char* spec_path,
@@ -371,8 +408,11 @@ RF_API rf_status_t RF_CALL rf_monitor_check_trace_file(rf_context_t* ctx, const 
 
 /* --- Deterministic Replay Control --- */
 
+/** @brief Opens an RFTB/RFTF trace for deterministic single-threaded replay (`ctx` must outlive
+ * handle). */
 RF_API rf_status_t RF_CALL rf_replay_open_file(rf_context_t* ctx, const char* trace_path,
                                                rf_replay_t** out_replay);
+/** @brief Frees `replay` (no-op if NULL). */
 RF_API void RF_CALL rf_replay_close(rf_replay_t* replay);
 RF_API rf_status_t RF_CALL rf_replay_event_count(const rf_replay_t* replay, uint64_t* out_count);
 RF_API rf_status_t RF_CALL rf_replay_reset(rf_replay_t* replay);
@@ -383,9 +423,12 @@ RF_API rf_status_t RF_CALL rf_replay_next_event(rf_replay_t* replay, rf_decoded_
 
 /* --- Tamper-Evident Proof Bundles (.rfbundle v1) --- */
 
+/** @brief Packages a trace file and monitor spec into a tamper-evident `.rfbundle` v1 file. */
 RF_API rf_status_t RF_CALL rf_bundle_create_file(rf_context_t* ctx,
                                                  const rf_bundle_create_options_t* opts,
                                                  rf_bundle_summary_t* out_summary);
+/** @brief Verifies `.rfbundle` v1 integrity, optional monitor recheck, and optional expected
+ * hashes. */
 RF_API rf_status_t RF_CALL rf_bundle_verify_file(rf_context_t* ctx,
                                                  const rf_bundle_verify_options_t* opts,
                                                  rf_bundle_summary_t* out_summary);

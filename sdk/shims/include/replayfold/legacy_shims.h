@@ -1,15 +1,19 @@
 #ifndef REPLAYFOLD_LEGACY_SHIMS_H
 #define REPLAYFOLD_LEGACY_SHIMS_H
 
-/*
- * Drop-in C99 boundary shims for incremental legacy codebase integration.
- * Delegates to rf_seams_t hooks when a context is active, otherwise falls back
- * transparently to host OS calls while preserving errno / GetLastError().
+/**
+ * @file legacy_shims.h
+ * @brief Drop-in C99 boundary shims for incremental legacy codebase integration.
  *
- * POSIX note: define _POSIX_C_SOURCE >= 199309L (e.g. 200809L) before the first
- * header include to enable the clock_gettime(CLOCK_MONOTONIC) fallback; under
- * strict -std=c99 without POSIX feature macros, the host clock fallback returns
- * 0u (or uses ISO C11 timespec_get when available).
+ * Delegates to `rf_seams_t` hooks when a context is active, otherwise falls back
+ * transparently to host OS calls while preserving `errno` / `GetLastError()`.
+ * Each inline helper is safe to call from multiple threads when the registered
+ * seam callbacks are themselves thread-safe.
+ *
+ * POSIX note: define `_POSIX_C_SOURCE >= 199309L` (e.g. `200809L`) before the first
+ * header include to enable the `clock_gettime(CLOCK_MONOTONIC)` fallback; under
+ * strict `-std=c99` without POSIX feature macros, the host clock fallback returns
+ * `0u` (or uses ISO C11 `timespec_get` when available).
  */
 
 #include "replayfold/replayfold_c.h"
