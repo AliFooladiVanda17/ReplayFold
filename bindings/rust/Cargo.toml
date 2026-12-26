@@ -1,0 +1,3 @@
+[workspace]
+members = ["replayfold-sys", "replayfold"]
+resolver = "2"
