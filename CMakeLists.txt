@@ -84,6 +84,9 @@ add_library(
   core/src/formal_export.cpp
   core/src/proof_bundle.cpp
   core/src/safe_io.cpp
+  core/src/distributed.cpp
+  core/src/shm_ring.cpp
+  core/src/stitch.cpp
 )
 add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
@@ -200,6 +203,18 @@ target_include_directories(
 )
 target_link_libraries(replayfold PRIVATE replayfold_core replayfold_warnings)
 
+add_executable(replayfold-agent cli/agent_main.cpp)
+target_compile_features(replayfold-agent PRIVATE cxx_std_20)
+target_include_directories(
+  replayfold-agent
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli" "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
+)
+target_link_libraries(replayfold-agent PRIVATE replayfold_core replayfold_warnings Threads::Threads)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(replayfold-agent PRIVATE rt)
+  target_link_libraries(replayfold_core PUBLIC rt)
+endif()
+
 if(REPLAYFOLD_ENABLE_INSTALL)
   install(
     TARGETS replayfold_core replayfold_c_static replayfold_c
@@ -209,7 +224,7 @@ if(REPLAYFOLD_ENABLE_INSTALL)
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
   )
   install(
-    TARGETS replayfold
+    TARGETS replayfold replayfold-agent
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
   )
   install(
@@ -305,6 +320,14 @@ if(REPLAYFOLD_BUILD_TESTS)
 endif()
 
 if(REPLAYFOLD_BUILD_BENCHMARKS)
+  add_executable(replayfold_shm_bench benchmarks/shm_bench.cpp)
+  target_compile_features(replayfold_shm_bench PRIVATE cxx_std_20)
+  target_include_directories(replayfold_shm_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src")
+  target_link_libraries(
+    replayfold_shm_bench
+    PRIVATE replayfold_core replayfold_c_static replayfold_warnings Threads::Threads
+  )
+
   add_executable(
     replayfold_m8_bench
     benchmarks/m8_bench.cpp
@@ -327,6 +350,10 @@ endif()
 
 if(REPLAYFOLD_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/legacy_integration/CMakeLists.txt")
   add_subdirectory(examples/legacy_integration)
+endif()
+
+if(REPLAYFOLD_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/distributed_exchange/CMakeLists.txt")
+  add_subdirectory(examples/distributed_exchange)
 endif()
 
 if(REPLAYFOLD_BUILD_TESTS)
