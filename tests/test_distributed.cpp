@@ -175,6 +175,12 @@ void TestW3cTraceHeadersRoundTripAndRejection() {
                std::string_view(tp, tp_len),
                std::string(replayfold::kW3cTracestateMaxBytes + 1U, 'a'), dec, err),
            replayfold::Verdict::kMalformedInput);
+  // Symmetric fail-closed check: FormatW3cTraceHeaders also rejects origin_event_id == 0.
+  auto zero_ev = ctx;
+  zero_ev.origin_event_id = 0ULL;
+  CHECK_EQ(replayfold::FormatW3cTraceHeaders(zero_ev, tp, sizeof(tp), &tp_len, ts, sizeof(ts),
+                                             &ts_len, err),
+           replayfold::Verdict::kMalformedInput);
 }
 
 void TestHlcMonotonicity() {

@@ -220,9 +220,10 @@ Verdict FormatW3cTraceHeaders(const TraceContext& ctx, char* tp_buf, std::size_t
   if (ctx.trace_id_hi == 0ULL && ctx.trace_id_lo == 0ULL) {
     return Fail(error, "w3c_zero_trace_id", "W3C traceparent forbids an all-zero trace-id");
   }
-  const std::uint64_t parent_id = ctx.origin_event_id != 0ULL
-                                      ? ctx.origin_event_id
-                                      : (ctx.origin_node_id != 0ULL ? ctx.origin_node_id : 1ULL);
+  if (ctx.origin_event_id == 0ULL) {
+    return Fail(error, "w3c_zero_event_id", "W3C trace headers require origin_event_id >= 1");
+  }
+  const std::uint64_t parent_id = ctx.origin_event_id;
   std::uint64_t hlc_packed = 0ULL;
   if (!PackHlc64(ctx.hlc_ns, ctx.hlc_logical, hlc_packed)) {
     return Fail(error, "w3c_hlc_overflow", "HLC exceeds 52-bit microseconds / 12-bit logical");
