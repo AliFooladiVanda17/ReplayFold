@@ -154,10 +154,19 @@ void TestEnumParityAndAbiValidation() {
   wrong_sz.struct_size += 8u;
   CHECK_EQ(rf_context_create(&wrong_sz, &ctx), RF_ERR_ABI_MISMATCH);
 
-  // Forward-compatible minor==1 with larger struct_size must succeed.
+  // Backward-compatible v1.0 caller (minor==0 with exact sizeof) must succeed.
+  rf_context_options_t v10_opts;
+  RF_INIT_STRUCT(&v10_opts, rf_context_options_t);
+  v10_opts.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | 0u;
+  CHECK_EQ(rf_context_create(&v10_opts, &ctx), RF_OK);
+  CHECK_TRUE(ctx != nullptr);
+  rf_context_destroy(ctx);
+  ctx = nullptr;
+
+  // Forward-compatible minor==2 with larger struct_size must succeed.
   rf_context_options_t fwd_opts;
   RF_INIT_STRUCT(&fwd_opts, rf_context_options_t);
-  fwd_opts.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | 1u;
+  fwd_opts.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | (RF_ABI_VERSION_MINOR + 1u);
   fwd_opts.struct_size = static_cast<uint32_t>(sizeof(rf_context_options_t) + 16u);
   CHECK_EQ(rf_context_create(&fwd_opts, &ctx), RF_OK);
   CHECK_TRUE(ctx != nullptr);
@@ -552,7 +561,7 @@ void TestSeamsRoundTrip() {
   ExtendedSeamsV11 ext_in{};
   RF_INIT_STRUCT(&ext_in.base, rf_seams_t);
   ext_in.base.struct_size = static_cast<uint32_t>(sizeof(ExtendedSeamsV11));
-  ext_in.base.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | 1u;
+  ext_in.base.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | (RF_ABI_VERSION_MINOR + 1u);
   ext_in.base.clock_now_ns = [](void*) -> uint64_t { return 1234ULL; };
   CHECK_EQ(rf_context_set_seams(ctx, &ext_in.base), RF_OK);
 
@@ -563,14 +572,14 @@ void TestSeamsRoundTrip() {
   CHECK_EQ(v10_out.abi_version, RF_ABI_VERSION);
   CHECK_EQ(rf_seam_now_ns(ctx), 1234ULL);
 
-  // Conversely, v1.1 get preserves caller's v1.1 struct_size / abi_version.
+  // Conversely, forward-compatible minor+1 get preserves caller's struct_size / abi_version.
   ExtendedSeamsV11 ext_out{};
   RF_INIT_STRUCT(&ext_out.base, rf_seams_t);
   ext_out.base.struct_size = static_cast<uint32_t>(sizeof(ExtendedSeamsV11));
-  ext_out.base.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | 1u;
+  ext_out.base.abi_version = (RF_ABI_VERSION_MAJOR << 16u) | (RF_ABI_VERSION_MINOR + 1u);
   CHECK_EQ(rf_context_get_seams(ctx, &ext_out.base), RF_OK);
   CHECK_EQ(ext_out.base.struct_size, static_cast<uint32_t>(sizeof(ExtendedSeamsV11)));
-  CHECK_EQ(ext_out.base.abi_version, (RF_ABI_VERSION_MAJOR << 16u) | 1u);
+  CHECK_EQ(ext_out.base.abi_version, (RF_ABI_VERSION_MAJOR << 16u) | (RF_ABI_VERSION_MINOR + 1u));
   CHECK_TRUE(ext_out.base.clock_now_ns == ext_in.base.clock_now_ns);
 
   rf_context_destroy(ctx);
@@ -611,5 +620,11 @@ int main() {
   TestOnlineMonitorGapAndMultiThreadRecordReplayBundle();
   TestSeamsRoundTrip();
   TestRecorderOpenOomRollback();
+  if (::replayfold::test::g_checks_failed != 0) {
+    std::cerr << "test_c_sdk_abi: FAILED (" << ::replayfold::test::g_checks_passed << " passed, "
+              << ::replayfold::test::g_checks_failed << " failed)\n";
+    return 1;
+  }
+  std::cout << "test_c_sdk_abi: OK (" << ::replayfold::test::g_checks_passed << " checks passed)\n";
   return 0;
 }
