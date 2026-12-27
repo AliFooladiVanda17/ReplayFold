@@ -2930,20 +2930,13 @@ int HandleReplayService(const std::vector<std::string_view>& args) {
     PrintErrorJsonAndStderr(v, err);
     return replayfold::ReplayExitCode(v);
   }
-  std::cout << "{\"command\":\"replay-service\",\"node_id\":\""
-            << replayfold::Uint64ToDecimal(replayer.NodeId()) << "\",\"service\":\""
-            << replayfold::JsonEscapeString(replayer.ServiceName())
-            << "\",\"inbound_messages\":" << replayer.MessageCount()
-            << ",\"saw_gaps\":" << (replayer.SawGaps() ? "true" : "false")
-            << ",\"trace_merkle_root\":\"" << replayfold::DigestToHex(replayer.TraceMerkleRoot())
-            << "\"";
   int exit_code = 0;
+  std::optional<replayfold::MonitorReport> monitor_rep;
   if (spec_arg.has_value()) {
     std::vector<std::uint8_t> spec_bytes;
     const replayfold::Verdict srv =
         replayfold::ReadRegularFileSafe(Utf8ToPath(*spec_arg), 1024U * 1024U, spec_bytes, err);
     if (srv != replayfold::Verdict::kClean) {
-      std::cout << "}\n";
       PrintErrorJsonAndStderr(srv, err);
       return replayfold::ReplayExitCode(srv);
     }
@@ -2952,14 +2945,12 @@ int HandleReplayService(const std::vector<std::string_view>& args) {
         std::string_view(reinterpret_cast<const char*>(spec_bytes.data()), spec_bytes.size()), spec,
         err);
     if (spv != replayfold::Verdict::kClean) {
-      std::cout << "}\n";
       PrintErrorJsonAndStderr(spv, err);
       return replayfold::ReplayExitCode(spv);
     }
     replayfold::CpgStreamReader reader;
     const replayfold::Verdict ov = reader.OpenFile(Utf8ToPath(*trace_arg), {}, false, &err);
     if (ov != replayfold::Verdict::kClean) {
-      std::cout << "}\n";
       PrintErrorJsonAndStderr(ov, err);
       return replayfold::ReplayExitCode(ov);
     }
@@ -2967,16 +2958,25 @@ int HandleReplayService(const std::vector<std::string_view>& args) {
     const replayfold::Verdict mv =
         replayfold::CheckCpgReaderWithMonitor(reader, spec, {}, rep, err);
     if (mv != replayfold::Verdict::kClean) {
-      std::cout << "}\n";
       PrintErrorJsonAndStderr(mv, err);
       return replayfold::ReplayExitCode(mv);
     }
-    std::cout << ",\"monitor_status\":\"" << replayfold::ToString(rep.status)
-              << "\",\"first_violating_rule_id\":\""
-              << replayfold::JsonEscapeString(rep.first_violating_rule_id)
-              << "\",\"first_violating_event_id\":\""
-              << replayfold::Uint64ToDecimal(rep.first_violating_event_id) << "\"";
     exit_code = replayfold::MonitorExitCode(rep.status);
+    monitor_rep = std::move(rep);
+  }
+  std::cout << "{\"command\":\"replay-service\",\"node_id\":\""
+            << replayfold::Uint64ToDecimal(replayer.NodeId()) << "\",\"service\":\""
+            << replayfold::JsonEscapeString(replayer.ServiceName())
+            << "\",\"inbound_messages\":" << replayer.MessageCount()
+            << ",\"saw_gaps\":" << (replayer.SawGaps() ? "true" : "false")
+            << ",\"trace_merkle_root\":\"" << replayfold::DigestToHex(replayer.TraceMerkleRoot())
+            << "\"";
+  if (monitor_rep.has_value()) {
+    std::cout << ",\"monitor_status\":\"" << replayfold::ToString(monitor_rep->status)
+              << "\",\"first_violating_rule_id\":\""
+              << replayfold::JsonEscapeString(monitor_rep->first_violating_rule_id)
+              << "\",\"first_violating_event_id\":\""
+              << replayfold::Uint64ToDecimal(monitor_rep->first_violating_event_id) << "\"";
   }
   std::cout << "}\n";
   return exit_code;
