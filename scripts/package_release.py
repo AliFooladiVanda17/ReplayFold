@@ -160,7 +160,7 @@ def detect_arch() -> str:
 
 def is_executable_entry(rel_posix: str) -> bool:
     name = PurePosixPath(rel_posix).name.lower()
-    if rel_posix.startswith("bin/"):
+    if rel_posix.startswith("bin/") or rel_posix == "mcp/replayfold-mcp":
         return True
     if name.endswith((".so", ".dylib", ".sh", ".py")) or ".so." in name:
         return True
@@ -198,10 +198,10 @@ def _is_link_or_junction(path: Path) -> bool:
 def copy_tree_clean(src: Path, dst: Path) -> None:
     if _is_link_or_junction(src) or not src.is_dir():
         raise FileNotFoundError(f"Required real directory missing: {src}")
-    skip_names = {"__pycache__", ".DS_Store", "Thumbs.db"}
+    skip_names = {"__pycache__", ".DS_Store", "Thumbs.db", "build", "dist"}
     for item in sorted(src.rglob("*"), key=lambda p: p.relative_to(src).as_posix()):
         rel = item.relative_to(src)
-        if any(part in skip_names for part in rel.parts) or item.suffix in (".pyc", ".pyo"):
+        if any(part in skip_names or part.endswith(".egg-info") for part in rel.parts) or item.suffix in (".pyc", ".pyo"):
             continue
         if _is_link_or_junction(item):
             raise ValueError(f"Refusing to package symlink/junction: {item}")
@@ -277,13 +277,15 @@ def stage_package(prefix: Path, source_root: Path, pkg_root: Path, os_name: str)
         studio_dst / "support" / "legacy_spec.json",
     )
 
-    # 3. Legacy integration example
+    # 3. Legacy integration example & zero-dependency MCP server
     copy_tree_clean(
         source_root / "examples" / "legacy_integration",
         pkg_root / "examples" / "legacy_integration",
     )
+    copy_tree_clean(source_root / "mcp", pkg_root / "mcp")
 
-    # 4. Top-level release docs & license
+    # 4. Top-level release docs, MCP guide & license
+    copy_file_clean(source_root / "docs" / "MCP_GUIDE.md", pkg_root / "docs" / "MCP_GUIDE.md")
     for doc in ("README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"):
         copy_file_clean(source_root / doc, pkg_root / doc)
 
@@ -446,6 +448,10 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
             pkg / "studio" / "generate_studio_samples.py",
             pkg / "studio" / "support" / "test_cpg_oracle.py",
             pkg / "examples" / "legacy_integration" / "legacy_store.c",
+            pkg / "mcp" / "replayfold_mcp.py",
+            pkg / "mcp" / "replayfold-mcp",
+            pkg / "mcp" / "pyproject.toml",
+            pkg / "docs" / "MCP_GUIDE.md",
             pkg / "README.md",
             pkg / "CHANGELOG.md",
             pkg / "LICENSE",
@@ -486,7 +492,7 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
             [str(cli), "bundle-verify", str(sample_dir / "bounded_queue_fail.rfbundle"), "--require-causal-order"]
         )
 
-        # Confirm packaged studio_server.py imports cleanly and resolves STUDIO_DIR to pkg/studio
+        # Confirm packaged studio_server.py and mcp server import cleanly
         run_checked(
             [
                 sys.executable,
@@ -496,7 +502,10 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
                     "import studio_server; "
                     "assert (studio_server.STUDIO_DIR / 'index.html').is_file(); "
                     "assert str(studio_server.STUDIO_DIR.resolve()) == "
-                    f"{str((pkg / 'studio').resolve())!r}"
+                    f"{str((pkg / 'studio').resolve())!r}; "
+                    f"sys.path.insert(0, {str(pkg / 'mcp')!r}); "
+                    "import replayfold_mcp.server as ms; "
+                    "assert len(ms.McpDispatcher.__name__) > 0"
                 ),
             ]
         )
