@@ -1,55 +1,20 @@
 #include "replayfold/trace.hpp"
 
 #include "json_strict.hpp"
+#include "safe_io.hpp"
 #include "trace_internal.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <fstream>
 #include <limits>
 #include <unordered_set>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <process.h>
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#include <cerrno>
-#include <cstring>
-#endif
-
 namespace replayfold {
 namespace {
-
-std::atomic<std::uint64_t> g_tmp_counter{0};
 
 std::string PathToUtf8(const std::filesystem::path& path) {
   const std::u8string u8 = path.u8string();
   return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-}
-
-std::filesystem::path Utf8ToPath(std::string_view utf8) {
-  std::u8string u8;
-  u8.reserve(utf8.size());
-  for (const char ch : utf8) {
-    u8.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
-  }
-  return std::filesystem::path(u8);
-}
-
-unsigned long CurrentProcessId() noexcept {
-#ifdef _WIN32
-  return static_cast<unsigned long>(_getpid());
-#else
-  return static_cast<unsigned long>(getpid());
-#endif
 }
 
 bool IsValidIdentifier(std::string_view text) noexcept {
@@ -906,174 +871,15 @@ Verdict WriteFileAtomic(const std::filesystem::path& path, std::string_view cont
     return Verdict::kMalformedInput;
   }
 
-  const std::string base_tmp = "." + PathToUtf8(path.filename()) + ".tmp." +
-                               Uint64ToDecimal(static_cast<std::uint64_t>(CurrentProcessId())) +
-                               ".";
-  std::filesystem::path tmp_path;
-  constexpr int kMaxTmpAttempts = 64;
-
-#ifdef _WIN32
-  HANDLE handle = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < kMaxTmpAttempts; ++attempt) {
-    const std::uint64_t seq = g_tmp_counter.fetch_add(1U, std::memory_order_relaxed) + 1U;
-    tmp_path = parent / Utf8ToPath(base_tmp + Uint64ToDecimal(seq));
-    handle = CreateFileW(tmp_path.c_str(), GENERIC_WRITE, 0UL, nullptr, CREATE_NEW,
-                         FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle != INVALID_HANDLE_VALUE) {
-      break;
-    }
-    const DWORD create_err = GetLastError();
-    if (create_err != ERROR_FILE_EXISTS && create_err != ERROR_ALREADY_EXISTS) {
-      error =
-          Diagnostic{"tmp_open_failed",
-                     "failed to create temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
-                         Uint64ToDecimal(static_cast<std::uint64_t>(create_err)) + ")",
-                     0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-  }
-  if (handle == INVALID_HANDLE_VALUE) {
-    error = Diagnostic{"tmp_open_failed",
-                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U, 0U,
-                       0U};
-    return Verdict::kInternalError;
+  // Reject symlink / Windows reparse-point ancestors before atomic temp-file creation.
+  const Verdict parent_safe = EnsureRealDirectorySafe(parent, error);
+  if (parent_safe != Verdict::kClean) {
+    return parent_safe;
   }
 
-  std::size_t offset = 0U;
-  while (offset < content.size()) {
-    const std::size_t chunk_sz =
-        std::min<std::size_t>(content.size() - offset, 16ULL * 1024ULL * 1024ULL);
-    DWORD written = 0UL;
-    if (!WriteFile(handle, content.data() + offset, static_cast<DWORD>(chunk_sz), &written,
-                   nullptr) ||
-        written == 0UL) {
-      const DWORD write_err = GetLastError();
-      CloseHandle(handle);
-      std::error_code rm_ec;
-      std::filesystem::remove(tmp_path, rm_ec);
-      error =
-          Diagnostic{"file_write_failed",
-                     "failed to write temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
-                         Uint64ToDecimal(static_cast<std::uint64_t>(write_err)) + ")",
-                     0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  if (!CloseHandle(handle)) {
-    const DWORD close_err = GetLastError();
-    std::error_code rm_ec;
-    std::filesystem::remove(tmp_path, rm_ec);
-    error =
-        Diagnostic{"file_close_failed",
-                   "failed to close temporary file: " + PathToUtf8(tmp_path) + " (Win32 error " +
-                       Uint64ToDecimal(static_cast<std::uint64_t>(close_err)) + ")",
-                   0U, 0U, 0U};
-    return Verdict::kInternalError;
-  }
-
-  const DWORD flags = MOVEFILE_WRITE_THROUGH | (force ? MOVEFILE_REPLACE_EXISTING : 0UL);
-  if (!MoveFileExW(tmp_path.c_str(), path.c_str(), flags)) {
-    const DWORD win_err = GetLastError();
-    std::error_code rm_ec;
-    std::filesystem::remove(tmp_path, rm_ec);
-    if (!force && (win_err == ERROR_ALREADY_EXISTS || win_err == ERROR_FILE_EXISTS)) {
-      error = Diagnostic{
-          "output_exists",
-          "output file already exists (use --force to overwrite): " + PathToUtf8(path), 0U, 0U, 0U};
-      return Verdict::kMalformedInput;
-    }
-    error = Diagnostic{"atomic_rename_failed",
-                       "failed to move temporary file into place (Win32 error " +
-                           Uint64ToDecimal(static_cast<std::uint64_t>(win_err)) + ")",
-                       0U, 0U, 0U};
-    return Verdict::kInternalError;
-  }
-#else
-  int fd = -1;
-  for (int attempt = 0; attempt < kMaxTmpAttempts; ++attempt) {
-    const std::uint64_t seq = g_tmp_counter.fetch_add(1U, std::memory_order_relaxed) + 1U;
-    tmp_path = parent / Utf8ToPath(base_tmp + Uint64ToDecimal(seq));
-    fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (fd >= 0) {
-      break;
-    }
-    if (errno != EEXIST) {
-      error = Diagnostic{"tmp_open_failed",
-                         "failed to create temporary file: " + PathToUtf8(tmp_path) + " (" +
-                             std::strerror(errno) + ")",
-                         0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-  }
-  if (fd < 0) {
-    error = Diagnostic{"tmp_open_failed",
-                       "failed to allocate unique temporary file in: " + PathToUtf8(parent), 0U, 0U,
-                       0U};
-    return Verdict::kInternalError;
-  }
-
-  std::size_t offset = 0U;
-  while (offset < content.size()) {
-    const ssize_t written = ::write(fd, content.data() + offset, content.size() - offset);
-    if (written < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      const int write_err = errno;
-      ::close(fd);
-      std::error_code rm_ec;
-      std::filesystem::remove(tmp_path, rm_ec);
-      error = Diagnostic{"file_write_failed",
-                         "failed to write temporary file: " + PathToUtf8(tmp_path) + " (" +
-                             std::strerror(write_err) + ")",
-                         0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  if (::close(fd) != 0) {
-    const int close_err = errno;
-    std::error_code rm_ec;
-    std::filesystem::remove(tmp_path, rm_ec);
-    error = Diagnostic{"file_close_failed",
-                       "failed to close temporary file: " + PathToUtf8(tmp_path) + " (" +
-                           std::strerror(close_err) + ")",
-                       0U, 0U, 0U};
-    return Verdict::kInternalError;
-  }
-
-  if (!force) {
-    if (::link(tmp_path.c_str(), path.c_str()) != 0) {
-      const int link_err = errno;
-      std::error_code rm_ec;
-      std::filesystem::remove(tmp_path, rm_ec);
-      if (link_err == EEXIST) {
-        error =
-            Diagnostic{"output_exists",
-                       "output file already exists (use --force to overwrite): " + PathToUtf8(path),
-                       0U, 0U, 0U};
-        return Verdict::kMalformedInput;
-      }
-      error = Diagnostic{
-          "atomic_rename_failed",
-          "failed to publish temporary file: " + std::string(std::strerror(link_err)), 0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-    ::unlink(tmp_path.c_str());
-  } else {
-    std::filesystem::rename(tmp_path, path, ec);
-    if (ec) {
-      std::error_code rm_ec;
-      std::filesystem::remove(tmp_path, rm_ec);
-      error = Diagnostic{"atomic_rename_failed",
-                         "failed to rename temporary file into place: " + ec.message(), 0U, 0U, 0U};
-      return Verdict::kInternalError;
-    }
-  }
-#endif
-
-  return Verdict::kClean;
+  const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(content.data()),
+                                            content.size());
+  return WriteBytesFileSafe(path, bytes, force, error);
 }
 
 }  // namespace replayfold
