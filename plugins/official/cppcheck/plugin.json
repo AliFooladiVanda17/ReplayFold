@@ -1,0 +1,57 @@
+{
+  "id": "io.replayfold.cppcheck",
+  "name": "Cppcheck Static Analysis",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "jsonrpc_process",
+  "description": "Runs local cppcheck (when installed) or imports Cppcheck XML v2 reports and maps findings to diagnostics and trace events.",
+  "entrypoint": "cppcheck_plugin.py",
+  "capabilities": [
+    "read_trace",
+    "run_external_tool",
+    "ui_contribute"
+  ],
+  "ui": {
+    "commands": [
+      {
+        "id": "cppcheck.import_xml",
+        "title": "Import Cppcheck XML v2 Report",
+        "capability": "read_trace",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "report_path": {"type": "string"},
+            "xml_text": {"type": "string"}
+          }
+        }
+      },
+      {
+        "id": "run_cppcheck",
+        "title": "Run Cppcheck on Target Path",
+        "capability": "run_external_tool",
+        "params_schema": {
+          "type": "object",
+          "required": ["target_path"],
+          "properties": {
+            "target_path": {"type": "string"}
+          }
+        }
+      }
+    ],
+    "menus": [
+      {
+        "path": "Plugins/Static Analysis/Cppcheck",
+        "command": "cppcheck.import_xml",
+        "context": "global"
+      }
+    ],
+    "panels": [
+      {
+        "id": "cppcheck_diagnostics",
+        "title": "Diagnostics",
+        "default_region": "bottom",
+        "view_type": "diagnostics"
+      }
+    ]
+  }
+}

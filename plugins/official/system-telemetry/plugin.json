@@ -1,0 +1,44 @@
+{
+  "id": "io.replayfold.system-telemetry",
+  "name": "System Telemetry",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "jsonrpc_process",
+  "description": "Captures real OS CPU, RSS memory, handle, and thread counts into structured time-series aligned with monotonic timestamps.",
+  "entrypoint": "system_telemetry_plugin.py",
+  "capabilities": [
+    "ingest_events",
+    "ui_contribute"
+  ],
+  "ui": {
+    "commands": [
+      {
+        "id": "capture_snapshot",
+        "title": "Capture OS Telemetry Snapshot",
+        "capability": "ingest_events",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "samples": {"type": "integer", "minimum": 1, "maximum": 10},
+            "interval_ms": {"type": "integer", "minimum": 0, "maximum": 500}
+          }
+        }
+      }
+    ],
+    "menus": [
+      {
+        "path": "Plugins/System/Capture Telemetry",
+        "command": "capture_snapshot",
+        "context": "global"
+      }
+    ],
+    "panels": [
+      {
+        "id": "system_telemetry",
+        "title": "Telemetry",
+        "default_region": "bottom",
+        "view_type": "timeseries"
+      }
+    ]
+  }
+}

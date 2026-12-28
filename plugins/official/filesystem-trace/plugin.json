@@ -1,0 +1,46 @@
+{
+  "id": "io.replayfold.filesystem",
+  "name": "Filesystem I/O Trace",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "jsonrpc_process",
+  "description": "Ingests filesystem I/O logs (JSONL or CSV) and exports ReplayFold IoSeam / CPG event annotations with latency percentiles.",
+  "entrypoint": "filesystem_trace_plugin.py",
+  "capabilities": [
+    "read_trace",
+    "ingest_events",
+    "ui_contribute"
+  ],
+  "ui": {
+    "commands": [
+      {
+        "id": "ingest_io_log",
+        "title": "Ingest Filesystem I/O Log",
+        "capability": "ingest_events",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "log_path": {"type": "string"},
+            "log_text": {"type": "string"},
+            "format": {"type": "string"}
+          }
+        }
+      }
+    ],
+    "menus": [
+      {
+        "path": "Plugins/System/Filesystem Trace",
+        "command": "ingest_io_log",
+        "context": "global"
+      }
+    ],
+    "panels": [
+      {
+        "id": "filesystem_io_latency",
+        "title": "I/O Latency",
+        "default_region": "bottom",
+        "view_type": "table"
+      }
+    ]
+  }
+}
