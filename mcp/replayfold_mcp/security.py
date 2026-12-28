@@ -90,6 +90,7 @@ class ServerPolicy:
     allow_write: bool = False
     timeout_sec: float = DEFAULT_CLI_TIMEOUT_SEC
     max_stdout_bytes: int = MAX_STDOUT_BYTES
+    plugin_dirs: tuple[Path, ...] = ()
 
 
 def is_link_or_reparse(st: os.stat_result) -> bool:
@@ -286,6 +287,84 @@ def _resolve_in_single_root(root_real: Path, parts: list[str], allowed_exts: fro
     if not stat.S_ISREG(st_final.st_mode):
         raise McpError(ERR_INVALID_PARAMS, "artifact must be a regular file")
     if resolved.suffix.lower() not in allowed_exts:
+        raise McpError(ERR_INVALID_PARAMS, f"disallowed file extension: {resolved.suffix or '(none)'}")
+    return resolved
+
+
+def resolve_safe_plugin_input_path(
+    policy: ServerPolicy,
+    rel_raw: str,
+    *,
+    allowed_exts: frozenset[str] | None,
+    allow_dir: bool = False,
+    root_index: int | None = None,
+) -> tuple[AllowlistedRoot, Path]:
+    """Resolve a plugin file or directory argument strictly inside an allowlisted root."""
+    parts = _validate_rel_parts(rel_raw)
+    if root_index is not None:
+        candidates = [select_root(policy, root_index)]
+    elif len(policy.roots) == 1:
+        candidates = [policy.roots[0]]
+    else:
+        matches: list[tuple[AllowlistedRoot, Path]] = []
+        last_err: McpError | None = None
+        for root in policy.roots:
+            try:
+                resolved = _resolve_plugin_in_single_root(
+                    root.real_path, parts, allowed_exts=allowed_exts, allow_dir=allow_dir
+                )
+                matches.append((root, resolved))
+            except McpError as exc:
+                if exc.code == ERR_NOT_FOUND:
+                    last_err = exc
+                    continue
+                raise
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise McpError(
+                ERR_INVALID_PARAMS,
+                "ambiguous path across multiple --root directories; specify root_index",
+            )
+        raise last_err or McpError(ERR_NOT_FOUND, "plugin input path not found")
+
+    root = candidates[0]
+    return root, _resolve_plugin_in_single_root(
+        root.real_path, parts, allowed_exts=allowed_exts, allow_dir=allow_dir
+    )
+
+
+def _resolve_plugin_in_single_root(
+    root_real: Path,
+    parts: list[str],
+    *,
+    allowed_exts: frozenset[str] | None,
+    allow_dir: bool,
+) -> Path:
+    parent = _walk_existing_dir(root_real, parts[:-1])
+    cur = parent / parts[-1]
+    try:
+        st = os.lstat(cur)
+    except OSError as exc:
+        raise McpError(ERR_NOT_FOUND, "plugin input path not found") from exc
+    if is_link_or_reparse(st):
+        raise McpError(ERR_PERMISSION_DENIED, "symlinks and reparse points are rejected")
+    resolved = Path(os.path.realpath(cur))
+    if not resolved.is_relative_to(root_real):
+        raise McpError(ERR_PERMISSION_DENIED, "resolved path escapes allowlisted root")
+    try:
+        st_final = os.lstat(resolved)
+    except OSError as exc:
+        raise McpError(ERR_NOT_FOUND, "plugin input path not found") from exc
+    if is_link_or_reparse(st_final):
+        raise McpError(ERR_PERMISSION_DENIED, "symlinks and reparse points are rejected")
+    if stat.S_ISDIR(st_final.st_mode):
+        if not allow_dir:
+            raise McpError(ERR_INVALID_PARAMS, "expected a regular file, got a directory")
+        return resolved
+    if not stat.S_ISREG(st_final.st_mode):
+        raise McpError(ERR_INVALID_PARAMS, "plugin input path must be a regular file or directory")
+    if allowed_exts is not None and resolved.suffix.lower() not in allowed_exts:
         raise McpError(ERR_INVALID_PARAMS, f"disallowed file extension: {resolved.suffix or '(none)'}")
     return resolved
 

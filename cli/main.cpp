@@ -9,6 +9,7 @@
 #include "replayfold/formal_export.hpp"
 #include "replayfold/merkle.hpp"
 #include "replayfold/monitor.hpp"
+#include "replayfold/plugin.hpp"
 #include "replayfold/proof_bundle.hpp"
 #include "replayfold/stitch.hpp"
 #include "replayfold/trace.hpp"
@@ -186,7 +187,13 @@ void PrintUsage(std::ostream& os) {
      << "  replayfold studio-range <trace.rftb|trace.rftf> [--start <u64>] [--count <1..512>]\n"
      << "  replayfold stitch <node1.rftb> [<node2.rftb> ...] --out <stitched.rftb> "
         "[--report <stitch.json>] [--strict-no-gaps] [--force]\n"
-     << "  replayfold replay-service <service.rftb> [--spec <spec.json>]\n";
+     << "  replayfold replay-service <service.rftb> [--spec <spec.json>]\n"
+     << "  replayfold plugin list [--plugin-dir <dir>]... [--config <path>] [--json]\n"
+     << "  replayfold plugin inspect <id> [--plugin-dir <dir>]... [--config <path>] [--json]\n"
+     << "  replayfold plugin validate <path> [--json]\n"
+     << "  replayfold plugin run <id> <command> [--arg key=val]... [--args-json <json> | "
+        "--args-file <path>] [--plugin-dir <dir>]... [--config <path>] [--allow-exec] "
+        "[--timeout-ms <u64>] [--json]\n";
 }
 
 bool MatchFlagValue(const std::vector<std::string_view>& args, std::size_t& idx,
@@ -2982,6 +2989,295 @@ int HandleReplayService(const std::vector<std::string_view>& args) {
   return exit_code;
 }
 
+int HandlePlugin(const std::vector<std::string_view>& args, const std::string& exe_path_str) {
+  if (args.empty()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"invalid_args", "plugin requires subcommand: list|inspect|validate|run", 0U, 0U, 0U});
+    return replayfold::ReplayExitCode(replayfold::Verdict::kMalformedInput);
+  }
+
+  const std::string_view sub = args[0];
+  std::vector<std::filesystem::path> plugin_dirs;
+  std::optional<std::string_view> config_arg;
+  std::optional<std::string_view> args_json_arg;
+  std::optional<std::string_view> args_file_arg;
+  std::optional<std::string_view> timeout_arg;
+  std::vector<std::pair<std::string, std::string>> kv_args;
+  std::vector<std::string_view> pos_args;
+  bool as_json = false;
+  bool allow_exec = false;
+  bool end_of_opts = false;
+
+  for (std::size_t i = 1U; i < args.size(); ++i) {
+    std::string err_msg;
+    std::optional<std::string_view> val;
+    if (!end_of_opts && args[i] == "--") {
+      end_of_opts = true;
+      continue;
+    }
+    if (end_of_opts) {
+      pos_args.push_back(args[i]);
+      continue;
+    }
+    if (args[i] == "--json") {
+      as_json = true;
+    } else if (args[i] == "--allow-exec") {
+      allow_exec = true;
+    } else if (MatchFlagValue(args, i, "--plugin-dir", val, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"invalid_args", err_msg, 0U, 0U, 0U});
+        return 2;
+      }
+      plugin_dirs.push_back(Utf8ToPath(*val));
+    } else if (MatchFlagValue(args, i, "--config", config_arg, err_msg) ||
+               MatchFlagValue(args, i, "--args-json", args_json_arg, err_msg) ||
+               MatchFlagValue(args, i, "--args-file", args_file_arg, err_msg) ||
+               MatchFlagValue(args, i, "--timeout-ms", timeout_arg, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"invalid_args", err_msg, 0U, 0U, 0U});
+        return 2;
+      }
+    } else if (MatchFlagValue(args, i, "--arg", val, err_msg)) {
+      if (!err_msg.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"invalid_args", err_msg, 0U, 0U, 0U});
+        return 2;
+      }
+      const std::size_t eq = val->find('=');
+      if (eq == std::string_view::npos || eq == 0U) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"invalid_args", "--arg expects key=value", 0U, 0U, 0U});
+        return 2;
+      }
+      kv_args.emplace_back(std::string(val->substr(0U, eq)), std::string(val->substr(eq + 1U)));
+    } else if (!args[i].empty() && args[i][0] == '-') {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_args", "unknown option: " + std::string(args[i]), 0U, 0U, 0U});
+      return 2;
+    } else {
+      pos_args.push_back(args[i]);
+    }
+  }
+
+  const bool has_run_only_flags = allow_exec || args_json_arg.has_value() ||
+                                  args_file_arg.has_value() || timeout_arg.has_value() ||
+                                  !kv_args.empty();
+  if (sub != "run" && has_run_only_flags) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"invalid_args", "execution flags are valid only with 'plugin run'", 0U, 0U, 0U});
+    return 2;
+  }
+
+  if (sub == "validate") {
+    if (config_arg.has_value() || !plugin_dirs.empty()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_args", "--config and --plugin-dir are not valid with 'plugin validate'", 0U, 0U,
+           0U});
+      return 2;
+    }
+    if (pos_args.size() != 1U) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_args", "plugin validate requires <path>", 0U, 0U, 0U});
+      return 2;
+    }
+    replayfold::PluginManifest manifest;
+    replayfold::Diagnostic err;
+    const replayfold::Verdict v =
+        replayfold::ValidatePluginDirectory(Utf8ToPath(pos_args[0]), manifest, err);
+    if (v != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(v, err);
+      return replayfold::ReplayExitCode(v);
+    }
+    replayfold::LoadedPluginRecord rec;
+    rec.manifest = std::move(manifest);
+    rec.enabled = true;
+    rec.effective_capability_mask = rec.manifest.capability_mask;
+    if (as_json) {
+      std::cout << "{\"command\":\"plugin-validate\",\"valid\":true,\"plugin\":"
+                << replayfold::SerializePluginRecordJson(rec) << "}\n";
+    } else {
+      std::cout << "VALID plugin: " << rec.manifest.id << " v" << rec.manifest.version << " ("
+                << replayfold::ToString(rec.manifest.runtime) << ")\n";
+    }
+    return 0;
+  }
+
+  // Validate subcommand and positional arity BEFORE touching config files or plugin directories.
+  if (sub == "list") {
+    if (!pos_args.empty()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_args", "plugin list takes no positional arguments", 0U, 0U, 0U});
+      return 2;
+    }
+  } else if (sub == "inspect") {
+    if (pos_args.size() != 1U) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_args", "plugin inspect requires <id>", 0U, 0U, 0U});
+      return 2;
+    }
+  } else if (sub == "run") {
+    if (pos_args.size() != 2U) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_args", "plugin run requires <id> <command>", 0U, 0U, 0U});
+      return 2;
+    }
+  } else {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"invalid_args", "unknown plugin subcommand: " + std::string(sub), 0U, 0U, 0U});
+    return 2;
+  }
+
+  if (plugin_dirs.empty()) {
+    plugin_dirs = replayfold::DefaultPluginSearchDirs(Utf8ToPath(exe_path_str));
+  }
+  replayfold::PluginConfig cfg;
+  if (config_arg.has_value()) {
+    replayfold::Diagnostic cfg_err;
+    const replayfold::Verdict cv =
+        replayfold::LoadPluginConfigFile(Utf8ToPath(*config_arg), cfg, cfg_err);
+    if (cv != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(cv, cfg_err);
+      return replayfold::ReplayExitCode(cv);
+    }
+  }
+  const replayfold::PluginDiscoveryResult disc = replayfold::DiscoverPlugins(plugin_dirs, cfg);
+
+  if (sub == "list") {
+    if (as_json) {
+      std::cout << "{\"command\":\"plugin-list\","
+                << replayfold::SerializePluginListJson(disc).substr(1U) << "\n";
+    } else {
+      std::cout << "Discovered " << disc.plugins.size() << " plugin(s):\n";
+      for (const auto& p : disc.plugins) {
+        std::cout << "  - " << p.manifest.id << " v" << p.manifest.version << " ["
+                  << replayfold::ToString(p.manifest.runtime) << "] "
+                  << (p.enabled ? "enabled" : ("disabled:" + p.disabled_reason)) << "\n";
+        for (const auto& m : p.manifest.menus) {
+          std::cout << "      menu: " << m.path << " -> " << m.command << " (" << m.context
+                    << ")\n";
+        }
+        for (const auto& pn : p.manifest.panels) {
+          std::cout << "      panel: " << pn.title << " [" << pn.view_type << ", "
+                    << pn.default_region << "]\n";
+        }
+      }
+      for (const auto& e : disc.errors) {
+        PrintDiagnosticStderr(e);
+      }
+    }
+    return 0;
+  }
+
+  if (sub == "inspect") {
+    for (const auto& p : disc.plugins) {
+      if (p.manifest.id == pos_args[0]) {
+        if (as_json) {
+          std::cout << "{\"command\":\"plugin-inspect\",\"plugin\":"
+                    << replayfold::SerializePluginRecordJson(p) << "}\n";
+        } else {
+          std::cout << p.manifest.id << " (" << p.manifest.name << ") v" << p.manifest.version
+                    << "\n  runtime: " << replayfold::ToString(p.manifest.runtime)
+                    << "\n  enabled: " << (p.enabled ? "true" : "false")
+                    << "\n  entrypoint: " << p.manifest.entrypoint << "\n";
+        }
+        return 0;
+      }
+    }
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"plugin_not_found", "plugin not found: " + std::string(pos_args[0]), 0U, 0U, 0U});
+    return 2;
+  }
+
+  if (sub == "run") {
+    const replayfold::LoadedPluginRecord* target = nullptr;
+    for (const auto& p : disc.plugins) {
+      if (p.manifest.id == pos_args[0]) {
+        target = &p;
+        break;
+      }
+    }
+    if (target == nullptr) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"plugin_not_found", "plugin not found: " + std::string(pos_args[0]), 0U, 0U, 0U});
+      return 2;
+    }
+    std::string final_args_json = "{}";
+    const int arg_modes = (args_json_arg.has_value() ? 1 : 0) +
+                          (args_file_arg.has_value() ? 1 : 0) + (!kv_args.empty() ? 1 : 0);
+    if (arg_modes > 1) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_args", "pass only one of --args-json, --args-file, or --arg", 0U, 0U, 0U});
+      return 2;
+    }
+    if (args_json_arg.has_value()) {
+      final_args_json = std::string(*args_json_arg);
+    } else if (args_file_arg.has_value()) {
+      std::vector<std::uint8_t> raw;
+      replayfold::Diagnostic rerr;
+      const replayfold::Verdict rv =
+          replayfold::ReadRegularFileSafe(Utf8ToPath(*args_file_arg), 256U * 1024U, raw, rerr);
+      if (rv != replayfold::Verdict::kClean) {
+        PrintErrorJsonAndStderr(rv, rerr);
+        return replayfold::ReplayExitCode(rv);
+      }
+      final_args_json.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
+    } else if (!kv_args.empty()) {
+      final_args_json = "{";
+      for (std::size_t k = 0U; k < kv_args.size(); ++k) {
+        if (k > 0U) {
+          final_args_json.push_back(',');
+        }
+        final_args_json += "\"" + replayfold::JsonEscapeString(kv_args[k].first) + "\":\"" +
+                           replayfold::JsonEscapeString(kv_args[k].second) + "\"";
+      }
+      final_args_json.push_back('}');
+    }
+    replayfold::PluginRunOptions ropts;
+    ropts.allow_exec = allow_exec;
+    if (timeout_arg.has_value()) {
+      const auto t = replayfold::ParseUint64Canonical(*timeout_arg);
+      if (!t.has_value() || *t < 50ULL || *t > replayfold::kMaxPluginTimeoutMs) {
+        PrintErrorJsonAndStderr(
+            replayfold::Verdict::kMalformedInput,
+            {"invalid_timeout", "--timeout-ms must be in [50, 60000]", 0U, 0U, 0U});
+        return 2;
+      }
+      ropts.timeout_ms = *t;
+    }
+    const replayfold::PluginRunResult rr =
+        replayfold::RunPluginCommand(*target, pos_args[1], final_args_json, ropts);
+    if (rr.verdict != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(rr.verdict, rr.error);
+      return replayfold::ReplayExitCode(rr.verdict);
+    }
+    if (as_json) {
+      std::cout << "{\"command\":\"plugin-run\",\"verdict\":\"clean\",\"exit_code\":0,\"plugin\":\""
+                << replayfold::JsonEscapeString(target->manifest.id) << "\",\"command_id\":\""
+                << replayfold::JsonEscapeString(pos_args[1]) << "\",\"result\":" << rr.output_json
+                << "}\n";
+    } else {
+      std::cout << rr.output_json << "\n";
+    }
+    return 0;
+  }
+
+  PrintErrorJsonAndStderr(
+      replayfold::Verdict::kMalformedInput,
+      {"invalid_args", "unknown plugin subcommand: " + std::string(sub), 0U, 0U, 0U});
+  return 2;
+}
+
 int RunCli(const std::vector<std::string>& args_owned) {
   std::signal(SIGINT, SignalHandler);
 
@@ -3068,6 +3364,9 @@ int RunCli(const std::vector<std::string>& args_owned) {
   }
   if (cmd == "replay-service") {
     return HandleReplayService(rest);
+  }
+  if (cmd == "plugin") {
+    return HandlePlugin(rest, args_owned[0]);
   }
 
   PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
@@ -26,6 +27,7 @@ from .security import (
     make_artifact_uri,
     parse_artifact_uri,
     read_regular_text_bounded,
+    resolve_safe_plugin_input_path,
     resolve_safe_read_path,
     resolve_safe_write_path,
     run_cli_json,
@@ -357,6 +359,31 @@ TOOLS: list[dict[str, Any]] = [
                 "policy": {"type": "string", "enum": ["faulty", "fixed"]},
                 "validate_full_history": {"type": "boolean"},
                 "spec": {"type": "string", "minLength": 1, "maxLength": 512},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "replayfold_list_plugins",
+        "description": "List validated ReplayFold plugins, effective capabilities, and declarative UI menu/panel/decoder contributions (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+        },
+    },
+    {
+        "name": "replayfold_run_plugin",
+        "description": "Execute a declared command on an enabled plugin. Strictly gated behind --allow-exec; file path arguments are confined to allowlisted --root directories.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["plugin_id", "command"],
+            "properties": {
+                "plugin_id": {"type": "string", "minLength": 3, "maxLength": 128},
+                "command": {"type": "string", "minLength": 1, "maxLength": 128},
+                "args": {"type": "object"},
+                "timeout_ms": {"type": "integer", "minimum": 50, "maximum": 30000},
                 "root_index": {"type": "integer", "minimum": 0},
             },
         },
@@ -1245,6 +1272,178 @@ def _handle_replay(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]
     return _tool_result(text, out, is_error=is_err)
 
 
+_PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$")
+_PLUGIN_CMD_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
+_PLUGIN_DATA_EXTENSIONS = frozenset(
+    {".xml", ".json", ".jsonl", ".csv", ".log", ".rftb", ".rftf", ".cpg", ".rfbundle"}
+)
+_PLUGIN_SRC_EXTENSIONS = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"})
+_PLUGIN_EXACT_PATH_KEYS = frozenset({"path", "file", "dir", "target", "binary", "report", "log", "input", "output"})
+_PLUGIN_PATH_SUFFIXES = ("_path", "_file", "_dir")
+
+
+def _is_plugin_path_key(key: str) -> bool:
+    low = key.lower()
+    return low in _PLUGIN_EXACT_PATH_KEYS or low.endswith(_PLUGIN_PATH_SUFFIXES)
+
+
+def _handle_list_plugins(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_args(args, allowed=set())
+    if not policy.plugin_dirs:
+        return _tool_result(
+            "No --plugin-dir allowlist configured; 0 plugin(s) exposed to MCP.",
+            {"command": "plugin-list", "plugins": [], "errors": []},
+        )
+    cli_args = ["plugin", "list", "--json"]
+    for pdir in policy.plugin_dirs:
+        cli_args.extend(["--plugin-dir", str(pdir)])
+    rc, payload, stderr_text = run_cli_json(
+        policy.cli_bin,
+        cli_args,
+        max_stdout_bytes=policy.max_stdout_bytes,
+        timeout_sec=policy.timeout_sec,
+    )
+    if rc != 0:
+        return _tool_result(
+            f"Plugin list failed (exit {rc}): {stderr_text or 'error'}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    plugins = payload.get("plugins") or []
+    return _tool_result(f"Discovered {len(plugins)} plugin(s).", payload)
+
+
+def _handle_run_plugin(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    if not policy.allow_exec:
+        raise McpError(
+            ERR_PERMISSION_DENIED,
+            "replayfold_run_plugin is disabled by default; restart replayfold-mcp with --allow-exec",
+        )
+    if not policy.plugin_dirs:
+        raise McpError(
+            ERR_PERMISSION_DENIED,
+            "replayfold_run_plugin requires explicit --plugin-dir allowlist on replayfold-mcp",
+        )
+    _validate_args(
+        args,
+        allowed={"plugin_id", "command", "args", "timeout_ms", "root_index"},
+        required={"plugin_id", "command"},
+    )
+    plugin_id = _req_str(args, "plugin_id")
+    command = _req_str(args, "command")
+    if len(plugin_id) > 128 or not _PLUGIN_ID_RE.fullmatch(plugin_id):
+        raise McpError(ERR_INVALID_PARAMS, "invalid reverse-DNS plugin_id")
+    if not _PLUGIN_CMD_RE.fullmatch(command) or command.endswith(".") or ".." in command:
+        raise McpError(ERR_INVALID_PARAMS, "invalid plugin command identifier")
+    timeout_ms = _opt_int(args, "timeout_ms", 10000, 50, 30000)
+    root_index = _opt_root_index(args)
+    raw_plugin_args = args.get("args")
+    if raw_plugin_args is None:
+        plugin_args: dict[str, Any] = {}
+    elif isinstance(raw_plugin_args, dict):
+        plugin_args = dict(raw_plugin_args)
+    else:
+        raise McpError(ERR_INVALID_PARAMS, "'args' must be a JSON object")
+
+    # Reject nested objects/arrays to prevent hidden path traversal keys bypassing confinement.
+    roots_used: list[tuple[int, str]] = []
+    for k, val in list(plugin_args.items()):
+        if not isinstance(k, str) or not k:
+            raise McpError(ERR_INVALID_PARAMS, "plugin args keys must be non-empty strings")
+        if isinstance(val, (dict, list)):
+            raise McpError(
+                ERR_INVALID_PARAMS,
+                f"nested objects/arrays are not allowed in MCP plugin arg '{k}'",
+            )
+        if _is_plugin_path_key(k):
+            if not isinstance(val, str) or not val:
+                raise McpError(ERR_INVALID_PARAMS, f"plugin arg '{k}' must be a non-empty relative path")
+            low = k.lower()
+            if low == "target_path":
+                aroot, resolved = resolve_safe_plugin_input_path(
+                    policy,
+                    val,
+                    allowed_exts=_PLUGIN_SRC_EXTENSIONS | _PLUGIN_DATA_EXTENSIONS,
+                    allow_dir=True,
+                    root_index=root_index,
+                )
+            elif low == "binary_path":
+                aroot, resolved = resolve_safe_plugin_input_path(
+                    policy,
+                    val,
+                    allowed_exts=None,
+                    allow_dir=False,
+                    root_index=root_index,
+                )
+            else:
+                aroot, resolved = resolve_safe_plugin_input_path(
+                    policy,
+                    val,
+                    allowed_exts=_PLUGIN_DATA_EXTENSIONS | _PLUGIN_SRC_EXTENSIONS,
+                    allow_dir=(low == "dir" or low.endswith("_dir")),
+                    root_index=root_index,
+                )
+            roots_used.append((aroot.index, k))
+            plugin_args[k] = str(resolved)
+    _ensure_same_root(roots_used)
+
+    args_json = json.dumps(plugin_args, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    if len(args_json.encode("utf-8")) > 65536:
+        raise McpError(ERR_INVALID_PARAMS, "plugin 'args' exceeds 64 KiB cap")
+
+    # Inspect declared capability first so --allow-exec is forwarded only for run_external_tool commands.
+    pdir_flags: list[str] = []
+    for pdir in policy.plugin_dirs:
+        pdir_flags.extend(["--plugin-dir", str(pdir)])
+    inspect_rc, inspect_payload, inspect_err = run_cli_json(
+        policy.cli_bin,
+        ["plugin", "inspect", *pdir_flags, "--json", "--", plugin_id],
+        max_stdout_bytes=policy.max_stdout_bytes,
+        timeout_sec=policy.timeout_sec,
+    )
+    if inspect_rc != 0:
+        return _tool_result(
+            f"Plugin '{plugin_id}' inspect failed (exit {inspect_rc}): {inspect_err or inspect_payload.get('verdict', 'error')}",
+            {"exit_code": inspect_rc, "error": inspect_payload, "stderr": inspect_err},
+            is_error=True,
+        )
+    cmd_cap = ""
+    for cinfo in (inspect_payload.get("plugin") or {}).get("ui", {}).get("commands", []):
+        if isinstance(cinfo, dict) and cinfo.get("id") == command:
+            cmd_cap = str(cinfo.get("capability", ""))
+            break
+
+    with tempfile.TemporaryDirectory(prefix="rf_mcp_pargs_") as td:
+        args_file = Path(td) / "args.json"
+        args_file.write_text(args_json, encoding="utf-8", newline="\n")
+        cli_args = [
+            "plugin",
+            "run",
+            *pdir_flags,
+            "--args-file",
+            str(args_file),
+            "--timeout-ms",
+            str(timeout_ms),
+            "--json",
+        ]
+        if cmd_cap == "run_external_tool":
+            cli_args.append("--allow-exec")
+        cli_args.extend(["--", plugin_id, command])
+        rc, payload, stderr_text = run_cli_json(
+            policy.cli_bin,
+            cli_args,
+            max_stdout_bytes=policy.max_stdout_bytes,
+            timeout_sec=max(policy.timeout_sec, (timeout_ms / 1000.0) + 5.0),
+        )
+    if rc != 0:
+        return _tool_result(
+            f"Plugin '{plugin_id}' command '{command}' failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    return _tool_result(f"Executed plugin '{plugin_id}' command '{command}'.", payload)
+
+
 _TOOL_HANDLERS = {
     "replayfold_list_artifacts": _handle_list_artifacts,
     "replayfold_trace_summary": _handle_trace_summary,
@@ -1258,6 +1457,8 @@ _TOOL_HANDLERS = {
     "replayfold_export_formal": _handle_export_formal,
     "replayfold_minimize_fault": _handle_minimize_fault,
     "replayfold_replay": _handle_replay,
+    "replayfold_list_plugins": _handle_list_plugins,
+    "replayfold_run_plugin": _handle_run_plugin,
 }
 
 
