@@ -509,12 +509,15 @@ def build_policy(args: argparse.Namespace) -> ServerPolicy:
     timeout_sec = float(args.timeout)
     if not math.isfinite(timeout_sec) or timeout_sec <= 0.0 or timeout_sec > 300.0:
         raise McpError(ERR_INVALID_REQUEST, "--timeout must be a finite value in (0, 300] seconds")
+    plugin_dirs_raw = list(getattr(args, "plugin_dir", None) or [])
+    plugin_dirs = tuple(r.real_path for r in validate_roots(plugin_dirs_raw)) if plugin_dirs_raw else ()
     return ServerPolicy(
         roots=roots,
         cli_bin=Path(os.path.realpath(cli_path)),
         allow_exec=bool(args.allow_exec),
         allow_write=bool(args.allow_write),
         timeout_sec=timeout_sec,
+        plugin_dirs=plugin_dirs,
     )
 
 
@@ -528,11 +531,16 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="Allowlisted workspace directory (repeatable, required)",
     )
+    parser.add_argument(
+        "--plugin-dir",
+        action="append",
+        help="Allowlisted plugin discovery directory (repeatable, optional)",
+    )
     parser.add_argument("--cli", default=_default_cli_bin(), help="Path to replayfold CLI binary")
     parser.add_argument(
         "--allow-exec",
         action="store_true",
-        help="Enable replayfold_replay and replayfold_minimize_fault",
+        help="Enable replayfold_replay, replayfold_minimize_fault, and replayfold_run_plugin",
     )
     parser.add_argument(
         "--allow-write",

@@ -17,6 +17,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
@@ -277,15 +278,29 @@ def stage_package(prefix: Path, source_root: Path, pkg_root: Path, os_name: str)
         studio_dst / "support" / "legacy_spec.json",
     )
 
-    # 3. Legacy integration example & zero-dependency MCP server
+    # 3. Legacy integration example, zero-dependency MCP server & plugin SDK/official plugins
     copy_tree_clean(
         source_root / "examples" / "legacy_integration",
         pkg_root / "examples" / "legacy_integration",
     )
     copy_tree_clean(source_root / "mcp", pkg_root / "mcp")
+    copy_tree_clean(source_root / "plugins" / "sdk", pkg_root / "plugins" / "sdk")
+    copy_tree_clean(source_root / "plugins" / "official", pkg_root / "plugins" / "official")
+    installed_pd = prefix / "plugins" / "official" / "protocol-decoder"
+    pd_lib_name = (
+        "protocol_decoder.dll"
+        if os_name == "windows"
+        else ("libprotocol_decoder.dylib" if os_name == "macos" else "libprotocol_decoder.so")
+    )
+    if not (installed_pd / pd_lib_name).is_file():
+        raise RuntimeError(
+            f"Built native plugin binary missing in install prefix: {installed_pd / pd_lib_name}"
+        )
+    copy_tree_clean(installed_pd, pkg_root / "plugins" / "official" / "protocol-decoder")
 
-    # 4. Top-level release docs, MCP guide & license
+    # 4. Top-level release docs, MCP guide, plugin SDK guide & license
     copy_file_clean(source_root / "docs" / "MCP_GUIDE.md", pkg_root / "docs" / "MCP_GUIDE.md")
+    copy_file_clean(source_root / "docs" / "PLUGIN_SDK.md", pkg_root / "docs" / "PLUGIN_SDK.md")
     for doc in ("README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"):
         copy_file_clean(source_root / doc, pkg_root / doc)
 
@@ -451,7 +466,25 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
             pkg / "mcp" / "replayfold_mcp.py",
             pkg / "mcp" / "replayfold-mcp",
             pkg / "mcp" / "pyproject.toml",
+            pkg / "plugins" / "sdk" / "rf_plugin_v1.h",
+            pkg / "plugins" / "sdk" / "rf_plugin.map",
+            pkg / "plugins" / "sdk" / "rf_plugin.exp",
+            pkg / "plugins" / "official" / "cppcheck" / "plugin.json",
+            pkg / "plugins" / "official" / "valgrind" / "plugin.json",
+            pkg / "plugins" / "official" / "system-telemetry" / "plugin.json",
+            pkg / "plugins" / "official" / "filesystem-trace" / "plugin.json",
+            pkg / "plugins" / "official" / "protocol-decoder" / "plugin.json",
+            pkg
+            / "plugins"
+            / "official"
+            / "protocol-decoder"
+            / (
+                "protocol_decoder.dll"
+                if os_name == "windows"
+                else ("libprotocol_decoder.dylib" if os_name == "macos" else "libprotocol_decoder.so")
+            ),
             pkg / "docs" / "MCP_GUIDE.md",
+            pkg / "docs" / "PLUGIN_SDK.md",
             pkg / "README.md",
             pkg / "CHANGELOG.md",
             pkg / "LICENSE",
@@ -465,8 +498,26 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
         if not cfg_matches:
             raise RuntimeError(f"ReplayFoldConfig.cmake missing under {pkg}/lib*/**/cmake/ReplayFold/")
 
-        # 1. Exact version check
+        # 1. Exact version check & official plugin discovery check
         ver_cp = run_checked([str(cli), "--version"])
+        plug_cp = run_checked(
+            [str(cli), "plugin", "list", "--plugin-dir", str(pkg / "plugins" / "official"), "--json"]
+        )
+        plug_data = json.loads(plug_cp.stdout)
+        if plug_data.get("errors"):
+            raise RuntimeError(f"Packaged official plugins reported discovery errors: {plug_data['errors']}")
+        got_ids = {p.get("id") for p in plug_data.get("plugins", [])}
+        expected_ids = {
+            "io.replayfold.cppcheck",
+            "io.replayfold.valgrind",
+            "io.replayfold.system-telemetry",
+            "io.replayfold.filesystem",
+            "io.replayfold.protocol-decoder",
+        }
+        if got_ids != expected_ids:
+            raise RuntimeError(f"Packaged plugin set mismatch: got {got_ids}, expected {expected_ids}")
+        if not all(p.get("enabled") is True for p in plug_data.get("plugins", [])):
+            raise RuntimeError(f"Packaged plugins must all be enabled: {plug_data.get('plugins')}")
         if ver_cp.stdout.strip() != f"replayfold {base_version}":
             raise RuntimeError(f"Unexpected --version output: {ver_cp.stdout!r}")
 

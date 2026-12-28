@@ -87,6 +87,7 @@ add_library(
   core/src/distributed.cpp
   core/src/shm_ring.cpp
   core/src/stitch.cpp
+  core/src/plugin.cpp
 )
 add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
@@ -210,6 +211,9 @@ target_include_directories(
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli" "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(replayfold-agent PRIVATE replayfold_core replayfold_warnings Threads::Threads)
+if(UNIX)
+  target_link_libraries(replayfold_core PUBLIC ${CMAKE_DL_LIBS})
+endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(replayfold-agent PRIVATE rt)
   target_link_libraries(replayfold_core PUBLIC rt)
@@ -354,6 +358,10 @@ endif()
 
 if(REPLAYFOLD_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/distributed_exchange/CMakeLists.txt")
   add_subdirectory(examples/distributed_exchange)
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/plugins/official/protocol-decoder/CMakeLists.txt")
+  add_subdirectory(plugins/official/protocol-decoder)
 endif()
 
 if(REPLAYFOLD_BUILD_TESTS)

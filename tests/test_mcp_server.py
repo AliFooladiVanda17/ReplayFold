@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -275,6 +276,8 @@ class TestMcpServerEndToEnd(unittest.TestCase):
                     "replayfold_export_formal",
                     "replayfold_minimize_fault",
                     "replayfold_replay",
+                    "replayfold_list_plugins",
+                    "replayfold_run_plugin",
                 },
             )
 
@@ -487,13 +490,17 @@ class TestMcpServerEndToEnd(unittest.TestCase):
             )
             self.assertEqual(write_denied["error"]["code"], ERR_PERMISSION_DENIED)
 
-            # --allow-exec default deny for minimize & replay
+            # --allow-exec default deny for minimize, replay, and plugin execution
             for tool_name, targs in (
                 ("replayfold_minimize_fault", {"trace": "case_b.jsonl"}),
                 ("replayfold_replay", {"trace": "case_b.jsonl", "policy": "faulty"}),
+                ("replayfold_run_plugin", {"plugin_id": "io.replayfold.system-telemetry", "command": "capture_snapshot"}),
             ):
                 denied = client.request("tools/call", {"name": tool_name, "arguments": targs})
                 self.assertEqual(denied["error"]["code"], ERR_PERMISSION_DENIED)
+
+            plist_resp = client.request("tools/call", {"name": "replayfold_list_plugins", "arguments": {}})
+            self.assertFalse(plist_resp["result"]["isError"])
 
             # Malformed framing & strict JSON-RPC errors; server recovers cleanly.
             client.send_raw(b"{not-json")
@@ -661,6 +668,110 @@ class TestMcpServerEndToEnd(unittest.TestCase):
             self.assertEqual(no_clobber["error"]["code"], ERR_INVALID_PARAMS)
         finally:
             client_w.close()
+
+    def test_mcp_plugin_security_and_exec(self) -> None:
+        # 1. --allow-exec without explicit --plugin-dir fails closed on replayfold_run_plugin.
+        client_no_pdir = _StdioMcpClient(["--allow-exec"], self.root, self.cli)
+        try:
+            client_no_pdir.request("initialize", {"protocolVersion": "2025-03-26"})
+            r_list = client_no_pdir.request("tools/call", {"name": "replayfold_list_plugins", "arguments": {}})
+            self.assertEqual(r_list["result"]["structuredContent"]["plugins"], [])
+            r_run = client_no_pdir.request(
+                "tools/call",
+                {"name": "replayfold_run_plugin", "arguments": {"plugin_id": "io.replayfold.system-telemetry", "command": "capture_snapshot"}},
+            )
+            self.assertEqual(r_run["error"]["code"], ERR_PERMISSION_DENIED)
+        finally:
+            client_no_pdir.close()
+
+        # 2. Explicit --plugin-dir + --allow-exec: option injection, nested args, and path traversal rejected;
+        #    valid report_path inside --root and directory target_path succeed cleanly.
+        pdir = self.base / "mcp_plugins"
+        if pdir.exists():
+            shutil.rmtree(pdir)
+        pdir.mkdir()
+        shutil.copytree(REPO_ROOT / "plugins" / "official" / "cppcheck", pdir / "cppcheck")
+        shutil.copytree(REPO_ROOT / "plugins" / "official" / "system-telemetry", pdir / "system-telemetry")
+        report_xml = self.root / "cppcheck_sample.xml"
+        report_xml.write_text(
+            '<?xml version="1.0"?><results version="2"><errors>'
+            '<error id="uninitvar" severity="error" msg="Uninitialized"><location file="a.cpp" line="3"/></error>'
+            "</errors></results>",
+            encoding="utf-8",
+        )
+        src_dir = self.root / "src_sample"
+        src_dir.mkdir(exist_ok=True)
+        (src_dir / "a.cpp").write_text("int main(){return 0;}\n", encoding="utf-8")
+
+        client_p = _StdioMcpClient(["--allow-exec", "--plugin-dir", str(pdir)], self.root, self.cli)
+        try:
+            client_p.request("initialize", {"protocolVersion": "2025-03-26"})
+            r_inj = client_p.request(
+                "tools/call",
+                {"name": "replayfold_run_plugin", "arguments": {"plugin_id": "--plugin-dir", "command": "x"}},
+            )
+            self.assertEqual(r_inj["error"]["code"], ERR_INVALID_PARAMS)
+            r_cmd_inj = client_p.request(
+                "tools/call",
+                {"name": "replayfold_run_plugin", "arguments": {"plugin_id": "io.replayfold.cppcheck", "command": "--config"}},
+            )
+            self.assertEqual(r_cmd_inj["error"]["code"], ERR_INVALID_PARAMS)
+            r_nested = client_p.request(
+                "tools/call",
+                {
+                    "name": "replayfold_run_plugin",
+                    "arguments": {
+                        "plugin_id": "io.replayfold.cppcheck",
+                        "command": "cppcheck.import_xml",
+                        "args": {"sub": {"report_path": "../secret.xml"}},
+                    },
+                },
+            )
+            self.assertEqual(r_nested["error"]["code"], ERR_INVALID_PARAMS)
+            r_trav = client_p.request(
+                "tools/call",
+                {
+                    "name": "replayfold_run_plugin",
+                    "arguments": {
+                        "plugin_id": "io.replayfold.cppcheck",
+                        "command": "cppcheck.import_xml",
+                        "args": {"input_file": "../secret.xml"},
+                    },
+                },
+            )
+            self.assertEqual(r_trav["error"]["code"], ERR_INVALID_PARAMS)
+
+            # Valid read-only XML import via --args-file path confinement.
+            r_ok = client_p.request(
+                "tools/call",
+                {
+                    "name": "replayfold_run_plugin",
+                    "arguments": {
+                        "plugin_id": "io.replayfold.cppcheck",
+                        "command": "cppcheck.import_xml",
+                        "args": {"report_path": "cppcheck_sample.xml"},
+                    },
+                },
+            )
+            self.assertFalse(r_ok["result"]["isError"], r_ok["result"])
+            self.assertEqual(r_ok["result"]["structuredContent"]["result"]["count"], 1)
+
+            # Directory target_path inside --root works cleanly for run_cppcheck.
+            r_dir = client_p.request(
+                "tools/call",
+                {
+                    "name": "replayfold_run_plugin",
+                    "arguments": {
+                        "plugin_id": "io.replayfold.cppcheck",
+                        "command": "run_cppcheck",
+                        "args": {"target_path": "src_sample"},
+                    },
+                },
+            )
+            self.assertFalse(r_dir["result"]["isError"], r_dir["result"])
+            self.assertIn("available", r_dir["result"]["structuredContent"]["result"])
+        finally:
+            client_p.close()
 
     def test_path_hardening_and_link_escape(self) -> None:
         roots = validate_roots([str(self.root)])

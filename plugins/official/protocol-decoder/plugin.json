@@ -1,0 +1,75 @@
+{
+  "id": "io.replayfold.protocol-decoder",
+  "name": "Protocol Decoder",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "native_c_abi",
+  "description": "Zero-allocation ISO C99 decoder for ReplayFold wire32/exchange packets, FIX tag=value messages, and compact JSON orders.",
+  "entrypoints": {
+    "windows": "protocol_decoder.dll",
+    "linux": "libprotocol_decoder.so",
+    "macos": "libprotocol_decoder.dylib"
+  },
+  "capabilities": [
+    "decode_payload",
+    "ui_contribute"
+  ],
+  "ui": {
+    "commands": [
+      {
+        "id": "decode",
+        "title": "Decode Payload",
+        "capability": "decode_payload",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "content_type": {"type": "string"},
+            "hex": {"type": "string"},
+            "text": {"type": "string"}
+          }
+        }
+      },
+      {
+        "id": "describe",
+        "title": "Describe Supported Formats",
+        "capability": "decode_payload",
+        "params_schema": {"type": "object"}
+      }
+    ],
+    "menus": [
+      {
+        "path": "Plugins/Decoders/Protocol Decoder",
+        "command": "decode",
+        "context": "event"
+      }
+    ],
+    "panels": [
+      {
+        "id": "protocol_fields",
+        "title": "Protocol Fields",
+        "default_region": "right",
+        "view_type": "kv_inspector"
+      }
+    ],
+    "decoders": [
+      {
+        "id": "replayfold_wire32",
+        "content_types": [
+          "application/x-replayfold-exchange",
+          "application/x-replayfold-wire32"
+        ],
+        "magic_prefixes_hex": ["52"]
+      },
+      {
+        "id": "fix_kv",
+        "content_types": ["application/fix"],
+        "magic_prefixes_hex": ["383d4649582e"]
+      },
+      {
+        "id": "json_order",
+        "content_types": ["application/json"],
+        "magic_prefixes_hex": ["7b"]
+      }
+    ]
+  }
+}

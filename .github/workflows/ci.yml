@@ -49,6 +49,9 @@ jobs:
           test "$(printf '%s\n' "$syms" | wc -l)" -eq 51
           bad="$(printf '%s\n' "$syms" | grep -vE '^rf_' || true)"
           test -z "$bad"
+          p_syms="$(nm -D --defined-only --format=posix build/linux-gcc-release/plugins/official/protocol-decoder/libprotocol_decoder.so | awk '$2 ~ /^[TDBRWVGSui]$/ {print $1}')"
+          test "$p_syms" = "rf_plugin_init_v1"
+          cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -x c -fsyntax-only -Iplugins/sdk plugins/sdk/rf_plugin_v1.h
           cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/posix_wrap_bridge.c -Isdk/c/include -Isdk/shims/include -o /tmp/posix_wrap_bridge.o
           cc -std=c99 -pedantic-errors -Wall -Wextra -Werror -c examples/legacy_interposition/finstrument_bridge.c -Isdk/c/include -Isdk/shims/include -o /tmp/finstrument_bridge.o
           cc -std=c99 -D_POSIX_C_SOURCE=200809L -pedantic-errors -Wall -Wextra -Werror -x c -fsyntax-only -Isdk/c/include -Isdk/shims/include sdk/shims/include/replayfold/legacy_shims.h
@@ -132,7 +135,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          python -c "import re, subprocess, sys; out = subprocess.check_output(['dumpbin', '/exports', r'build\win-msvc-release\replayfold_c.dll'], text=True); syms = re.findall(r'^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)', out, re.M); bad = [s for s in syms if not s.startswith('rf_')]; assert len(syms) == 51 and not bad, (len(syms), bad); print('PE exports OK:', len(syms))" || exit /b 1
+          python -c "import re, subprocess, sys; out = subprocess.check_output(['dumpbin', '/exports', r'build\win-msvc-release\replayfold_c.dll'], text=True); syms = re.findall(r'^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)', out, re.M); bad = [s for s in syms if not s.startswith('rf_')]; assert len(syms) == 51 and not bad, (len(syms), bad); pout = subprocess.check_output(['dumpbin', '/exports', r'build\win-msvc-release\plugins\official\protocol-decoder\protocol_decoder.dll'], text=True); psyms = re.findall(r'^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)', pout, re.M); assert psyms == ['rf_plugin_init_v1'], psyms; print('PE exports OK:', len(syms), psyms)" || exit /b 1
       - name: Run Python oracle and CLI suite
         env:
           REPLAYFOLD_BIN: build/win-msvc-release/replayfold.exe
@@ -179,6 +182,8 @@ jobs:
           test "$(printf '%s\n' "$syms" | wc -l)" -eq 51
           bad="$(printf '%s\n' "$syms" | grep -vE '^_rf_' || true)"
           test -z "$bad"
+          p_syms="$(nm -gU build/macos-clang-release/plugins/official/protocol-decoder/libprotocol_decoder.dylib | awk '{print $3}')"
+          test "$p_syms" = "_rf_plugin_init_v1"
       - name: Run Python oracle and cross-platform golden suite
         env:
           REPLAYFOLD_BIN: build/macos-clang-release/replayfold
@@ -204,14 +209,14 @@ jobs:
           python-version: "3.12"
       - name: Check Python compilation, JS syntax, and Studio unit tests
         run: |
-          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_distributed_oracle.py tests/test_polyglot_interop.py tests/test_mcp_server.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py examples/distributed_exchange/run_demo.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py benchmarks/run_m8_benchmarks.py scripts/package_release.py packaging/conan/conanfile.py bindings/python/src/replayfold/_ffi.py bindings/python/src/replayfold/sdk.py bindings/python/src/replayfold/__init__.py bindings/python/tests/test_python_sdk.py mcp/replayfold-mcp mcp/replayfold_mcp.py mcp/replayfold_mcp/__init__.py mcp/replayfold_mcp/__main__.py mcp/replayfold_mcp/security.py mcp/replayfold_mcp/tools.py mcp/replayfold_mcp/protocol.py mcp/replayfold_mcp/server.py
+          python3 -m py_compile tests/spec_oracle.py tests/test_spec_oracle.py tests/test_cli.py tests/test_cpg_oracle.py tests/test_merkle_oracle.py tests/test_formal_oracle.py tests/test_cross_platform_golden.py tests/test_distributed_oracle.py tests/test_polyglot_interop.py tests/test_mcp_server.py tests/test_plugins.py tests/test_studio_bridge.py tests/test_ai_adapter.py tests/test_report.py examples/distributed_exchange/run_demo.py tools/report.py tools/studio_server.py tools/generate_studio_samples.py tools/ai_adapter.py tools/record_demo.py benchmarks/run_benchmarks.py benchmarks/analyze_benchmarks.py benchmarks/run_m8_benchmarks.py scripts/package_release.py packaging/conan/conanfile.py bindings/python/src/replayfold/_ffi.py bindings/python/src/replayfold/sdk.py bindings/python/src/replayfold/__init__.py bindings/python/tests/test_python_sdk.py mcp/replayfold-mcp mcp/replayfold_mcp.py mcp/replayfold_mcp/__init__.py mcp/replayfold_mcp/__main__.py mcp/replayfold_mcp/security.py mcp/replayfold_mcp/tools.py mcp/replayfold_mcp/protocol.py mcp/replayfold_mcp/server.py plugins/official/cppcheck/cppcheck_plugin.py plugins/official/valgrind/valgrind_plugin.py plugins/official/system-telemetry/system_telemetry_plugin.py plugins/official/filesystem-trace/filesystem_trace_plugin.py
           node --check web/viewer.js workbench/studio_core.js workbench/studio.js bindings/typescript/src/index.js
           node --test tests/test_studio_core.mjs
           node --test bindings/typescript/tests/sdk.test.mjs
       - name: Check C/C++ formatting (clang-format)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-format
-          clang-format --dry-run --Werror core/include/replayfold/*.hpp core/src/*.hpp core/src/*.cpp sdk/c/include/replayfold/*.h sdk/c/src/*.cpp sdk/cpp/include/replayfold/*.hpp sdk/shims/include/replayfold/*.h cli/*.hpp cli/*.cpp tests/*.hpp tests/*.cpp tests/*.c tests/fuzz/*.hpp tests/fuzz/*.cpp benchmarks/*.cpp examples/legacy_integration/*.h examples/legacy_integration/*.hpp examples/legacy_integration/*.c examples/legacy_integration/*.cpp examples/legacy_interposition/*.h examples/legacy_interposition/*.c examples/distributed_exchange/*.hpp examples/distributed_exchange/*.cpp tests/consumer_cmake/*.c tests/consumer_cmake/*.cpp tests/consumer_fetchcontent/*.cpp
+          clang-format --dry-run --Werror core/include/replayfold/*.hpp core/src/*.hpp core/src/*.cpp sdk/c/include/replayfold/*.h sdk/c/src/*.cpp sdk/cpp/include/replayfold/*.hpp sdk/shims/include/replayfold/*.h plugins/sdk/*.h plugins/official/protocol-decoder/*.c cli/*.hpp cli/*.cpp tests/*.hpp tests/*.cpp tests/*.c tests/fuzz/*.hpp tests/fuzz/*.cpp benchmarks/*.cpp examples/legacy_integration/*.h examples/legacy_integration/*.hpp examples/legacy_integration/*.c examples/legacy_integration/*.cpp examples/legacy_interposition/*.h examples/legacy_interposition/*.c examples/distributed_exchange/*.hpp examples/distributed_exchange/*.cpp tests/consumer_cmake/*.c tests/consumer_cmake/*.cpp tests/consumer_fetchcontent/*.cpp
       - name: Validate checked-in JSON schemas parse cleanly
         run: |
           python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"

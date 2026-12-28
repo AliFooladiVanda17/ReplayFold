@@ -1,0 +1,6 @@
+{
+  global:
+    rf_plugin_init_v1;
+  local:
+    *;
+};
