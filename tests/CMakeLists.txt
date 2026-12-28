@@ -178,6 +178,36 @@ add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
 replayfold_add_test_executable(test_distributed test_distributed.cpp)
 target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)
 
+# --- Milestone 15: Native C99 Plugin ABI & Protocol Decoder Fuzz Test ---
+
+add_executable(
+  test_plugin_abi
+  test_plugin_abi.cpp
+  "${CMAKE_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
+)
+target_compile_features(test_plugin_abi PRIVATE cxx_std_20)
+set_source_files_properties(
+  "${CMAKE_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
+  PROPERTIES
+    LANGUAGE C
+    COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/TC;/W4;/WX,-std=c99;-pedantic-errors;-Werror>"
+)
+target_include_directories(
+  test_plugin_abi
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/core/src"
+    "${CMAKE_SOURCE_DIR}/plugins/sdk"
+)
+target_link_libraries(
+  test_plugin_abi
+  PRIVATE
+    replayfold_core
+    replayfold_warnings
+    replayfold_sanitizers
+)
+add_test(NAME test_plugin_abi COMMAND test_plugin_abi)
+
 # --- Milestone 13: Polyglot Interop Hop Helpers (Pure C99 & C++11 no-exc) ---
 
 add_executable(polyglot_hop_c99 polyglot_hop_c99.c)
