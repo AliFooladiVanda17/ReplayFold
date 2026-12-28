@@ -20,6 +20,7 @@ compile_commands.json
 *.idb
 *.exp
 !sdk/c/src/replayfold_c.exp
+!plugins/sdk/rf_plugin.exp
 *.lib
 *.a
 *.so
