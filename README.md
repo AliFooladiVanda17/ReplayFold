@@ -222,25 +222,23 @@ The zero-dependency dock-based Workbench IDE (`workbench/`, served strictly over
 
 | Welcome Hero & Symmetrical Sample Launcher | 4-Service Exchange Topology & Native C99 Protocol Decoder |
 | :---: | :---: |
-| ![ReplayFold Workbench welcome hero with origami brand mark, Minkowski light-cone backdrop, and six real sample workspaces](docs/assets/workbench-welcome.png) | ![ReplayFold Workbench showing 4-service distributed exchange topology, cross-service packets, full 34-event causal cone, and native C99 protocol-decoder output](docs/assets/workbench-distributed.png) |
+| ![ReplayFold Workbench welcome hero with origami brand mark, Minkowski light-cone backdrop, and real sample workspaces](docs/assets/workbench-welcome.png) | ![ReplayFold Workbench showing 4-service distributed exchange topology, cross-service packets, full 34-event causal cone, and native C99 protocol-decoder output](docs/assets/workbench-distributed.png) |
 
 | Git Commit Correlation, Plugins & Authenticated Terminal | Wrapped 24/7 Flight-Recorder Dump & Trigger Beacon |
 | :---: | :---: |
 | ![ReplayFold Workbench showing read-only Git commit correlation, distributed topology, declarative plugin tab, and token-authenticated integrated terminal](docs/assets/workbench-plugins-terminal.png) | ![ReplayFold Workbench showing a wrapped Flight-Recorder dump with WINDOW WRAPPED hazard banner, latency_spike trigger beacon, time-travel scrubber, and baseline state watch chips](docs/assets/workbench-flight-recorder.png) |
 
-| Counterfactual "What-If" Split Lens (`VIOLATED` → `SATISFIED`) |
-| :---: |
-| ![ReplayFold Workbench What-If split lens comparing ORIGINAL violated trace against COUNTERFACTUAL satisfied branch with Merkle divergence at step 2](docs/assets/workbench-counterfactual.png) |
+| Counterfactual "What-If" Split Lens (`VIOLATED` → `SATISFIED`) | PCT Chaos Explorer, `.rfspec` Studio & CI Gate |
+| :---: | :---: |
+| ![ReplayFold Workbench What-If split lens comparing ORIGINAL violated trace against COUNTERFACTUAL satisfied branch with Merkle divergence at step 2](docs/assets/workbench-counterfactual.png) | ![ReplayFold Workbench CI regression gate displaying p50 and p99 latency delta bars and pass-vs-fail Merkle comparison](docs/assets/workbench-gate.png) |
 
-For the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B), open [docs/index.html](docs/index.html) offline via `file://` or run:
+A self-contained offline HTML report for the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B) is also generated reproducibly at [docs/index.html](docs/index.html) (`file://`, zero external assets or fetches):
 
 ```powershell
 & $cli generate --case retry --seed 17 --events 512 --out "$dir\retry512.jsonl" --force
 & $cli reduce "$dir\retry512.jsonl" --strategy ddmin --out "$dir\retry4.jsonl" --verification-out "$dir\retry4.verif.json" --force
 & $cli compare "examples\dispatch-golden.jsonl" --out "$dir\dispatch-compare.json" --force
 ```
-
-![ReplayFold offline viewer interactive walkthrough: Case B conflict, stale release, 1-minimality proof, and Case A double move](docs/assets/replayfold-demo.gif)
 
 ---
 
