@@ -558,3 +558,114 @@ export function binarySearchStartIndex(items, minX) {
   }
   return lo;
 }
+
+export function triggerReasonPresentation(reason) {
+  const key = String(reason || "").toLowerCase();
+  if (key === "monitor_violated") {
+    return { key: "monitor_violated", shortTag: "MON", label: "Monitor Violated", icon: "violation", glyph: "✕" };
+  }
+  if (key === "latency_spike") {
+    return { key: "latency_spike", shortTag: "LAT", label: "Latency Spike", icon: "clock", glyph: "▲" };
+  }
+  if (key === "host_trigger") {
+    return { key: "host_trigger", shortTag: "HOST", label: "Host API Trigger", icon: "bolt", glyph: "◆" };
+  }
+  if (key === "operator_trigger") {
+    return { key: "operator_trigger", shortTag: "OPR", label: "Operator Trigger", icon: "flag", glyph: "●" };
+  }
+  return {
+    key: "unknown",
+    shortTag: "TRG",
+    label: reason ? `Unknown Trigger (${reason})` : "Trigger",
+    icon: "gap-warning",
+    glyph: "▲",
+  };
+}
+
+export function computeStateDeltaClient(prevStateStr, curStateStr) {
+  let prevObj = null;
+  let curObj = null;
+  try {
+    if (typeof prevStateStr === "string" && prevStateStr.trim().startsWith("{")) {
+      const p = JSON.parse(prevStateStr);
+      if (p && typeof p === "object" && !Array.isArray(p)) prevObj = p;
+    }
+  } catch {
+    prevObj = null;
+  }
+  try {
+    if (typeof curStateStr === "string" && curStateStr.trim().startsWith("{")) {
+      const c = JSON.parse(curStateStr);
+      if (c && typeof c === "object" && !Array.isArray(c)) curObj = c;
+    }
+  } catch {
+    return [];
+  }
+  if (!curObj) return [];
+  const deltas = [];
+  const keys = [...new Set([...(prevObj ? Object.keys(prevObj) : []), ...Object.keys(curObj)])].sort();
+  for (const k of keys) {
+    const hasP = prevObj !== null && Object.prototype.hasOwnProperty.call(prevObj, k);
+    const hasC = Object.prototype.hasOwnProperty.call(curObj, k);
+    if (!hasP && hasC) {
+      deltas.push({ key: k, kind: "added", before: "", after: JSON.stringify(curObj[k]) });
+    } else if (hasP && !hasC) {
+      deltas.push({ key: k, kind: "removed", before: JSON.stringify(prevObj[k]), after: "" });
+    } else {
+      const ps = JSON.stringify(prevObj[k]);
+      const cs = JSON.stringify(curObj[k]);
+      if (ps !== cs) {
+        deltas.push({ key: k, kind: "changed", before: ps, after: cs });
+      }
+    }
+  }
+  return deltas;
+}
+
+export function validateCounterfactualPatchForm(form) {
+  const tid = String(form?.target_event_id ?? "").trim();
+  if (!/^[1-9][0-9]*$/.test(tid)) {
+    return { ok: false, error: "target_event_id must be a positive decimal integer." };
+  }
+  const action = String(form?.action ?? "");
+  const allowed = new Set(["drop", "duplicate", "delay_skew_ms", "inject_error", "override_rng", "mutate_payload"]);
+  if (!allowed.has(action)) {
+    return { ok: false, error: `unsupported patch action: ${action}` };
+  }
+  const patch = { target_event_id: tid, action };
+  if (action === "delay_skew_ms" || action === "override_rng") {
+    const raw = String(form?.value ?? "").trim();
+    if (!/^-?(0|[1-9][0-9]*)$/.test(raw)) {
+      return { ok: false, error: "value must be a strict decimal integer." };
+    }
+    patch.value = Number(raw);
+    if (!Number.isSafeInteger(patch.value)) {
+      return { ok: false, error: "value exceeds safe JS integer range." };
+    }
+  } else if (action === "inject_error") {
+    const code = String(form?.error_code ?? "EIO").trim() || "EIO";
+    if (code.length > 64) {
+      return { ok: false, error: "error_code must be <= 64 characters." };
+    }
+    patch.error_code = code;
+  } else if (action === "mutate_payload") {
+    const rawJson = String(form?.payload_json ?? "").trim();
+    if (!rawJson) {
+      return { ok: false, error: "payload_json is required for mutate_payload." };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return { ok: false, error: "payload_json must be valid RFC 8259 JSON." };
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return { ok: false, error: "payload_json must be a JSON object or array." };
+    }
+    patch.payload = parsed;
+    if (form?.target_field && ["input", "output", "state"].includes(form.target_field)) {
+      patch.target_field = form.target_field;
+    }
+  }
+  return { ok: true, patch };
+}
