@@ -3,13 +3,29 @@ import test from "node:test";
 import {
   alignDiffSegments,
   buildCliCommand,
+  buildPluginMenuTree,
   clampViewport,
   computeBlockLayout,
   computeEventLayout,
+  computeTopologyLayout,
+  deriveSummaryVerdict,
   escapePreviewText,
+  laneColorForActor,
   shortDigest,
+  tokenizeFormalLine,
+  validatePluginPanelPayload,
   verdictPresentation,
 } from "../workbench/studio_core.js";
+import { SpringCamera, stepSpring } from "../workbench/camera.js";
+import {
+  activatePanel,
+  getPresetTree,
+  insertPanel,
+  listAllPanels,
+  removePanel,
+  reorderTab,
+  updateSplitRatio,
+} from "../workbench/dock.js";
 
 test("verdictPresentation never hides gaps or truncations", () => {
   assert.equal(verdictPresentation("satisfied", false, false).label, "SATISFIED");
@@ -100,4 +116,180 @@ test("alignDiffSegments formats ranges canonically", () => {
     { index: 1, start: "12", count: "1" },
   ]);
   assert.deepEqual(alignDiffSegments(null), []);
+});
+
+test("verdictPresentation promotes CONFLICT ahead of all other states", () => {
+  const c = verdictPresentation("satisfied", false, false, false, true);
+  assert.equal(c.label, "CONFLICT");
+  assert.equal(c.tone, "conflict");
+  assert.equal(c.icon, "◆");
+});
+
+test("laneColorForActor returns deterministic dark/light colors", () => {
+  const gwDark = laneColorForActor("gateway", 0, "dark");
+  const gwLight = laneColorForActor("gateway", 0, "light");
+  assert.notEqual(gwDark, gwLight);
+  assert.equal(laneColorForActor("message_hub", 99, "dark"), laneColorForActor("message_hub", 0, "dark"));
+  assert.match(laneColorForActor("unknown_actor", 3, "dark"), /^#[0-9A-F]{6}$/);
+});
+
+test("buildPluginMenuTree builds nested submenus strictly from plugin manifests", () => {
+  const tree = buildPluginMenuTree([
+    {
+      id: "io.replayfold.cppcheck",
+      name: "Cppcheck",
+      runtime: "jsonrpc_process",
+      enabled: true,
+      ui: {
+        menus: [{ path: "Plugins/Static Analysis/Cppcheck", command: "cppcheck.import_xml", context: "global" }],
+        commands: [{ id: "cppcheck.import_xml", title: "Import XML", capability: "read_trace" }],
+      },
+    },
+    {
+      id: "io.replayfold.protocol-decoder",
+      name: "Protocol Decoder",
+      runtime: "native_c_abi",
+      enabled: true,
+      ui: {
+        menus: [{ path: "Plugins/Decoders/Wire32 & FIX", command: "decode", context: "event" }],
+        commands: [{ id: "decode", title: "Decode", capability: "decode_payload" }],
+      },
+    },
+  ]);
+  assert.ok(tree.children.has("Static Analysis"));
+  assert.ok(tree.children.has("Decoders"));
+  const dec = tree.children.get("Decoders").items[0];
+  assert.equal(dec.pluginId, "io.replayfold.protocol-decoder");
+  assert.equal(dec.runtime, "native_c_abi");
+  assert.equal(dec.commandId, "decode");
+  assert.equal(buildPluginMenuTree([]).items.length, 0);
+});
+
+test("computeTopologyLayout orders distributed exchange services left-to-right", () => {
+  const lay = computeTopologyLayout(
+    {
+      nodes: [
+        { id: "4", label: "risk_service", event_count: 5 },
+        { id: "1", label: "gateway", event_count: 4 },
+        { id: "3", label: "matching_core", event_count: 6 },
+        { id: "2", label: "message_hub", event_count: 8 },
+      ],
+      edges: [
+        { src: "1", dst: "2", count: 4 },
+        { src: "2", dst: "3", count: 4 },
+        { src: "3", dst: "4", count: 4 },
+      ],
+    },
+    800,
+    260
+  );
+  assert.deepEqual(
+    lay.nodes.map((n) => n.label),
+    ["gateway", "message_hub", "matching_core", "risk_service"]
+  );
+  assert.ok(lay.nodes[0].x < lay.nodes[1].x && lay.nodes[1].x < lay.nodes[2].x && lay.nodes[2].x < lay.nodes[3].x);
+  assert.equal(lay.edges.length, 3);
+});
+
+test("validatePluginPanelPayload normalizes diagnostics, timeseries, table, and kv payloads", () => {
+  const diag = validatePluginPanelPayload("diagnostics", {
+    findings: [{ id: "nullPointer", severity: "error", msg: "Null deref", file: "a.cpp", line: 12 }],
+  });
+  assert.equal(diag.kind, "diagnostics");
+  assert.equal(diag.items[0].status, "violated");
+  assert.equal(diag.items[0].location.line, 12);
+
+  const ts = validatePluginPanelPayload("timeseries", { series: [{ rss_bytes: 1024 }, { rss_bytes: 2048 }] });
+  assert.equal(ts.kind, "timeseries");
+  assert.equal(ts.samples.length, 2);
+
+  const tbl = validatePluginPanelPayload("table", { events: [{ seq: 1, op: "fsync", path: "wal.db", bytes: 4096, latency_us: 120, status: 0 }] });
+  assert.equal(tbl.kind, "table");
+  assert.equal(tbl.rows[0].op, "fsync");
+
+  const kv = validatePluginPanelPayload("kv_inspector", { protocol: "wire32", ok: true });
+  assert.equal(kv.kind, "kv_inspector");
+  assert.equal(kv.groups[0].entries[0].key, "protocol");
+});
+
+test("tokenizeFormalLine highlights TLA+ and SMT-LIB2 keywords and comments", () => {
+  const tlaCom = tokenizeFormalLine("\\* safety invariant", "tla");
+  assert.equal(tlaCom[0].cls, "syn-com");
+  const tlaKw = tokenizeFormalLine("THEOREM Spec == Init", "tla");
+  assert.ok(tlaKw.some((t) => t.cls === "syn-kw" && t.text === "THEOREM"));
+  const smtKw = tokenizeFormalLine("(set-logic QF_LIA)", "smt");
+  assert.ok(smtKw.some((t) => t.cls === "syn-kw" && t.text === "QF_LIA"));
+});
+
+test("SpringCamera converges critically damped and snaps under reduced motion", () => {
+  const s = stepSpring(0, 0, 100, 14, 0.016);
+  assert.ok(s.pos > 0 && s.pos < 100);
+  const cam = new SpringCamera({ panX: 0, zoom: 1, reducedMotion: false });
+  cam.jumpTo(400, 2, 14);
+  let active = true;
+  for (let i = 0; i < 120 && active; ++i) {
+    active = cam.step(0.016);
+  }
+  assert.equal(active, false);
+  assert.ok(Math.abs(cam.panX - 400) < 0.5);
+  assert.ok(Math.abs(cam.zoom - 2) < 0.02);
+
+  cam.setReducedMotion(true);
+  cam.jumpTo(123, 3.5);
+  assert.equal(cam.panX, 123);
+  assert.ok(Math.abs(cam.zoom - 3.5) < 1e-6);
+});
+
+test("dock layout engine handles presets, insert, activate, reorder, split ratio, and remove", () => {
+  const fault = getPresetTree("fault");
+  const initialPanels = listAllPanels(fault);
+  assert.ok(initialPanels.includes("timeline"));
+  assert.ok(initialPanels.includes("terminal"));
+  assert.equal(new Set(initialPanels).size, initialPanels.length);
+
+  const dist = getPresetTree("distributed");
+  const distPanels = listAllPanels(dist);
+  assert.equal(new Set(distPanels).size, distPanels.length);
+  assert.ok(distPanels.includes("services"));
+  assert.ok(distPanels.includes("protocol"));
+
+  const moved = insertPanel(fault, "git", "center", "right");
+  assert.ok(listAllPanels(moved).includes("git"));
+  const act = activatePanel(moved, "diff");
+  assert.equal(act.found, true);
+
+  const reordered = reorderTab(act.tree, "center", "diff", -1);
+  assert.ok(listAllPanels(reordered).includes("diff"));
+
+  const resized = updateSplitRatio(reordered, "root", 0.99);
+  assert.equal(resized.ratio, 0.86);
+
+  const pruned = removePanel(resized, "git");
+  assert.equal(listAllPanels(pruned).includes("git"), false);
+});
+
+test("deriveSummaryVerdict promotes HTTP 422 errors and spec/rule/event mismatches to CONFLICT", () => {
+  const errV = deriveSummaryVerdict(null, "bundle CRC mismatch");
+  assert.equal(errV.label, "CONFLICT");
+  assert.match(errV.detail, /CRC mismatch/);
+
+  const specMismatch = deriveSummaryVerdict({
+    trace: { merkle_root: "aaa", saw_gap: false, saw_truncation: false, lossy: false },
+    monitor: { status: "satisfied", spec_hash: "111", first_violating_rule_id: "", first_violating_event_id: "0" },
+    bundle: { verified: true, trace_merkle_root: "aaa", monitor_status: "satisfied", spec_hash: "222", first_violating_rule_id: "", first_violating_event_id: "0" },
+  });
+  assert.equal(specMismatch.label, "CONFLICT");
+
+  const ruleMismatch = deriveSummaryVerdict({
+    trace: { merkle_root: "aaa" },
+    monitor: { status: "violated", spec_hash: "111", first_violating_rule_id: "rule_a", first_violating_event_id: "3" },
+    bundle: { verified: true, trace_merkle_root: "aaa", monitor_status: "violated", spec_hash: "111", first_violating_rule_id: "rule_b", first_violating_event_id: "3" },
+  });
+  assert.equal(ruleMismatch.label, "CONFLICT");
+
+  const lossyTrace = deriveSummaryVerdict({
+    trace: { merkle_root: "aaa", lossy: true },
+    monitor: { status: "satisfied", spec_hash: "111" },
+  });
+  assert.equal(lossyTrace.label, "INCONCLUSIVE_DUE_TO_GAP");
 });
