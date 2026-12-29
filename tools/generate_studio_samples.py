@@ -1,13 +1,16 @@
-"""Generate real C++ artifacts for ReplayFold Studio demos and verification."""
+"""Generate real C++ artifacts for ReplayFold Workbench demos and verification."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 _HERE = Path(__file__).resolve().parent
 REPO_ROOT = _HERE.parent
@@ -29,10 +32,11 @@ from test_cpg_oracle import (  # noqa: E402
 )
 
 
-def write_rftb(out_path: Path, events: list[bytes], actors: list[tuple[int, str]], trace_id: int, gap_count: int = 0) -> None:
+def write_rftb(
+    out_path: Path, events: list[bytes], actors: list[tuple[int, str]], trace_id: int, gap_count: int = 0
+) -> None:
     hdr_wo_crc = struct.pack(
-        "<4sHHHHHHIHHQQQI8x",
-        b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, trace_id, 17, 0, 65536
+        "<4sHHHHHHIHHQQQI8x", b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, trace_id, 17, 0, 65536
     )
     header = hdr_wo_crc + struct.pack("<I", crc32c(hdr_wo_crc))
     actor_payload = bytearray()
@@ -54,6 +58,96 @@ def run_cli(cli: Path, *args: str) -> None:
         raise RuntimeError(f"CLI failed ({res.returncode}): {args}\n{res.stdout}\n{res.stderr}")
 
 
+def _generate_distributed_exchange(out_dir: Path, cli: Path) -> bool:
+    ext = ".exe" if os.name == "nt" else ""
+    build_dir = cli.resolve().parent
+    agent = build_dir / f"replayfold-agent{ext}"
+    ex_dir = build_dir / "examples" / "distributed_exchange"
+    gw = ex_dir / f"ex_gateway{ext}"
+    hub = ex_dir / f"ex_message_hub{ext}"
+    match = ex_dir / f"ex_matching_core{ext}"
+    risk = ex_dir / f"ex_risk_service{ext}"
+    spec = (
+        _SUPPORT_DIR / "risk_spec.json"
+        if (_SUPPORT_DIR / "risk_spec.json").is_file()
+        else (REPO_ROOT / "examples" / "distributed_exchange" / "risk_spec.json")
+    )
+    if not all(p.is_file() for p in (agent, gw, hub, match, risk, spec)):
+        return False
+    (out_dir / "risk_spec.json").write_bytes(spec.read_bytes())
+    pid = os.getpid()
+    with tempfile.TemporaryDirectory(prefix="rf_wb_ex_") as td:
+        for label, inject in (("clean", False), ("fault", True)):
+            work = Path(td) / label
+            work.mkdir(parents=True, exist_ok=True)
+            prefix = f"wbex_{label}_{pid}"
+            agent_cmd = [
+                str(agent),
+                "--create-rings",
+                "--ring",
+                f"{prefix}_gateway:1001:gateway",
+                "--ring",
+                f"{prefix}_message_hub:1002:message_hub",
+                "--ring",
+                f"{prefix}_matching_core:1003:matching_core",
+                "--ring",
+                f"{prefix}_risk_service:1004:risk_service",
+                "--out-dir",
+                str(work),
+                "--idle-exit-ms",
+                "4000",
+                "--force",
+            ]
+            ap = subprocess.Popen(agent_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            assert ap.stderr is not None
+            if ap.stderr.readline().strip() != "READY":
+                ap.kill()
+                ap.wait(timeout=5)
+                return False
+            hub_cmd = [str(hub), "--prefix", prefix]
+            if inject:
+                hub_cmd.extend(["--inject-fault", "duplicate-fill"])
+            p_risk = subprocess.Popen([str(risk), "--prefix", prefix])
+            p_match = subprocess.Popen([str(match), "--prefix", prefix])
+            p_hub = subprocess.Popen(hub_cmd)
+            time.sleep(0.05)
+            p_gw = subprocess.Popen([str(gw), "--prefix", prefix, "--orders", "4"])
+            for proc in (p_gw, p_hub, p_match, p_risk):
+                if proc.wait(timeout=15) != 0:
+                    ap.kill()
+                    ap.wait(timeout=5)
+                    return False
+            ap.communicate(timeout=15)
+            if ap.returncode != 0:
+                return False
+            out_rftb = out_dir / f"exchange_{label}.rftb"
+            run_cli(
+                cli,
+                "stitch",
+                str(work / f"{prefix}_gateway.rftb"),
+                str(work / f"{prefix}_message_hub.rftb"),
+                str(work / f"{prefix}_matching_core.rftb"),
+                str(work / f"{prefix}_risk_service.rftb"),
+                "--out",
+                str(out_rftb),
+                "--force",
+            )
+            if label == "fault":
+                run_cli(
+                    cli,
+                    "bundle-create",
+                    str(out_rftb),
+                    "--spec",
+                    str(out_dir / "risk_spec.json"),
+                    "--out",
+                    str(out_dir / "exchange_fault.rfbundle"),
+                    "--include-tla",
+                    "--include-smt",
+                    "--force",
+                )
+    return True
+
+
 def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     bq_spec = (
@@ -69,7 +163,7 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
     (out_dir / "bounded_queue_spec.json").write_bytes(bq_spec.read_bytes())
     (out_dir / "legacy_spec.json").write_bytes(legacy_spec.read_bytes())
 
-    # 1. Bounded-queue passing trace + bundle (satisfies all 9 rules in bounded_queue_spec.json)
+    # 1. Bounded-queue passing trace + bundle
     bq_pass = [
         pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0}'),
         pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", input_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0}'),
@@ -81,10 +175,12 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
     bq_pass_bundle = out_dir / "bounded_queue_pass.rfbundle"
     write_rftb(bq_pass_rftb, bq_pass, [(1, "prod"), (2, "cons")], trace_id=101)
     run_cli(cli, "fold-cpg", str(bq_pass_rftb), "--out", str(out_dir / "bounded_queue_pass.rftf"), "--force")
-    run_cli(cli, "bundle-create", str(bq_pass_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
-            "--out", str(bq_pass_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+    run_cli(
+        cli, "bundle-create", str(bq_pass_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
+        "--out", str(bq_pass_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force",
+    )
 
-    # 2. Bounded-queue failing trace + bundle (lost dequeue update breaks conservation & bounds)
+    # 2. Bounded-queue failing trace + bundle
     bq_fail = [
         pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0}'),
         pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", input_bytes=b'{"item":"A"}', snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0}'),
@@ -96,8 +192,10 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
     bq_fail_bundle = out_dir / "bounded_queue_fail.rfbundle"
     write_rftb(bq_fail_rftb, bq_fail, [(1, "prod"), (2, "cons")], trace_id=102)
     run_cli(cli, "fold-cpg", str(bq_fail_rftb), "--out", str(out_dir / "bounded_queue_fail.rftf"), "--force")
-    run_cli(cli, "bundle-create", str(bq_fail_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
-            "--out", str(bq_fail_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+    run_cli(
+        cli, "bundle-create", str(bq_fail_rftb), "--spec", str(out_dir / "bounded_queue_spec.json"),
+        "--out", str(bq_fail_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force",
+    )
 
     # 3. Gap-obscured inconclusive trace
     gap_evs = [
@@ -105,8 +203,7 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
         pack_event(2, 1, 4, KIND_DISCONTINUITY_GAP, op_descriptor="gap", gap=(3, 2, 4, DROP_RING_FULL)),
         pack_event(3, 1, 5, 6, event_flags=1, causal_deps=[1], op_descriptor="after_gap", snapshot_bytes=b'{"acct_a":500,"acct_b":500}'),
     ]
-    gap_rftb = out_dir / "gap_inconclusive.rftb"
-    write_rftb(gap_rftb, gap_evs, [(1, "ledger")], trace_id=103, gap_count=1)
+    write_rftb(out_dir / "gap_inconclusive.rftb", gap_evs, [(1, "ledger")], trace_id=103, gap_count=1)
 
     # 4. Legacy integration conservation fault trace + bundle
     leg_evs = [
@@ -115,18 +212,18 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
         pack_event(3, 1, 2, 6, event_flags=1, causal_deps=[2], op_descriptor="ledger_cp", snapshot_bytes=b'{"acct_a":470,"acct_b":520,"tx":3}'),
     ]
     leg_rftb = out_dir / "legacy_fault.rftb"
-    leg_bundle = out_dir / "legacy_fault.rfbundle"
     write_rftb(leg_rftb, leg_evs, [(1, "os_worker_1"), (2, "os_worker_2")], trace_id=2002)
-    run_cli(cli, "bundle-create", str(leg_rftb), "--spec", str(out_dir / "legacy_spec.json"),
-            "--out", str(leg_bundle), "--include-tla", "--include-smt", "--enforce-causal-order", "--force")
+    run_cli(
+        cli, "bundle-create", str(leg_rftb), "--spec", str(out_dir / "legacy_spec.json"),
+        "--out", str(out_dir / "legacy_fault.rfbundle"), "--include-tla", "--include-smt", "--enforce-causal-order", "--force",
+    )
 
-    # 5. Real 100k+ folded RFTF trace (131,072 events, multi-actor repetitive pattern)
+    # 5. Real 100k+ folded RFTF trace (131,072 events)
     if large_events > 0:
         large_rftb = out_dir / f"large_{large_events}.rftb"
         large_rftf = out_dir / f"large_{large_events}.rftf"
         hdr_wo_crc = struct.pack(
-            "<4sHHHHHHIHHQQQI8x",
-            b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, 99999, 7, 0, 65536
+            "<4sHHHHHHIHHQQQI8x", b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, 99999, 7, 0, 65536
         )
         header = hdr_wo_crc + struct.pack("<I", crc32c(hdr_wo_crc))
         actors = [(1, "w1"), (2, "w2"), (3, "w3"), (4, "w4")]
@@ -159,14 +256,24 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
         large_rftb.write_bytes(b"".join(chunks))
         run_cli(cli, "fold-cpg", str(large_rftb), "--out", str(large_rftf), "--block-events", "4096", "--force")
 
-    return {"out_dir": str(out_dir), "large_events": str(large_events)}
+    # 6. Real 4-process distributed exchange (clean + duplicate-fill fault) when built alongside CLI
+    has_exchange = _generate_distributed_exchange(out_dir, cli)
+    return {
+        "out_dir": str(out_dir),
+        "large_events": str(large_events),
+        "distributed_exchange": "true" if has_exchange else "false",
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
     pkg_exe = REPO_ROOT / "bin" / ("replayfold.exe" if sys.platform == "win32" else "replayfold")
-    default_cli = str(pkg_exe) if pkg_exe.is_file() else str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe")
+    default_cli = (
+        str(pkg_exe)
+        if pkg_exe.is_file()
+        else str(REPO_ROOT / "build" / "win-msvc-release" / "replayfold.exe")
+    )
     ap.add_argument("--cli", default=default_cli)
     ap.add_argument("--large-events", type=int, default=131072)
     args = ap.parse_args()

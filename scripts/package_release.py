@@ -258,7 +258,20 @@ def stage_package(prefix: Path, source_root: Path, pkg_root: Path, os_name: str)
 
     # 2. Studio UI + local bridge + relocatable sample generator support
     studio_dst = pkg_root / "studio"
-    for fname in ("index.html", "studio.css", "studio.js", "studio_core.js"):
+    for fname in (
+        "index.html",
+        "tokens.css",
+        "motion.css",
+        "studio.css",
+        "dom.js",
+        "icons.js",
+        "camera.js",
+        "dock.js",
+        "studio_core.js",
+        "studio.js",
+        "brand-mark.svg",
+        "hero-causal-folds.svg",
+    ):
         copy_file_clean(source_root / "workbench" / fname, studio_dst / fname)
     copy_file_clean(source_root / "tools" / "studio_server.py", studio_dst / "studio_server.py")
     copy_file_clean(
@@ -276,6 +289,10 @@ def stage_package(prefix: Path, source_root: Path, pkg_root: Path, os_name: str)
     copy_file_clean(
         source_root / "examples" / "legacy_integration" / "legacy_spec.json",
         studio_dst / "support" / "legacy_spec.json",
+    )
+    copy_file_clean(
+        source_root / "examples" / "distributed_exchange" / "risk_spec.json",
+        studio_dst / "support" / "risk_spec.json",
     )
 
     # 3. Legacy integration example, zero-dependency MCP server & plugin SDK/official plugins
@@ -459,9 +476,21 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
             pkg / "include" / "replayfold" / "replayfold.hpp",
             pkg / "include" / "replayfold" / "legacy_shims.h",
             pkg / "studio" / "index.html",
+            pkg / "studio" / "tokens.css",
+            pkg / "studio" / "motion.css",
+            pkg / "studio" / "studio.css",
+            pkg / "studio" / "dom.js",
+            pkg / "studio" / "icons.js",
+            pkg / "studio" / "camera.js",
+            pkg / "studio" / "dock.js",
+            pkg / "studio" / "studio_core.js",
+            pkg / "studio" / "studio.js",
+            pkg / "studio" / "brand-mark.svg",
+            pkg / "studio" / "hero-causal-folds.svg",
             pkg / "studio" / "studio_server.py",
             pkg / "studio" / "generate_studio_samples.py",
             pkg / "studio" / "support" / "test_cpg_oracle.py",
+            pkg / "studio" / "support" / "risk_spec.json",
             pkg / "examples" / "legacy_integration" / "legacy_store.c",
             pkg / "mcp" / "replayfold_mcp.py",
             pkg / "mcp" / "replayfold-mcp",
