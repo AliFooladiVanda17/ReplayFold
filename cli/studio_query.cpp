@@ -10,6 +10,7 @@
 #include "replayfold/merkle.hpp"
 #include "replayfold/monitor.hpp"
 #include "replayfold/proof_bundle.hpp"
+#include "replayfold/rfspec.hpp"
 #include "replayfold/trace.hpp"
 #include "replayfold/types.hpp"
 #include "safe_io.hpp"
@@ -633,9 +634,9 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
         return ReplayExitCode(v);
       }
       MonitorSpec spec;
-      v = ParseMonitorSpecJson(
-          std::string_view(reinterpret_cast<const char*>(spec_raw.data()), spec_raw.size()), spec,
-          err, mopts.limits);
+      v = ParseMonitorSpecAuto(
+          std::string_view(reinterpret_cast<const char*>(spec_raw.data()), spec_raw.size()),
+          *spec_arg, spec, err, mopts.limits);
       if (v != Verdict::kClean) {
         EmitError(v, err);
         return ReplayExitCode(v);

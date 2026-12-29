@@ -61,7 +61,7 @@ def _default_plugin_dirs(cli_bin: Path) -> list[Path]:
     return dirs
 
 
-ALLOWED_EXTENSIONS = {".rftb", ".rftf", ".rfbundle", ".json"}
+ALLOWED_EXTENSIONS = {".rftb", ".rftf", ".rfbundle", ".json", ".rfspec"}
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -76,6 +76,7 @@ STATIC_FILES = {
     "/studio.js": ("studio.js", "application/javascript; charset=utf-8"),
     "/brand-mark.svg": ("brand-mark.svg", "image/svg+xml"),
     "/hero-causal-folds.svg": ("hero-causal-folds.svg", "image/svg+xml"),
+    "/chaos-empty-motif.svg": ("chaos-empty-motif.svg", "image/svg+xml"),
 }
 MAX_URL_LENGTH = 2048
 MAX_POST_BODY_BYTES = 64 * 1024
@@ -255,6 +256,10 @@ def list_artifacts(root_real: Path) -> list[dict[str, object]]:
                 if ext == ".rftf"
                 else "trace"
                 if ext == ".rftb"
+                else "rfspec"
+                if ext == ".rfspec"
+                else "report"
+                if "report" in full.name.lower()
                 else "spec"
             )
             found.append({"path": rel, "kind": kind, "bytes": str(st.st_size)})
@@ -665,17 +670,56 @@ def make_handler():
                 "base-uri 'none'; frame-ancestors 'none'",
             )
 
-        def _send_json(self, status: int, body: dict[str, object]) -> None:
+        def _send_json(
+            self, status: int, body: dict[str, object], *, close_conn: bool = False
+        ) -> None:
             raw = json.dumps(body, separators=(",", ":")).encode("utf-8")
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
+                if close_conn:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
                 self._security_headers()
                 self.end_headers()
                 self.wfile.write(raw)
+                self.wfile.flush()
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                 self.close_connection = True
+
+        def _drain_unread_post_body(self) -> None:
+            """Drain small unread POST bodies before closing on early rejection to avoid Winsock RST."""
+            if getattr(self, "_body_consumed", True):
+                return
+            self._body_consumed = True
+            if self.headers.get_all("Transfer-Encoding"):
+                return
+            cl_vals = self.headers.get_all("Content-Length") or []
+            if len(cl_vals) != 1 or not cl_vals[0].isascii() or not cl_vals[0].isdigit():
+                return
+            if len(cl_vals[0]) > 8:
+                return
+            rem = int(cl_vals[0], 10)
+            if rem <= 0 or rem > MAX_POST_BODY_BYTES:
+                return
+            prev_timeout = self.connection.gettimeout()
+            deadline = time.monotonic() + 0.5
+            try:
+                while rem > 0 and time.monotonic() < deadline:
+                    wait_left = max(0.02, deadline - time.monotonic())
+                    self.connection.settimeout(wait_left)
+                    chunk = self.rfile.read(min(rem, 8192))
+                    if not chunk:
+                        break
+                    rem -= len(chunk)
+            except OSError:
+                pass
+            finally:
+                try:
+                    self.connection.settimeout(prev_timeout)
+                except OSError:
+                    pass
 
         def _check_host_and_origin(self) -> None:
             port = self.server.server_address[1]
@@ -756,6 +800,7 @@ def make_handler():
                     "Content-Type must be application/json",
                 )
             raw = self.rfile.read(length)
+            self._body_consumed = True
             try:
                 obj = json.loads(
                     raw.decode("utf-8", errors="strict"),
@@ -962,7 +1007,10 @@ def make_handler():
                         )
                     if spec_p:
                         cli_args.extend(
-                            ["--spec", str(resolve_safe_artifact(self.server.root_real, spec_p, {".json"}))]
+                            [
+                                "--spec",
+                                str(resolve_safe_artifact(self.server.root_real, spec_p, {".json", ".rfspec"})),
+                            ]
                         )
                     if bundle_p:
                         cli_args.extend(
@@ -1044,18 +1092,127 @@ def make_handler():
                     self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.UNPROCESSABLE_ENTITY, payload)
                     return
 
+                if route == "/api/spec":
+                    spec_p = single_query_param(qs, "spec")
+                    if not spec_p:
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "missing_param", "missing spec")
+                    rs = resolve_safe_artifact(self.server.root_real, spec_p, {".rfspec", ".json"})
+                    with open(rs, "rb") as f:
+                        raw_bytes = f.read(65536 + 1)
+                    truncated = len(raw_bytes) > 65536
+                    raw_text = raw_bytes[:65536].decode("utf-8", errors="replace")
+                    rc, parsed = run_cli_json(self.server.cli_bin, ["parse-spec", str(rs)])
+                    self._send_json(
+                        HTTPStatus.OK if rc == 0 else HTTPStatus.UNPROCESSABLE_ENTITY,
+                        {
+                            "path": spec_p,
+                            "raw_text": raw_text,
+                            "truncated": truncated,
+                            "parsed": parsed,
+                            "valid": rc == 0,
+                        },
+                    )
+                    return
+
+                if route == "/api/chaos":
+                    rep_p = single_query_param(qs, "report")
+                    if not rep_p:
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "missing_param", "missing report")
+                    rr = resolve_safe_artifact(self.server.root_real, rep_p, {".json"})
+                    with open(rr, "rb") as f:
+                        raw_bytes = f.read(4 * 1024 * 1024 + 1)
+                    if len(raw_bytes) > 4 * 1024 * 1024:
+                        raise BridgeError(HTTPStatus.UNPROCESSABLE_ENTITY, "report_too_large", "chaos report exceeds 4 MiB")
+                    try:
+                        data = json.loads(raw_bytes.decode("utf-8", errors="strict"), parse_constant=_reject_json_constant)
+                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                        raise BridgeError(HTTPStatus.UNPROCESSABLE_ENTITY, "invalid_json", "invalid chaos report JSON") from exc
+                    if not isinstance(data, dict) or data.get("command") != "explore":
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_chaos_report", "file is not a replayfold explore report")
+                    self._send_json(HTTPStatus.OK, data)
+                    return
+
+                if route == "/api/gate":
+                    base_p = single_query_param(qs, "baseline")
+                    cand_p = single_query_param(qs, "candidate")
+                    spec_p = single_query_param(qs, "spec")
+                    if not base_p or not cand_p or not spec_p:
+                        raise BridgeError(
+                            HTTPStatus.BAD_REQUEST, "missing_param", "gate requires baseline, candidate, and spec"
+                        )
+                    rb = resolve_safe_artifact(self.server.root_real, base_p, {".rftb", ".rftf"})
+                    rcp = resolve_safe_artifact(self.server.root_real, cand_p, {".rftb", ".rftf"})
+                    rs = resolve_safe_artifact(self.server.root_real, spec_p, {".rfspec", ".json"})
+                    cli_args = ["gate", str(rb), str(rcp), "--spec", str(rs)]
+                    for flag, param, hi in (
+                        ("--max-diff-segments", "max_diff_segments", 1_000_000),
+                        ("--max-p99-us", "max_p99_us", 1_000_000_000),
+                        ("--max-p99-regression-pct", "max_p99_regression_pct", 100000),
+                    ):
+                        if single_query_param(qs, param) is not None:
+                            cli_args.extend([flag, str(parse_nonneg_int(qs, param, 0, 0, hi))])
+                    strict_raw = single_query_param(qs, "strict_gaps")
+                    if strict_raw is not None and strict_raw not in ("0", "1"):
+                        raise BridgeError(
+                            HTTPStatus.BAD_REQUEST, "invalid_param", "strict_gaps must be '0' or '1'"
+                        )
+                    if strict_raw == "0":
+                        cli_args.append("--no-strict-gaps")
+                    rc, payload = run_cli_json(self.server.cli_bin, cli_args)
+                    self._send_json(
+                        HTTPStatus.OK if rc in (0, 1, 3) else HTTPStatus.UNPROCESSABLE_ENTITY,
+                        payload,
+                    )
+                    return
+
+                if route == "/api/export-trace":
+                    trace_p = single_query_param(qs, "trace")
+                    fmt = single_query_param(qs, "format") or "otlp"
+                    if not trace_p:
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "missing_param", "missing trace")
+                    if fmt not in ("chrome-trace", "otlp"):
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_format", "format must be chrome-trace or otlp")
+                    rt = resolve_safe_artifact(self.server.root_real, trace_p, {".rftb", ".rftf"})
+                    with tempfile.TemporaryDirectory(prefix="rf_wb_exp_") as td:
+                        tmp_out = Path(td) / "out.json"
+                        rc, meta = run_cli_json(
+                            self.server.cli_bin,
+                            ["export-trace", str(rt), "--format", fmt, "--out", str(tmp_out), "--force"],
+                        )
+                        if rc != 0:
+                            self._send_json(HTTPStatus.UNPROCESSABLE_ENTITY, meta)
+                            return
+                        with open(tmp_out, "rb") as f:
+                            raw_b = f.read(65536 + 1)
+                        preview = raw_b[:65536].decode("utf-8", errors="replace")
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "format": fmt,
+                                "events": meta.get("events"),
+                                "bytes": meta.get("bytes"),
+                                "preview": preview,
+                                "truncated": len(raw_b) > 65536,
+                            },
+                        )
+                    return
+
                 raise BridgeError(HTTPStatus.NOT_FOUND, "not_found", "unknown route")
             except BridgeError as be:
-                self._send_json(be.status, {"error": be.code, "message": be.message})
+                self._drain_unread_post_body()
+                self._send_json(be.status, {"error": be.code, "message": be.message}, close_conn=True)
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                 self.close_connection = True
             except Exception:
+                self._drain_unread_post_body()
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"error": "internal_error", "message": "internal studio bridge error"},
+                    close_conn=True,
                 )
 
         def do_POST(self) -> None:  # noqa: N802
+            self._body_consumed = False
             try:
                 if len(self.path) > MAX_URL_LENGTH:
                     raise BridgeError(HTTPStatus.REQUEST_URI_TOO_LONG, "url_too_long", "URL too long")
@@ -1085,7 +1242,7 @@ def make_handler():
                     if spec_p is not None:
                         if not isinstance(spec_p, str) or not spec_p:
                             raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_param", "invalid spec")
-                        resolved_s = resolve_safe_artifact(self.server.root_real, spec_p, {".json"})
+                        resolved_s = resolve_safe_artifact(self.server.root_real, spec_p, {".json", ".rfspec"})
                     with tempfile.TemporaryDirectory(prefix="rf_wb_cf_") as td:
                         pf = Path(td) / "patches.json"
                         pf.write_text(
@@ -1309,13 +1466,16 @@ def make_handler():
 
                 raise BridgeError(HTTPStatus.NOT_FOUND, "not_found", "unknown route")
             except BridgeError as be:
-                self._send_json(be.status, {"error": be.code, "message": be.message})
+                self._drain_unread_post_body()
+                self._send_json(be.status, {"error": be.code, "message": be.message}, close_conn=True)
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
                 self.close_connection = True
             except Exception:
+                self._drain_unread_post_body()
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"error": "internal_error", "message": "internal studio bridge error"},
+                    close_conn=True,
                 )
 
     return StudioHandler

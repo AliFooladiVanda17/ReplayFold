@@ -28,12 +28,14 @@ MAX_TEXT_PREVIEW_BYTES = 64 * 1024
 DEFAULT_CLI_TIMEOUT_SEC = 30.0
 LOOPBACK_HOST = "127.0.0.1"
 
-ALLOWED_ARTIFACT_EXTENSIONS = frozenset({".rftb", ".rftf", ".cpg", ".rfbundle", ".jsonl", ".json"})
+ALLOWED_ARTIFACT_EXTENSIONS = frozenset(
+    {".rftb", ".rftf", ".cpg", ".rfbundle", ".jsonl", ".json", ".rfspec"}
+)
 TRACE_EXTENSIONS = frozenset({".rftb", ".rftf", ".cpg"})
 RFTB_ONLY_EXTENSIONS = frozenset({".rftb"})
 JSONL_EXTENSIONS = frozenset({".jsonl"})
 BUNDLE_EXTENSIONS = frozenset({".rfbundle"})
-SPEC_EXTENSIONS = frozenset({".json"})
+SPEC_EXTENSIONS = frozenset({".json", ".rfspec"})
 WRITE_FORMAL_EXTENSIONS = frozenset({".smt2"})
 
 _WIN_RESERVED_NAMES = frozenset(
@@ -484,7 +486,7 @@ def classify_artifact_kind(ext: str) -> str:
         return "folded"
     if ext == ".jsonl":
         return "jsonl_trace"
-    if ext == ".json":
+    if ext in (".json", ".rfspec"):
         return "spec"
     return "trace"
 

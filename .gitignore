@@ -1,5 +1,6 @@
 # Master brief, prompt markdown, and local agent configuration (kept out of Git history)
 ReplayFold-Production-Prompt.md
+DEPARTMENT_GUIDE.md
 *-Prompt.md
 *.prompt.md
 .agents/
@@ -66,3 +67,4 @@ desktop.ini
 *.swp
 *.swo
 *~
+

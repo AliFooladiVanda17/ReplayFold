@@ -50,6 +50,18 @@ export const ICON_PATHS = Object.freeze({
   "window-wrap-warning":
     "M8 2.2L14.2 13.2H1.8Z M8 6.4v3.4 M8 11.4v.1",
   rewind: "M3 10.5a5.5 5.5 0 1 0 0-5M3 2.6V5.5H5.9M8 5.2V8l-1.8 1.4",
+  "chaos-explore":
+    "M2 8h2.5L6.5 4.2l3 7.6L11.5 8H14M6.5 2.4l.8.8-.8.8-.8-.8ZM9.5 12l.8.8-.8.8-.8-.8Z",
+  rfspec:
+    "M3.5 2h6.5l3 3v9h-9.5ZM10 2v3h3M5.8 7.5h4.4M5.8 10h4.4M5.8 12.2h2.8",
+  "solver-prove":
+    "M8 1.8l5 2v4c0 3.2-2.1 5.3-5 6.4c-2.9-1.1-5-3.2-5-6.4v-4ZM5.8 8.2l1.6 1.6l3-3.2",
+  "otel-export":
+    "M2.5 5.5h5M2.5 10.5h8.5M7.5 5.5l2.5 5M11.5 3.5l2 2l-2 2M13.5 5.5H9.5",
+  "ci-gate":
+    "M2.5 13V4.5M13.5 13V4.5M2.5 5.5h11M5.2 9.2l1.8 1.8l3.8-4",
+  "copy-md":
+    "M2.5 3.5h11v9h-11ZM4.5 10V6l1.8 2l1.8-2v4M10.5 6.2v3.8M9.2 8.7l1.3 1.3l1.3-1.3",
 });
 
 export function icon(name, size = 16, cls = "") {

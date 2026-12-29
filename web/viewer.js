@@ -13,6 +13,116 @@
   const TABLE_PAGE_SIZE = 50;
   const TRIAL_TABLE_PAGE_SIZE = 50;
   const PLAY_BASE_MS = 1100;
+  const RF_ICON_PATHS = {
+    ok: "M2 8a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M5.5 8.2l1.7 1.7l3.5-3.6",
+    vio: "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5ZM6 6l4 4M10 6l-4 4",
+    div: "M3 6h10M3 10h10M10.5 3.5l-5 9",
+    inv: "M8 2.5L14 13H2ZM8 6.8v2.4M8 11.2h.01",
+    halt: "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0M4.2 11.8l7.6-7.6",
+    swap: "M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5",
+    retry: "M3 10.5a5.5 5.5 0 1 0 0-5M3 2.6V5.5H5.9",
+    sun: "M5.5 8a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0M8 1.5v1.3M8 13.2v1.3M1.5 8h1.3M13.2 8h1.3M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9",
+    moon: "M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z",
+    play: "M4.5 2.5L13 8l-8.5 5.5Z",
+    pause: "M3.5 3h2.5v10H3.5ZM10 3h2.5v10H10Z",
+    info: "M2 8a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M8 5.2h.01M8 7.8v3.2",
+  };
+
+  function rfIcon(name, size) {
+    const px = size || 13;
+    const d = hasOwn(RF_ICON_PATHS, name) ? RF_ICON_PATHS[name] : RF_ICON_PATHS.info;
+    const svg = svgEl("svg", {
+      class: "rf-icon",
+      viewBox: "0 0 16 16",
+      width: String(px),
+      height: String(px),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.5",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    });
+    svg.appendChild(svgEl("path", { d: d }));
+    return svg;
+  }
+
+  function getVerdictIconName(verdict) {
+    switch (verdict) {
+      case "clean":
+        return "ok";
+      case "target_reproduced":
+      case "internal_error":
+      case "malformed_input":
+        return "vio";
+      case "different_failure":
+        return "div";
+      case "invalid_history":
+        return "inv";
+      case "resource_exhaustion":
+      case "budget_exhausted":
+      case "cancelled":
+        return "halt";
+      default:
+        return "info";
+    }
+  }
+
+  function readSavedTheme() {
+    try {
+      const t = window.localStorage.getItem("rf-viewer-theme");
+      if (t === "dark" || t === "light") {
+        return t;
+      }
+    } catch (_err) {
+      // Storage unavailable in restricted file:// contexts.
+    }
+    return null;
+  }
+
+  function applyTheme(theme, persist) {
+    const resolved = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = resolved;
+    if (persist) {
+      try {
+        window.localStorage.setItem("rf-viewer-theme", resolved);
+      } catch (_err) {
+        // Ignore storage write errors.
+      }
+    }
+    const btn = document.getElementById("theme-toggle");
+    const lbl = document.getElementById("theme-toggle-label");
+    const iconSvg = document.getElementById("theme-toggle-icon");
+    if (lbl) {
+      lbl.textContent = resolved === "dark" ? "Light" : "Dark";
+    }
+    if (btn) {
+      btn.setAttribute("aria-pressed", resolved === "light" ? "true" : "false");
+      btn.setAttribute("aria-label", resolved === "dark" ? "Switch to Porcelain Light theme" : "Switch to Graphite Dark theme");
+    }
+    if (iconSvg) {
+      const pathEl = iconSvg.querySelector("path");
+      if (pathEl) {
+        pathEl.setAttribute("d", resolved === "dark" ? RF_ICON_PATHS.sun : RF_ICON_PATHS.moon);
+      }
+    }
+  }
+
+  function initTheme() {
+    const saved = readSavedTheme();
+    const prefersLight = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    const initial = saved || (prefersLight ? "light" : "dark");
+    applyTheme(initial, false);
+    const btn = document.getElementById("theme-toggle");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+        const next = cur === "dark" ? "light" : "dark";
+        applyTheme(next, true);
+        announce("Switched to " + (next === "dark" ? "Graphite Dark" : "Porcelain Light") + " theme.");
+      });
+    }
+  }
 
   const state = {
     bundle: null,
@@ -200,8 +310,12 @@
     }
   }
 
-  function makeBadge(text, className, title) {
-    const b = el("span", className || "badge", text);
+  function makeBadge(text, className, title, iconName) {
+    const b = el("span", className || "badge");
+    if (iconName) {
+      b.appendChild(rfIcon(iconName, 12));
+    }
+    b.appendChild(document.createTextNode(String(text)));
     if (title) {
       b.title = title;
     }
@@ -417,6 +531,11 @@
     }
     if (options.scrollToStage && refs.schematicSection) {
       refs.schematicSection.scrollIntoView({ behavior: "auto", block: "nearest" });
+      if (refs.currentEventBar) {
+        refs.currentEventBar.classList.remove("is-focus-pulse");
+        void refs.currentEventBar.offsetWidth;
+        refs.currentEventBar.classList.add("is-focus-pulse");
+      }
     }
   }
 
@@ -696,38 +815,40 @@
     const section = el("section", "panel hero-panel" + heroMod);
     section.setAttribute("aria-labelledby", "hero-title");
 
-    // Badges row
+    // Badges row (restrained icon + label chips, no visual clutter)
     const badges = el("div", "hero-badges");
     badges.appendChild(
       makeBadge(
-        getVerdictGlyph(faultyV) + " Faulty: " + faultyV,
+        "Faulty: " + faultyV,
         getVerdictBadgeClass(faultyV),
-        "Verdict under faulty runtime policy"
+        "Verdict under faulty runtime policy",
+        getVerdictIconName(faultyV)
       )
     );
     badges.appendChild(
       makeBadge(
-        getVerdictGlyph(fixedV) + " Fixed: " + fixedV,
+        "Fixed: " + fixedV,
         getVerdictBadgeClass(fixedV),
-        "Verdict under fixed runtime policy"
+        "Verdict under fixed runtime policy",
+        getVerdictIconName(fixedV)
       )
     );
     if (red) {
       if (red.one_minimal_verified) {
-        badges.appendChild(makeBadge("✓ 1-minimal verified", "badge badge-ok"));
+        badges.appendChild(makeBadge("1-minimal verified", "badge badge-ok", null, "ok"));
       } else if (red.outcome === "budget_exhausted") {
-        badges.appendChild(makeBadge("⊘ Budget exhausted (unverified)", "badge badge-halt"));
+        badges.appendChild(makeBadge("Budget exhausted (unverified)", "badge badge-halt", null, "halt"));
       } else if (red.outcome === "cancelled") {
-        badges.appendChild(makeBadge("⊘ Cancelled (unverified)", "badge badge-halt"));
+        badges.appendChild(makeBadge("Cancelled (unverified)", "badge badge-halt", null, "halt"));
       } else if (red.outcome === "baseline_not_reproduced" || red.outcome === "empty_trace") {
-        badges.appendChild(makeBadge("• " + asStr(red.outcome), "badge"));
+        badges.appendChild(makeBadge(asStr(red.outcome), "badge"));
       } else {
-        badges.appendChild(makeBadge("⚠ Unverified (" + asStr(red.outcome) + ")", "badge badge-div"));
+        badges.appendChild(makeBadge("Unverified (" + asStr(red.outcome) + ")", "badge badge-div", null, "inv"));
       }
       if (red.cold_replay_verified) {
-        badges.appendChild(makeBadge("✓ Cold replay verified", "badge badge-ok"));
+        badges.appendChild(makeBadge("Cold replay verified", "badge badge-ok", null, "ok"));
       } else {
-        badges.appendChild(makeBadge("⚠ Cold replay not verified", "badge badge-div"));
+        badges.appendChild(makeBadge("Cold replay not verified", "badge badge-div", null, "inv"));
       }
     }
     badges.appendChild(makeBadge("Model: " + model, "badge"));
@@ -795,25 +916,25 @@
     const divIdx = v.first_divergence ? findFrameIndexByEventId(frames, v.first_divergence.event_id) : -1;
     const vioIdx = v.first_violation ? findFrameIndexByEventId(frames, v.first_violation.event_id) : -1;
 
-    const btnJumpVio = el(
-      "button",
-      "btn btn-danger-outline",
-      v.first_violation ? "✗ Jump to trigger event (" + asStr(v.first_violation.event_id) + ")" : "✗ No violation in trace"
-    );
+    const btnJumpVio = el("button", "btn btn-danger-outline");
     btnJumpVio.type = "button";
     btnJumpVio.disabled = vioIdx < 0;
+    btnJumpVio.appendChild(rfIcon("vio", 14));
+    btnJumpVio.appendChild(
+      document.createTextNode(v.first_violation ? "Jump to violation (e" + asStr(v.first_violation.event_id) + ")" : "No violation")
+    );
     btnJumpVio.addEventListener("click", function () {
       seekToFrame(vioIdx, { syncBay: true, scrollToStage: true });
     });
     actions.appendChild(btnJumpVio);
 
-    const btnJumpDiv = el(
-      "button",
-      "btn btn-amber-outline",
-      v.first_divergence ? "≠ Jump to first divergence (" + asStr(v.first_divergence.event_id) + ")" : "≠ No divergence"
-    );
+    const btnJumpDiv = el("button", "btn btn-amber-outline");
     btnJumpDiv.type = "button";
     btnJumpDiv.disabled = divIdx < 0;
+    btnJumpDiv.appendChild(rfIcon("div", 14));
+    btnJumpDiv.appendChild(
+      document.createTextNode(v.first_divergence ? "Jump to divergence (e" + asStr(v.first_divergence.event_id) + ")" : "No divergence")
+    );
     btnJumpDiv.addEventListener("click", function () {
       seekToFrame(divIdx, { syncBay: true, scrollToStage: true });
     });
@@ -849,12 +970,12 @@
     actions.appendChild(btnReg);
     section.appendChild(actions);
 
-    // 4-Question Plain-English Grid
-    const qa = el("div", "qa-grid");
+    // Calm 2-column executive summary (replaces boxy 4-card slab)
+    const exec = el("div", "exec-summary");
 
-    // Q1: What happened?
-    const q1 = el("div", "qa-card");
-    q1.appendChild(el("h3", "qa-label", "1. What happened?"));
+    // Left: Root cause & first divergence narrative
+    const colLeft = el("div", "exec-col");
+    colLeft.appendChild(el("h3", "qa-label", "What happened"));
     let q1Text = "";
     if (frames.length === 0 && faultyV === "clean") {
       q1Text = "This trace contains zero events, so neither policy performed any state transition.";
@@ -883,20 +1004,35 @@
     } else {
       q1Text = "Faulty verdict: " + faultyV + ". Fixed verdict: " + fixedV + ".";
     }
-    q1.appendChild(el("p", "qa-body", q1Text));
-    qa.appendChild(q1);
+    colLeft.appendChild(el("p", "qa-body", q1Text));
 
-    // Q2: Which events are necessary?
-    const q2 = el("div", "qa-card");
-    q2.appendChild(el("h3", "qa-label", "2. Which events are necessary?"));
+    if (v.first_divergence) {
+      let diffText = "First divergence: event " + asStr(v.first_divergence.event_id) +
+        " (tick " + asStr(v.first_divergence.tick) + ") — " + asStr(v.first_divergence.summary) + ".";
+      if (v.first_violation) {
+        diffText += " First violation: event " + asStr(v.first_violation.event_id) +
+          " (" + asStr(fk ? fk.invariant : "violation") + ").";
+      }
+      const redViewDiv = ds && ds.views && ds.views.reduced && ds.views.reduced.verdict && ds.views.reduced.verdict.first_divergence;
+      if (state.viewKey === "original" && redViewDiv && asStr(redViewDiv.event_id) !== asStr(v.first_divergence.event_id)) {
+        diffText += " Note: noise diverged earlier at event " + asStr(v.first_divergence.event_id) +
+          "; the failing sequence diverges at event " + asStr(redViewDiv.event_id) + ".";
+      }
+      colLeft.appendChild(el("p", "exec-diff-line", diffText));
+    }
+    exec.appendChild(colLeft);
+
+    // Right: Minimal necessary events
+    const colRight = el("div", "exec-col");
+    colRight.appendChild(el("h3", "qa-label", "Necessary events"));
     if (red && Array.isArray(red.retained_event_ids) && red.retained_event_ids.length > 0) {
-      q2.appendChild(
+      colRight.appendChild(
         el(
           "p",
           "qa-body",
           red.one_minimal_verified
-            ? "All " + red.retained_event_ids.length + " retained source event IDs are individually necessary (1-minimal; global shortest is not claimed):"
-            : red.retained_event_ids.length + " events remain (not verified 1-minimal; outcome: " + asStr(red.outcome) + "):"
+            ? "All " + red.retained_event_ids.length + " retained event IDs are individually necessary (1-minimal; global shortest not claimed)."
+            : red.retained_event_ids.length + " events remain (not verified 1-minimal; outcome: " + asStr(red.outcome) + ")."
         )
       );
       const chipList = el("div", "event-chip-list");
@@ -911,51 +1047,31 @@
         });
         chipList.appendChild(chip);
       });
-      q2.appendChild(chipList);
+      colRight.appendChild(chipList);
     } else {
-      q2.appendChild(el("p", "qa-body", "No reduction record is attached to this view. Run replayfold reduce to isolate necessary events."));
+      colRight.appendChild(el("p", "qa-body", "No reduction record is attached. Run replayfold reduce to isolate necessary events."));
     }
-    qa.appendChild(q2);
+    exec.appendChild(colRight);
+    section.appendChild(exec);
 
-    // Q3: Where do faulty and fixed first differ?
-    const q3 = el("div", "qa-card");
-    q3.appendChild(el("h3", "qa-label", "3. Where do faulty & fixed first differ?"));
-    if (v.first_divergence) {
-      let text = "First state divergence: event " + asStr(v.first_divergence.event_id) +
-        " (tick " + asStr(v.first_divergence.tick) + ") — " + asStr(v.first_divergence.summary) + ".";
-      if (v.first_violation) {
-        text += " First invariant violation: event " + asStr(v.first_violation.event_id) +
-          " (" + asStr(fk ? fk.invariant : "violation") + ").";
-      }
-      // Disclose when original view diverged on a noise actor earlier than reduced view.
-      const redViewDiv = ds && ds.views && ds.views.reduced && ds.views.reduced.verdict && ds.views.reduced.verdict.first_divergence;
-      if (state.viewKey === "original" && redViewDiv && asStr(redViewDiv.event_id) !== asStr(v.first_divergence.event_id)) {
-        text += " Note: noise diverged earlier at event " + asStr(v.first_divergence.event_id) +
-          "; the failing sequence diverges at event " + asStr(redViewDiv.event_id) + ".";
-      }
-      q3.appendChild(el("p", "qa-body", text));
-    } else {
-      q3.appendChild(el("p", "qa-body", "No runtime state divergence occurred between faulty and fixed policies in this trace."));
-    }
-    qa.appendChild(q3);
-
-    // Q4: How do I turn this into a regression test?
-    const q4 = el("div", "qa-card");
-    q4.appendChild(el("h3", "qa-label", "4. Turn into a regression test"));
-    const cmdText = ds && ds.commands && ds.commands.export_test
-      ? "Run replayfold export-test to emit a standalone trace.jsonl, manifest.json, and failing-vs-fixed Python check."
-      : "Use replayfold export-test <reduced.jsonl> --out <dir> to generate an executable regression bundle.";
-    q4.appendChild(el("p", "qa-body", cmdText));
+    // Collapsible regression export snippet & provenance
     if (ds && ds.commands && ds.commands.export_test) {
-      const codeSnippet = el("div", "mono", ds.commands.export_test);
-      codeSnippet.style.marginTop = "6px";
-      codeSnippet.style.fontSize = "0.75rem";
-      codeSnippet.style.color = "var(--ink-secondary)";
-      q4.appendChild(codeSnippet);
+      const regDet = el("details", "details-block");
+      regDet.appendChild(el("summary", "", "Export as standalone regression test & full provenance"));
+      const regInner = el("div", "details-inner");
+      regInner.appendChild(
+        el(
+          "p",
+          "qa-body",
+          "Run replayfold export-test to emit a standalone trace.jsonl, manifest.json, and failing-vs-fixed Python check."
+        )
+      );
+      const codePre = el("pre", "cmd-pre", ds.commands.export_test);
+      codePre.style.marginTop = "8px";
+      regInner.appendChild(codePre);
+      regDet.appendChild(regInner);
+      section.appendChild(regDet);
     }
-    qa.appendChild(q4);
-
-    section.appendChild(qa);
 
     // Sampling / windowing disclosure
     const samp = m.sampling;
@@ -1138,6 +1254,7 @@
     labelRow.appendChild(scrubMeta);
     scrub.appendChild(labelRow);
 
+    const railWrap = el("div", "scrubber-rail-wrap");
     const slider = el("input", "scrubber-range");
     slider.id = "timeline-scrubber";
     slider.type = "range";
@@ -1150,7 +1267,8 @@
       seekToFrame(Number(slider.value), { syncBay: true });
     });
     refs.scrubber = slider;
-    scrub.appendChild(slider);
+    railWrap.appendChild(slider);
+    scrub.appendChild(railWrap);
 
     // Marker pin track
     const pinTrack = el("div", "pin-track");
@@ -1273,19 +1391,24 @@
     header.appendChild(rightControls);
     section.appendChild(header);
 
-    // Symbol key / legend (non-color cues)
+    // Symbol key / legend (flat hairline icons + non-color labels)
     const legend = el("div", "legend-bar");
     legend.setAttribute("aria-label", "State symbol key");
     [
-      ["✓ Clean / match", "badge badge-ok"],
-      ["≠ Diverged", "badge badge-div"],
-      ["✗ Violated / conflict", "badge badge-vio"],
-      ["⇄ Redeliver in flight", "badge badge-accent"],
-      ["↻ Retry", "badge badge-div"],
-      ["⚠ Invalid event", "badge badge-inv"],
-      ["⊘ Halted (no further state)", "badge badge-halt"],
-    ].forEach(function (pair) {
-      legend.appendChild(makeBadge(pair[0], pair[1]));
+      ["ok", "Clean / match", "legend-dot-ok"],
+      ["div", "Diverged", "legend-dot-div"],
+      ["vio", "Violated / conflict", "legend-dot-vio"],
+      ["swap", "Redeliver in flight", "legend-dot-info"],
+      ["retry", "Retry", "legend-dot-div"],
+      ["inv", "Invalid event", "legend-dot-inv"],
+      ["halt", "Halted", "legend-dot-halt"],
+    ].forEach(function (tuple) {
+      const item = el("span", "legend-item");
+      const iconWrap = el("span", tuple[2]);
+      iconWrap.appendChild(rfIcon(tuple[0], 13));
+      item.appendChild(iconWrap);
+      item.appendChild(document.createTextNode(tuple[1]));
+      legend.appendChild(item);
     });
     section.appendChild(legend);
 
@@ -1377,7 +1500,7 @@
       markerHeight: "7",
       orient: "auto-start-reverse",
     });
-    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: policyName === "Faulty" ? "#b45309" : "#0f766e" }));
+    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: policyName === "Faulty" ? "var(--svg-arrow-faulty)" : "var(--svg-arrow-fixed)" }));
     defs.appendChild(marker);
     svg.appendChild(defs);
 
@@ -1387,27 +1510,27 @@
       y: "10",
       width: "536",
       height: "92",
-      rx: "10",
-      fill: isDivergedKey ? "#fffbeb" : "#ffffff",
-      stroke: isDivergedKey ? "#c26a0a" : "#94a3b8",
-      "stroke-width": isDivergedKey ? "2.5" : "1.5",
-      "stroke-dasharray": isDivergedKey ? "6 3" : "none",
+      rx: "8",
+      fill: isDivergedKey ? "var(--svg-div-tint)" : "var(--svg-zone-fill)",
+      stroke: isDivergedKey ? "var(--svg-div-stroke)" : "var(--svg-zone-stroke)",
+      "stroke-width": isDivergedKey ? "1.4" : "1",
+      "stroke-dasharray": isDivergedKey ? "5 3" : "none",
     }));
     svg.appendChild(svgEl("text", {
       x: "26",
       y: "31",
-      fill: "#3f4b5e",
-      "font-size": "11",
+      fill: "var(--svg-text-secondary)",
+      "font-size": "10.5",
       "font-weight": "700",
-      "letter-spacing": "0.04em",
+      "letter-spacing": "0.05em",
     }, "DISPATCHER OWNERSHIP (CENTRAL AUTHORITY)"));
     if (isDivergedKey) {
       svg.appendChild(svgEl("text", {
         x: "534",
         y: "31",
         "text-anchor": "end",
-        fill: "#8a3a08",
-        "font-size": "11",
+        fill: "var(--svg-div-text)",
+        "font-size": "10.5",
         "font-weight": "700",
       }, "≠ DIVERGED"));
     }
@@ -1418,25 +1541,25 @@
       y: "42",
       width: "268",
       height: "48",
-      rx: "7",
-      fill: dispOwner ? (policyName === "Faulty" && hasConflict ? "#fef2f2" : "#eefcf9") : "#f1f5f9",
-      stroke: dispOwner ? (policyName === "Faulty" && hasConflict ? "#c53030" : "#0f766e") : "#64748b",
-      "stroke-width": "1.8",
+      rx: "6",
+      fill: dispOwner ? (policyName === "Faulty" && hasConflict ? "var(--svg-vio-fill)" : "var(--svg-ok-fill)") : "var(--svg-halt-fill)",
+      stroke: dispOwner ? (policyName === "Faulty" && hasConflict ? "var(--svg-vio-stroke)" : "var(--svg-ok-stroke)") : "var(--svg-halt-stroke)",
+      "stroke-width": "1.2",
     }));
     svg.appendChild(svgEl("text", {
       x: "40",
       y: "62",
-      fill: "#566376",
+      fill: "var(--svg-muted)",
       "font-size": "11",
       "font-weight": "600",
     }, "Bay " + asStr(focusBay, "?")));
     svg.appendChild(svgEl("text", {
+      class: "svg-mono",
       x: "40",
       y: "81",
-      fill: dispOwner ? "#131a26" : "#334155",
-      "font-size": "14",
+      fill: dispOwner ? "var(--svg-text)" : "var(--svg-halt-text)",
+      "font-size": "13.5",
       "font-weight": "700",
-      "font-family": "Consolas, monospace",
     }, dispOwner ? asStr(dispOwner.actor) + " · res " + asStr(dispOwner.reservation_id) : "FREE (unassigned)"));
 
     // Secondary bays count pill
@@ -1446,22 +1569,22 @@
       y: "42",
       width: "224",
       height: "48",
-      rx: "7",
-      fill: "#f5f7fa",
-      stroke: "#cfd7e2",
+      rx: "6",
+      fill: "var(--svg-node-subtle-fill)",
+      stroke: "var(--svg-node-subtle-stroke)",
       "stroke-width": "1",
     }));
     svg.appendChild(svgEl("text", {
       x: "324",
       y: "62",
-      fill: "#566376",
+      fill: "var(--svg-muted)",
       "font-size": "11",
       "font-weight": "600",
     }, "Snapshot scope"));
     svg.appendChild(svgEl("text", {
       x: "324",
       y: "80",
-      fill: "#131a26",
+      fill: "var(--svg-text)",
       "font-size": "12",
       "font-weight": "600",
     }, occupiedBays.length + " occupied bay" + (occupiedBays.length === 1 ? "" : "s") + " total"));
@@ -1472,25 +1595,25 @@
       y: "114",
       width: "536",
       height: "68",
-      rx: "10",
-      fill: inFlight ? "#eff6ff" : "#f8fafc",
-      stroke: inFlight ? "#1d4ed8" : "#cbd5e1",
-      "stroke-width": inFlight ? "2" : "1",
+      rx: "8",
+      fill: inFlight ? "var(--svg-accent-fill)" : "var(--svg-node-subtle-fill)",
+      stroke: inFlight ? "var(--svg-accent-stroke)" : "var(--svg-node-subtle-stroke)",
+      "stroke-width": inFlight ? "1.3" : "1",
       "stroke-dasharray": inFlight ? "none" : "4 4",
     }));
     if (inFlight) {
       svg.appendChild(svgEl("path", {
         d: "M 92 178 C 92 152, 128 134, 152 106",
         fill: "none",
-        stroke: policyName === "Faulty" ? "#b45309" : "#0f766e",
-        "stroke-width": "2.4",
+        stroke: policyName === "Faulty" ? "var(--svg-arrow-faulty)" : "var(--svg-arrow-fixed)",
+        "stroke-width": "2",
         "stroke-dasharray": "5 3",
         "marker-end": "url(#" + mkId + ")",
       }));
       svg.appendChild(svgEl("text", {
         x: "162",
         y: "135",
-        fill: "#1e40af",
+        fill: "var(--svg-accent-text)",
         "font-size": "11.5",
         "font-weight": "700",
       }, "⇄ REDELIVER in flight · release event " + asStr(inFlight.release_event_id) +
@@ -1511,17 +1634,17 @@
         outcomeLine = "Matched active reservation → CLEARED";
       }
       svg.appendChild(svgEl("text", {
+        class: "svg-mono",
         x: "162",
         y: "154",
-        fill: "#131a26",
-        "font-size": "12",
-        "font-family": "Consolas, monospace",
+        fill: "var(--svg-text)",
+        "font-size": "11.5",
         "font-weight": "700",
       }, (isStaleMismatch ? "Stale res: " : "Release res: ") + asStr(inFlight.reservation_id) + "   vs   Active bay res: " + asStr(inFlight.matched_active_res_id, "none")));
       svg.appendChild(svgEl("text", {
         x: "162",
         y: "172",
-        fill: outcomeStr === "redeliver_stale_cleared" ? "#8a3a08" : (policyName === "Fixed" ? "#0f5249" : "#334155"),
+        fill: outcomeStr === "redeliver_stale_cleared" ? "var(--svg-div-text)" : (policyName === "Fixed" ? "var(--svg-ok-text)" : "var(--svg-halt-text)"),
         "font-size": "11",
         "font-weight": "700",
       }, outcomeLine));
@@ -1530,7 +1653,7 @@
         x: "280",
         y: "152",
         "text-anchor": "middle",
-        fill: "#566376",
+        fill: "var(--svg-muted)",
         "font-size": "12",
       }, "No delayed release message in flight at this event"));
     }
@@ -1541,7 +1664,7 @@
       y1: "194",
       x2: "548",
       y2: "194",
-      stroke: "#7b889c",
+      stroke: "var(--svg-separator)",
       "stroke-width": "1",
       "stroke-dasharray": "3 3",
     }));
@@ -1550,28 +1673,28 @@
       y: "204",
       width: "536",
       height: "110",
-      rx: "10",
-      fill: hasConflict ? "#fef2f2" : (isClaimDiff ? "#fffbeb" : "#ffffff"),
-      stroke: hasConflict ? "#c53030" : (isClaimDiff ? "#c26a0a" : "#94a3b8"),
-      "stroke-width": hasConflict ? "2.5" : "1.5",
+      rx: "8",
+      fill: hasConflict ? "var(--svg-vio-tint)" : (isClaimDiff ? "var(--svg-div-tint)" : "var(--svg-zone-fill)"),
+      stroke: hasConflict ? "var(--svg-vio-stroke)" : (isClaimDiff ? "var(--svg-div-stroke)" : "var(--svg-zone-stroke)"),
+      "stroke-width": hasConflict ? "1.4" : "1",
     }));
     svg.appendChild(svgEl("text", {
       x: "26",
       y: "225",
-      fill: "#3f4b5e",
-      "font-size": "11",
+      fill: "var(--svg-text-secondary)",
+      "font-size": "10.5",
       "font-weight": "700",
-      "letter-spacing": "0.04em",
+      "letter-spacing": "0.05em",
     }, "ROVER LOCAL CLAIMS (INDEPENDENT MEMORY)"));
     if (hasConflict) {
       svg.appendChild(svgEl("text", {
         x: "534",
         y: "225",
         "text-anchor": "end",
-        fill: "#8f1d1d",
-        "font-size": "11",
+        fill: "var(--svg-vio-text)",
+        "font-size": "10.5",
         "font-weight": "700",
-      }, "✗ CONFLICT: " + claimsList.length + " CLAIMS ON " + asStr(focusBay)));
+      }, "CONFLICT: " + claimsList.length + " CLAIMS ON " + asStr(focusBay)));
     }
 
     // Build rover cards: show all claimants on focusBay, plus active actor if denied!
@@ -1590,8 +1713,8 @@
         x: "280",
         y: "272",
         "text-anchor": "middle",
-        fill: "#566376",
-        "font-size": "12.5",
+        fill: "var(--svg-muted)",
+        "font-size": "12",
       }, "No rover holds a local claim on bay " + asStr(focusBay, "?")));
     } else {
       const maxVisible = Math.min(cards.length, 3);
@@ -1601,42 +1724,43 @@
         const c = cards[i];
         const cx = 26 + i * (cardW + gap);
         const cy = 238;
-        const fill = c.kind === "conflict" ? "#fee2e2" : c.kind === "denied" ? "#f1f5f9" : "#eefcf9";
-        const stroke = c.kind === "conflict" ? "#b91c1c" : c.kind === "denied" ? "#64748b" : "#0f766e";
-        const badgeText = c.kind === "conflict" ? "✗ LOCAL CLAIM" : c.kind === "denied" ? "✓ DENIED" : "✓ LOCAL CLAIM";
-        const badgeColor = c.kind === "conflict" ? "#8f1d1d" : c.kind === "denied" ? "#334155" : "#0f5249";
+        const fill = c.kind === "conflict" ? "var(--svg-vio-card-fill)" : c.kind === "denied" ? "var(--svg-halt-fill)" : "var(--svg-ok-fill)";
+        const stroke = c.kind === "conflict" ? "var(--svg-vio-stroke)" : c.kind === "denied" ? "var(--svg-halt-stroke)" : "var(--svg-ok-stroke)";
+        const badgeText = c.kind === "conflict" ? "LOCAL CLAIM (CONFLICT)" : c.kind === "denied" ? "DENIED" : "LOCAL CLAIM";
+        const badgeColor = c.kind === "conflict" ? "var(--svg-vio-text)" : c.kind === "denied" ? "var(--svg-halt-text)" : "var(--svg-ok-text)";
 
         svg.appendChild(svgEl("rect", {
           x: String(cx),
           y: String(cy),
           width: String(cardW),
           height: "62",
-          rx: "8",
+          rx: "6",
           fill: fill,
           stroke: stroke,
-          "stroke-width": c.kind === "conflict" ? "2.2" : "1.6",
+          "stroke-width": c.kind === "conflict" ? "1.6" : "1.2",
         }));
         svg.appendChild(svgEl("text", {
           x: String(cx + 12),
           y: String(cy + 20),
           fill: badgeColor,
-          "font-size": "10.5",
+          "font-size": "10",
           "font-weight": "700",
+          "letter-spacing": "0.03em",
         }, badgeText));
         svg.appendChild(svgEl("text", {
+          class: "svg-mono",
           x: String(cx + 12),
           y: String(cy + 40),
-          fill: "#131a26",
-          "font-size": "14",
+          fill: "var(--svg-text)",
+          "font-size": "13.5",
           "font-weight": "700",
-          "font-family": "Consolas, monospace",
         }, "Rover " + c.actor));
         svg.appendChild(svgEl("text", {
+          class: "svg-mono",
           x: String(cx + 12),
           y: String(cy + 55),
-          fill: "#3f4b5e",
-          "font-size": "11.5",
-          "font-family": "Consolas, monospace",
+          fill: "var(--svg-text-secondary)",
+          "font-size": "11",
         }, c.kind === "denied" ? "req res " + c.res + " (rejected)" : "bay " + asStr(focusBay) + " · res " + c.res));
       }
       if (cards.length > 3) {
@@ -1644,7 +1768,7 @@
           x: "534",
           y: "310",
           "text-anchor": "end",
-          fill: "#566376",
+          fill: "var(--svg-muted)",
           "font-size": "10.5",
         }, "+" + (cards.length - 3) + " more claim(s) listed below"));
       }
@@ -1701,20 +1825,20 @@
     svg.appendChild(svgEl("text", {
       x: "16",
       y: "24",
-      fill: "#3f4b5e",
-      "font-size": "11",
+      fill: "var(--svg-text-secondary)",
+      "font-size": "10.5",
       "font-weight": "700",
-      "letter-spacing": "0.04em",
+      "letter-spacing": "0.05em",
     }, "ROVER " + displayActor + " · LOGICAL POSITION TRACK (NOT PHYSICAL DISTANCE)"));
     if (isDoubleMove) {
       svg.appendChild(svgEl("text", {
         x: "544",
         y: "24",
         "text-anchor": "end",
-        fill: "#8f1d1d",
-        "font-size": "11",
+        fill: "var(--svg-vio-text)",
+        "font-size": "10.5",
         "font-weight": "700",
-      }, "✗ DOUBLE MOVE VIOLATION"));
+      }, "DOUBLE MOVE VIOLATION"));
     }
 
     // Track cells (window centered cleanly around posNum if posNum > 4)
@@ -1726,36 +1850,37 @@
       const cellVal = startCell + i;
       const cx = 18 + i * (cellW + gap);
       const isCurrent = cellVal === posNum;
-      const fill = isCurrent ? (isDoubleMove ? "#fee2e2" : (posDiff ? "#fef3c7" : "#eefcf9")) : "#ffffff";
-      const stroke = isCurrent ? (isDoubleMove ? "#b91c1c" : (posDiff ? "#c26a0a" : "#0f766e")) : "#cbd5e1";
+      const fill = isCurrent ? (isDoubleMove ? "var(--svg-vio-card-fill)" : (posDiff ? "var(--svg-div-fill)" : "var(--svg-ok-fill)")) : "var(--svg-zone-fill)";
+      const stroke = isCurrent ? (isDoubleMove ? "var(--svg-vio-stroke)" : (posDiff ? "var(--svg-div-stroke)" : "var(--svg-ok-stroke)")) : "var(--svg-zone-stroke)";
 
       svg.appendChild(svgEl("rect", {
         x: String(cx),
         y: "38",
         width: String(cellW),
         height: "56",
-        rx: "8",
+        rx: "6",
         fill: fill,
         stroke: stroke,
-        "stroke-width": isCurrent ? "2.4" : "1.2",
+        "stroke-width": isCurrent ? "1.6" : "1",
       }));
       svg.appendChild(svgEl("text", {
         x: String(cx + cellW / 2),
         y: "58",
         "text-anchor": "middle",
-        fill: "#566376",
-        "font-size": "11",
+        fill: "var(--svg-muted)",
+        "font-size": "10.5",
         "font-weight": "600",
       }, "pos " + String(cellVal)));
       if (isCurrent) {
         svg.appendChild(svgEl("text", {
+          class: "svg-mono",
           x: String(cx + cellW / 2),
           y: "81",
           "text-anchor": "middle",
-          fill: isDoubleMove ? "#8f1d1d" : "#131a26",
-          "font-size": "13",
+          fill: isDoubleMove ? "var(--svg-vio-text)" : "var(--svg-text)",
+          "font-size": "12.5",
           "font-weight": "700",
-        }, isDoubleMove ? "✗ R" + displayActor : "● R" + displayActor));
+        }, isDoubleMove ? "✕ R" + displayActor : "● R" + displayActor));
       }
     }
 
@@ -1765,60 +1890,60 @@
       y: "120",
       width: "242",
       height: "122",
-      rx: "10",
-      fill: cmdDiff || posDiff ? (isDoubleMove ? "#fef2f2" : "#fffbeb") : "#ffffff",
-      stroke: isDoubleMove ? "#c53030" : (cmdDiff || posDiff ? "#c26a0a" : "#94a3b8"),
-      "stroke-width": cmdDiff || posDiff ? "2.2" : "1.5",
+      rx: "8",
+      fill: cmdDiff || posDiff ? (isDoubleMove ? "var(--svg-vio-tint)" : "var(--svg-div-tint)") : "var(--svg-zone-fill)",
+      stroke: isDoubleMove ? "var(--svg-vio-stroke)" : (cmdDiff || posDiff ? "var(--svg-div-stroke)" : "var(--svg-zone-stroke)"),
+      "stroke-width": cmdDiff || posDiff ? "1.4" : "1",
     }));
     svg.appendChild(svgEl("text", {
       x: "34",
       y: "144",
-      fill: "#3f4b5e",
-      "font-size": "11",
+      fill: "var(--svg-text-secondary)",
+      "font-size": "10.5",
       "font-weight": "700",
-      "letter-spacing": "0.04em",
+      "letter-spacing": "0.05em",
     }, "ACTIVE RUNTIME MEMORY"));
 
     svg.appendChild(svgEl("text", {
       x: "34",
       y: "174",
-      fill: "#566376",
+      fill: "var(--svg-muted)",
       "font-size": "12",
     }, "position:"));
     svg.appendChild(svgEl("text", {
+      class: "svg-mono",
       x: "120",
       y: "174",
-      fill: isDoubleMove ? "#8f1d1d" : "#131a26",
-      "font-size": "15",
+      fill: isDoubleMove ? "var(--svg-vio-text)" : "var(--svg-text)",
+      "font-size": "14",
       "font-weight": "700",
-      "font-family": "Consolas, monospace",
-    }, posStr + (isDoubleMove ? " (✗ +1)" : "")));
+    }, posStr + (isDoubleMove ? " (+1 dup)" : "")));
 
     svg.appendChild(svgEl("text", {
       x: "34",
       y: "204",
-      fill: "#566376",
+      fill: "var(--svg-muted)",
       "font-size": "12",
     }, "last_cmd_id:"));
     svg.appendChild(svgEl("text", {
+      class: "svg-mono",
       x: "120",
       y: "204",
-      fill: lastCmd === null && cmdDiff ? "#8a3a08" : "#131a26",
-      "font-size": "15",
+      fill: lastCmd === null && cmdDiff ? "var(--svg-div-text)" : "var(--svg-text)",
+      "font-size": "14",
       "font-weight": "700",
-      "font-family": "Consolas, monospace",
     }, lastCmd === null ? "null" : lastCmd));
 
     svg.appendChild(svgEl("text", {
       x: "34",
       y: "227",
-      fill: lastCmd === null && cmdDiff ? "#8a3a08" : (policyName === "Fixed" && isActiveRestart ? "#0f5249" : "#566376"),
-      "font-size": "11",
+      fill: lastCmd === null && cmdDiff ? "var(--svg-div-text)" : (policyName === "Fixed" && isActiveRestart ? "var(--svg-ok-text)" : "var(--svg-muted)"),
+      "font-size": "10.5",
       "font-weight": "700",
     }, lastCmd === null && cmdDiff
       ? (isActiveRestart ? "≠ DROPPED on restart!" : "≠ last_cmd_id is null (differs from fixed)")
       : (policyName === "Fixed" && isActiveRestart
-          ? "✓ RESTORED from checkpoint"
+          ? "RESTORED from checkpoint"
           : (isActorEvent ? "outcome: " + asStr(snap.outcome) : "unchanged (event for actor " + frameActor + ")"))));
 
     // Arrow between Runtime and Checkpoint on SAVE / RESTART
@@ -1833,7 +1958,7 @@
       markerHeight: "6",
       orient: "auto-start-reverse",
     });
-    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: isInterruptedSave ? "#6d28d9" : "#1d4ed8" }));
+    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: isInterruptedSave ? "var(--svg-inv-stroke)" : "var(--svg-accent-stroke)" }));
     defs.appendChild(marker);
     svg.appendChild(defs);
 
@@ -1843,8 +1968,8 @@
         y1: "180",
         x2: "296",
         y2: "180",
-        stroke: isInterruptedSave ? "#6d28d9" : "#1d4ed8",
-        "stroke-width": "2.2",
+        stroke: isInterruptedSave ? "var(--svg-inv-stroke)" : "var(--svg-accent-stroke)",
+        "stroke-width": "1.8",
         "stroke-dasharray": isInterruptedSave ? "4 3" : "none",
         "marker-end": "url(#" + mkId + ")",
       }));
@@ -1852,25 +1977,25 @@
         x: "280",
         y: "170",
         "text-anchor": "middle",
-        fill: isInterruptedSave ? "#4c1d95" : "#1e40af",
-        "font-size": "10",
+        fill: isInterruptedSave ? "var(--svg-inv-text)" : "var(--svg-accent-text)",
+        "font-size": "9.5",
         "font-weight": "700",
-      }, isInterruptedSave ? "⚠ FAIL" : "SAVE"));
+      }, isInterruptedSave ? "FAIL" : "SAVE"));
     } else if (isActiveRestart) {
       svg.appendChild(svgEl("line", {
         x1: "296",
         y1: "180",
         x2: "262",
         y2: "180",
-        stroke: "#1d4ed8",
-        "stroke-width": "2.2",
+        stroke: "var(--svg-accent-stroke)",
+        "stroke-width": "1.8",
         "marker-end": "url(#" + mkId + ")",
       }));
       svg.appendChild(svgEl("text", {
         x: "280",
         y: "170",
         "text-anchor": "middle",
-        fill: "#1e40af",
+        fill: "var(--svg-accent-text)",
         "font-size": "9.5",
         "font-weight": "700",
       }, "LOAD"));
@@ -1882,54 +2007,54 @@
       y: "120",
       width: "242",
       height: "122",
-      rx: "10",
-      fill: ckpt ? "#eefcf9" : "#f1f5f9",
-      stroke: ckpt ? "#0f766e" : "#94a3b8",
-      "stroke-width": "1.5",
+      rx: "8",
+      fill: ckpt ? "var(--svg-ok-fill)" : "var(--svg-halt-fill)",
+      stroke: ckpt ? "var(--svg-ok-stroke)" : "var(--svg-halt-stroke)",
+      "stroke-width": "1.2",
       "stroke-dasharray": ckpt ? "none" : "5 3",
     }));
     svg.appendChild(svgEl("text", {
       x: "316",
       y: "144",
-      fill: "#3f4b5e",
-      "font-size": "11",
+      fill: "var(--svg-text-secondary)",
+      "font-size": "10.5",
       "font-weight": "700",
-      "letter-spacing": "0.04em",
+      "letter-spacing": "0.05em",
     }, "CHECKPOINT SNAPSHOT"));
 
     if (ckpt) {
-      svg.appendChild(svgEl("text", { x: "316", y: "174", fill: "#566376", "font-size": "12" }, "position:"));
+      svg.appendChild(svgEl("text", { x: "316", y: "174", fill: "var(--svg-muted)", "font-size": "12" }, "position:"));
       svg.appendChild(svgEl("text", {
+        class: "svg-mono",
         x: "404",
         y: "174",
-        fill: "#131a26",
-        "font-size": "15",
+        fill: "var(--svg-text)",
+        "font-size": "14",
         "font-weight": "700",
-        "font-family": "Consolas, monospace",
       }, asStr(ckpt.position)));
-      svg.appendChild(svgEl("text", { x: "316", y: "204", fill: "#566376", "font-size": "12" }, "last_cmd_id:"));
+      svg.appendChild(svgEl("text", { x: "316", y: "204", fill: "var(--svg-muted)", "font-size": "12" }, "last_cmd_id:"));
       svg.appendChild(svgEl("text", {
+        class: "svg-mono",
         x: "404",
         y: "204",
-        fill: "#0f5249",
-        "font-size": "15",
+        fill: "var(--svg-ok-text)",
+        "font-size": "14",
         "font-weight": "700",
-        "font-family": "Consolas, monospace",
       }, asStr(ckpt.last_cmd_id, "null")));
       svg.appendChild(svgEl("text", {
         x: "316",
         y: "227",
-        fill: "#0f5249",
-        "font-size": "11",
+        fill: isInterruptedSave ? "var(--svg-inv-text)" : "var(--svg-ok-text)",
+        "font-size": "10.5",
         "font-weight": "600",
-      }, isInterruptedSave ? "⚠ interrupted_write kept prior ckpt" : "✓ Reusable checkpoint saved"));
+      }, isInterruptedSave ? "interrupted_write kept prior ckpt" : "Reusable checkpoint saved"));
     } else {
       svg.appendChild(svgEl("text", {
         x: "421",
         y: "184",
         "text-anchor": "middle",
-        fill: "#566376",
-        "font-size": "12.5",
+        fill: "var(--svg-muted)",
+        "font-size": "12",
         "font-weight": "600",
       }, "null (no checkpoint saved)"));
     }
@@ -2213,7 +2338,7 @@
         x: String(width / 2),
         y: String(height / 2),
         "text-anchor": "middle",
-        fill: "#566376",
+        fill: "var(--svg-muted)",
         "font-size": "13",
       }, "No trial entries recorded."));
       return svg;
@@ -2249,15 +2374,15 @@
       }
       seenTick[tv] = true;
       const y = yFor(tv);
-      svg.appendChild(svgEl("line", { x1: String(padL), y1: String(y), x2: String(width - padR), y2: String(y), stroke: "#e2e8f0", "stroke-width": "1" }));
-      svg.appendChild(svgEl("text", { x: String(padL - 8), y: String(y + 4), "text-anchor": "end", fill: "#566376", "font-size": "11", "font-family": "Consolas, monospace" }, String(tv)));
+      svg.appendChild(svgEl("line", { x1: String(padL), y1: String(y), x2: String(width - padR), y2: String(y), stroke: "var(--svg-grid)", "stroke-width": "1" }));
+      svg.appendChild(svgEl("text", { class: "svg-mono", x: String(padL - 8), y: String(y + 4), "text-anchor": "end", fill: "var(--svg-muted)", "font-size": "10.5" }, String(tv)));
     });
 
     // Axes
-    svg.appendChild(svgEl("line", { x1: String(padL), y1: String(padT), x2: String(padL), y2: String(padT + plotH), stroke: "#64748b", "stroke-width": "1.2" }));
-    svg.appendChild(svgEl("line", { x1: String(padL), y1: String(padT + plotH), x2: String(width - padR), y2: String(padT + plotH), stroke: "#64748b", "stroke-width": "1.2" }));
-    svg.appendChild(svgEl("text", { x: String(padL + plotW / 2), y: String(height - 8), "text-anchor": "middle", fill: "#3f4b5e", "font-size": "11", "font-weight": "600" }, "Trial index (0 → " + (trials.length - 1) + ")"));
-    svg.appendChild(svgEl("text", { x: "14", y: String(padT + plotH / 2), "text-anchor": "middle", fill: "#3f4b5e", "font-size": "11", "font-weight": "600", transform: "rotate(-90 14 " + (padT + plotH / 2) + ")" }, "Event count"));
+    svg.appendChild(svgEl("line", { x1: String(padL), y1: String(padT), x2: String(padL), y2: String(padT + plotH), stroke: "var(--svg-axis)", "stroke-width": "1" }));
+    svg.appendChild(svgEl("line", { x1: String(padL), y1: String(padT + plotH), x2: String(width - padR), y2: String(padT + plotH), stroke: "var(--svg-axis)", "stroke-width": "1" }));
+    svg.appendChild(svgEl("text", { x: String(padL + plotW / 2), y: String(height - 8), "text-anchor": "middle", fill: "var(--svg-text-secondary)", "font-size": "10.5", "font-weight": "600" }, "Trial index (0 → " + (trials.length - 1) + ")"));
+    svg.appendChild(svgEl("text", { x: "14", y: String(padT + plotH / 2), "text-anchor": "middle", fill: "var(--svg-text-secondary)", "font-size": "10.5", "font-weight": "600", transform: "rotate(-90 14 " + (padT + plotH / 2) + ")" }, "Event count"));
 
     // Separator for final_verify phase
     let finalVerifyStart = -1;
@@ -2269,8 +2394,8 @@
     }
     if (finalVerifyStart > 0) {
       const vx = xFor(finalVerifyStart) - 2;
-      svg.appendChild(svgEl("line", { x1: String(vx), y1: String(padT), x2: String(vx), y2: String(padT + plotH), stroke: "#6d28d9", "stroke-width": "1.2", "stroke-dasharray": "4 3" }));
-      svg.appendChild(svgEl("text", { x: String(vx - 6), y: String(padT + 10), "text-anchor": "end", fill: "#4c1d95", "font-size": "9.5", "font-weight": "700" }, "1-min verify →"));
+      svg.appendChild(svgEl("line", { x1: String(vx), y1: String(padT), x2: String(vx), y2: String(padT + plotH), stroke: "var(--svg-inv-stroke)", "stroke-width": "1", "stroke-dasharray": "4 3" }));
+      svg.appendChild(svgEl("text", { x: String(vx - 6), y: String(padT + 10), "text-anchor": "end", fill: "var(--svg-inv-text)", "font-size": "9.5", "font-weight": "700" }, "1-min verify →"));
     }
 
     // Accepted step line
@@ -2287,7 +2412,7 @@
       }
     }
     dPath += " L " + xFor(trials.length - 1).toFixed(1) + " " + yFor(curBest).toFixed(1);
-    svg.appendChild(svgEl("path", { d: dPath, fill: "none", stroke: "#0f766e", "stroke-width": "2.2" }));
+    svg.appendChild(svgEl("path", { d: dPath, fill: "none", stroke: "var(--svg-chart-curve)", "stroke-width": "2" }));
 
     // Trial points encoded by shape + color
     function showTrial(t) {
@@ -2305,15 +2430,15 @@
       const cy = yFor(Number(t.candidate_size) || 0);
       let marker;
       if (t.accepted) {
-        marker = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: "4.2", fill: "#0f766e", stroke: "#ffffff", "stroke-width": "1" });
+        marker = svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: "4", fill: "var(--svg-chart-curve)", stroke: "var(--svg-chart-point-stroke)", "stroke-width": "1" });
       } else if (t.status === "invalid_history") {
         const pts = cx.toFixed(1) + "," + (cy - 3.6).toFixed(1) + " " + (cx - 3.4).toFixed(1) + "," + (cy + 3).toFixed(1) + " " + (cx + 3.4).toFixed(1) + "," + (cy + 3).toFixed(1);
-        marker = svgEl("polygon", { points: pts, fill: "#6d28d9", opacity: "0.78" });
+        marker = svgEl("polygon", { points: pts, fill: "var(--svg-inv-stroke)", opacity: "0.85" });
       } else if (t.status === "different_failure") {
         const pts = cx.toFixed(1) + "," + (cy - 3.8).toFixed(1) + " " + (cx + 3.8).toFixed(1) + "," + cy.toFixed(1) + " " + cx.toFixed(1) + "," + (cy + 3.8).toFixed(1) + " " + (cx - 3.8).toFixed(1) + "," + cy.toFixed(1);
-        marker = svgEl("polygon", { points: pts, fill: "#b45309", opacity: "0.9" });
+        marker = svgEl("polygon", { points: pts, fill: "var(--svg-div-accent)", opacity: "0.92" });
       } else {
-        marker = svgEl("rect", { x: (cx - 2.6).toFixed(1), y: (cy - 2.6).toFixed(1), width: "5.2", height: "5.2", fill: "#ffffff", stroke: "#475569", "stroke-width": "1.1" });
+        marker = svgEl("rect", { x: (cx - 2.6).toFixed(1), y: (cy - 2.6).toFixed(1), width: "5.2", height: "5.2", fill: "var(--svg-chart-reject-fill)", stroke: "var(--svg-chart-reject-stroke)", "stroke-width": "1.1" });
       }
       marker.style.cursor = "pointer";
       marker.setAttribute("tabindex", i === 0 || t.accepted || i === trials.length - 1 ? "0" : "-1");
@@ -2504,7 +2629,7 @@
       if (t.status === "invalid_history") {
         tr.className = "row-inv";
       } else if (t.accepted) {
-        tr.style.background = "var(--ok-bg)";
+        tr.className = "row-ok";
       }
       tr.appendChild(el("td", "mono num", asStr(t.trial_index)));
       tr.appendChild(el("td", "mono", asStr(t.phase)));
@@ -3066,6 +3191,8 @@
 
     if (refs.scrubber) {
       refs.scrubber.value = String(state.frameIdx);
+      const pct = frames.length > 1 ? ((state.frameIdx / (frames.length - 1)) * 100).toFixed(2) + "%" : "0%";
+      refs.scrubber.style.setProperty("--scrub-pct", pct);
       if (frames.length > 0) {
         const fr = frames[state.frameIdx];
         const isWin = report.metadata && report.metadata.sampling && report.metadata.sampling.windowed;
@@ -3214,6 +3341,7 @@
   }
 
   function init() {
+    initTheme();
     loadEmbeddedData();
     renderNav();
     renderWorkbench();

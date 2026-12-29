@@ -669,3 +669,190 @@ export function validateCounterfactualPatchForm(form) {
   }
   return { ok: true, patch };
 }
+
+const RFSPEC_KW = new Set([
+  "spec",
+  "invariant",
+  "contract",
+  "on",
+  "pre",
+  "post",
+  "per_actor",
+  "require_all",
+  "strict",
+  "same_step",
+  "scope",
+  "and",
+  "or",
+  "not",
+  "true",
+  "false",
+  "has",
+  "enqueue",
+  "dequeue",
+  "write",
+  "read",
+  "key",
+  "value",
+  "version",
+  "when",
+]);
+const RFSPEC_TEMPORAL = new Set([
+  "always",
+  "eventually_within",
+  "precedes",
+  "since",
+  "monotonic",
+  "conservation",
+  "fifo",
+  "linearizable",
+]);
+
+export function tokenizeRfspecLine(line) {
+  const s = String(line ?? "");
+  const out = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "#" || (ch === "/" && s[i + 1] === "/")) {
+      out.push({ cls: "syn-com", text: s.slice(i) });
+      break;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < s.length) {
+        if (s[j] === "\\" && j + 1 < s.length) {
+          j += 2;
+          continue;
+        }
+        if (s[j] === '"') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out.push({ cls: "syn-str", text: s.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (ch >= "0" && ch <= "9") {
+      let j = i + 1;
+      while (j < s.length && s[j] >= "0" && s[j] <= "9") j += 1;
+      out.push({ cls: "syn-num", text: s.slice(i, j) });
+      i = j;
+      continue;
+    }
+    const two = s.slice(i, i + 2);
+    if (["==", "!=", "<=", ">=", "->", "=>", "&&", "||"].includes(two)) {
+      out.push({ cls: "syn-op", text: two });
+      i += 2;
+      continue;
+    }
+    if ("<>!+-:".includes(ch)) {
+      out.push({ cls: "syn-op", text: ch });
+      i += 1;
+      continue;
+    }
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+      let j = i + 1;
+      while (
+        j < s.length &&
+        ((s[j] >= "a" && s[j] <= "z") ||
+          (s[j] >= "A" && s[j] <= "Z") ||
+          (s[j] >= "0" && s[j] <= "9") ||
+          s[j] === "_")
+      ) {
+        j += 1;
+      }
+      const word = s.slice(i, j);
+      if (RFSPEC_TEMPORAL.has(word)) out.push({ cls: "syn-kw-temporal", text: word });
+      else if (RFSPEC_KW.has(word)) out.push({ cls: "syn-kw", text: word });
+      else out.push({ cls: "", text: word });
+      i = j;
+      continue;
+    }
+    out.push({ cls: "", text: ch });
+    i += 1;
+  }
+  return out;
+}
+
+export function deriveCiGateVerdict(report) {
+  if (!report || typeof report !== "object") {
+    return {
+      verdict: "NONE",
+      label: "NO GATE",
+      glyph: "○",
+      tone: "tone-muted",
+      p50Delta: null,
+      p99Delta: null,
+    };
+  }
+  const v = String(report.verdict || "").toUpperCase();
+  const baseLat = report.baseline_latency || {};
+  const candLat = report.candidate_latency || {};
+  const calcDelta = (bVal, cVal) => {
+    if (!baseLat.available || !candLat.available) return null;
+    const b = Number(bVal || 0);
+    const c = Number(cVal || 0);
+    const diff = c - b;
+    const pct = b > 0 ? Math.round((diff * 1000) / b) / 10 : 0;
+    const dir = diff > 0 ? "up" : diff < 0 ? "down" : "flat";
+    const arrow = diff > 0 ? "▲" : diff < 0 ? "▼" : "=";
+    return { base: b, cand: c, diff, pct, dir, arrow };
+  };
+  const p50Delta = calcDelta(baseLat.p50_us, candLat.p50_us);
+  const p99Delta = calcDelta(baseLat.p99_us, candLat.p99_us);
+  if (v === "PASS") {
+    return { verdict: "PASS", label: "PASS", glyph: "✓", tone: "tone-ok", p50Delta, p99Delta };
+  }
+  if (v === "INCONCLUSIVE_DUE_TO_GAP") {
+    return {
+      verdict: "INCONCLUSIVE_DUE_TO_GAP",
+      label: "GAP BLOCKED",
+      glyph: "▲",
+      tone: "tone-warn",
+      p50Delta,
+      p99Delta,
+    };
+  }
+  return { verdict: v || "FAIL", label: "FAIL", glyph: "✕", tone: "tone-danger", p50Delta, p99Delta };
+}
+
+export function formatCiGateMarkdown(report) {
+  if (!report || typeof report !== "object") return "";
+  if (typeof report.markdown === "string" && report.markdown.trim()) {
+    return report.markdown;
+  }
+  const v = String(report.verdict || "UNKNOWN");
+  return [
+    `### ReplayFold CI Regression Gate: **${v}**`,
+    "",
+    `- Baseline: \`${report.baseline_label || "baseline"}\` (${report.baseline_events ?? 0} events)`,
+    `- Candidate: \`${report.candidate_label || "candidate"}\` (${report.candidate_events ?? 0} events)`,
+    `- Monitor: \`${report.monitor_status || "unknown"}\``,
+    `- Diff Segments: ${report.diff_segments ?? 0}`,
+  ].join("\n");
+}
+
+export function matchPaletteQuery(query, items) {
+  const q = String(query ?? "").trim().toLowerCase();
+  const safe = Array.isArray(items) ? items : [];
+  if (!q) {
+    return safe.map((it) => ({ item: it, ranges: [] }));
+  }
+  const out = [];
+  for (const it of safe) {
+    const label = String(it?.label ?? "");
+    const detail = String(it?.detail ?? "");
+    const lowL = label.toLowerCase();
+    const idx = lowL.indexOf(q);
+    if (idx >= 0) {
+      out.push({ item: it, score: idx === 0 ? 100 : 60, ranges: [[idx, idx + q.length]] });
+    } else if (detail.toLowerCase().includes(q)) {
+      out.push({ item: it, score: 25, ranges: [] });
+    }
+  }
+  out.sort((a, b) => b.score - a.score);
+  return out;
+}
