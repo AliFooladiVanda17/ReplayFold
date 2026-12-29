@@ -88,31 +88,34 @@
       <div class="help-grid">
         <div>
           <h3>Visual Legend</h3>
-          <ul class="legend-list">
-            <li><span class="swatch swatch-fold" aria-hidden="true"></span><span><strong>Folded Block Pill</strong> — compressed RFTF leaf block with event count and digest prefix.</span></li>
-            <li><span class="swatch swatch-fault" aria-hidden="true"></span><span><strong>VIOLATED</strong> — concrete invariant counterexample witnessed.</span></li>
-            <li><span class="swatch swatch-gap" aria-hidden="true"></span><span><strong>INCONCLUSIVE_DUE_TO_GAP</strong> — hatched dropped-event discontinuity or truncation.</span></li>
-            <li><span class="swatch swatch-conflict" aria-hidden="true"></span><span><strong>CONFLICT</strong> — trace, spec, or .rfbundle binding mismatch.</span></li>
-            <li><span class="swatch swatch-event" aria-hidden="true"></span><span><strong>Event &amp; Edge</strong> — discrete actor event and happens-before arrow.</span></li>
-            <li><span class="swatch swatch-cone" aria-hidden="true"></span><span><strong>Backward Causal Cone</strong> — transitive predecessors contributing to first violation.</span></li>
-          </ul>
+          <table class="help-table">
+            <tbody>
+              <tr><td><span class="swatch swatch-fold" aria-hidden="true"></span></td><td><strong>Folded Block Pill</strong> — compressed RFTF leaf block with count &amp; hash prefix.</td></tr>
+              <tr><td><span class="swatch swatch-fault" aria-hidden="true"></span></td><td><strong>VIOLATED</strong> — concrete invariant counterexample witnessed.</td></tr>
+              <tr><td><span class="swatch swatch-gap" aria-hidden="true"></span></td><td><strong>INCONCLUSIVE_DUE_TO_GAP</strong> — hatched discontinuity or truncation.</td></tr>
+              <tr><td><span class="swatch swatch-conflict" aria-hidden="true"></span></td><td><strong>CONFLICT</strong> — trace, spec, or .rfbundle binding mismatch.</td></tr>
+              <tr><td><span class="swatch swatch-event" aria-hidden="true"></span></td><td><strong>Event &amp; Edge</strong> — discrete actor event and happens-before arrow.</td></tr>
+              <tr><td><span class="swatch swatch-cone" aria-hidden="true"></span></td><td><strong>Backward Causal Cone</strong> — transitive predecessors of first violation.</td></tr>
+            </tbody>
+          </table>
         </div>
         <div>
           <h3>Keyboard Shortcuts</h3>
-          <ul class="shortcut-list mono">
-            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>F1</kbd> Command Palette</li>
-            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>4</kbd> Switch Dock Layout Presets</li>
-            <li><kbd>Alt</kbd>+<kbd>Arrows</kbd> Resize active splitter</li>
-            <li><kbd>Alt</kbd>+<kbd>M</kbd> Maximize / restore active panel</li>
-            <li><kbd>Alt</kbd>+<kbd>X</kbd> Close active tab (<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopen)</li>
-            <li><kbd>Ctrl</kbd>+<kbd>`</kbd> Focus / open Terminal panel</li>
-            <li><kbd>←</kbd>/<kbd>→</kbd> or <kbd>A</kbd>/<kbd>D</kbd> Pan Timeline · <kbd>+</kbd>/<kbd>-</kbd> Zoom</li>
-            <li><kbd>[</kbd>/<kbd>]</kbd> Step Back/Fwd · <kbd>Space</kbd> Play/Pause</li>
-            <li><kbd>v</kbd> Jump to Violation · <kbd>g</kbd> Jump to Trigger · <kbd>c</kbd> LOD</li>
-            <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> Open What-If Counterfactual Lens</li>
-            <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> Run Merkle Diff · <kbd>n</kbd>/<kbd>p</kbd> Next/Prev</li>
-            <li><kbd>t</kbd> Toggle Theme · <kbd>?</kbd> Shortcuts &amp; Legend</li>
-          </ul>
+          <table class="help-table mono">
+            <tbody>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td><td>Command Palette (<kbd>F1</kbd>)</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>4</kbd></td><td>Dock Layout Presets</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>/<kbd>S</kbd>/<kbd>G</kbd></td><td>Chaos · .rfspec · CI Gate</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>/<kbd>D</kbd></td><td>What-If Lens · Merkle Diff</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>Arrows</kbd> / <kbd>Alt</kbd>+<kbd>M</kbd></td><td>Resize Splitter · Maximize</td></tr>
+              <tr><td><kbd>Alt</kbd>+<kbd>X</kbd> / <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>Close Tab · Reopen Tab</td></tr>
+              <tr><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td><td>Focus Integrated Terminal</td></tr>
+              <tr><td><kbd>←</kbd>/<kbd>→</kbd> · <kbd>+</kbd>/<kbd>-</kbd></td><td>Pan Timeline · Zoom</td></tr>
+              <tr><td><kbd>[</kbd>/<kbd>]</kbd> · <kbd>Space</kbd></td><td>Step Back/Fwd · Play/Pause</td></tr>
+              <tr><td><kbd>v</kbd> / <kbd>g</kbd> / <kbd>c</kbd></td><td>Violation · Trigger · Collapse LOD</td></tr>
+              <tr><td><kbd>t</kbd> / <kbd>?</kbd></td><td>Toggle Theme · Shortcuts Modal</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

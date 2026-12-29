@@ -39,10 +39,49 @@ dialog[open] {
   animation: rf-palette-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.dock-splitter {
+  position: relative;
+}
+
+.dock-splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--border-focus);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 120ms ease-out,
+    transform 120ms cubic-bezier(0.2, 0, 0, 1);
+  pointer-events: none;
+}
+
+.dock-splitter:hover::before,
+.dock-splitter:focus-visible::before,
+.dock-splitter.dragging::before {
+  opacity: 0.72;
+  transform: scale(1);
+}
+
 .dock-splitter::after {
   transition:
     background-color 120ms ease-out,
     opacity 120ms ease-out;
+}
+
+.dock-tab-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-toast);
+  padding: 4px 10px;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
 }
 
 .dock-drop-preview {
@@ -96,12 +135,23 @@ dialog[open] {
 }
 
 .fr-wrap-banner {
-  animation: rf-hud-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform, opacity;
+  animation: rf-hud-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.delta-row.flash {
-  animation: rf-delta-flash 180ms cubic-bezier(0.2, 0, 0, 1);
+@keyframes rf-ci-bar-in {
+  from {
+    transform: scaleX(0);
+    opacity: 0.6;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.ci-bar-fill {
+  transform-origin: left center;
+  animation: rf-ci-bar-in 260ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

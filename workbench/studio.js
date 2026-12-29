@@ -27,10 +27,14 @@ import {
   computeEventLayout,
   computeStateDeltaClient,
   computeTopologyLayout,
+  deriveCiGateVerdict,
   deriveSummaryVerdict,
+  formatCiGateMarkdown,
   laneColorForActor,
+  matchPaletteQuery,
   shortDigest,
   tokenizeFormalLine,
+  tokenizeRfspecLine,
   triggerReasonPresentation,
   validateCounterfactualPatchForm,
   validatePluginPanelPayload,
@@ -45,6 +49,9 @@ const BASE_PANEL_META = Object.freeze({
   counterfactual: { title: "What-If", icon: "counterfactual-fork" },
   cause: { title: "Causal Cone", icon: "causal-cone" },
   bundle: { title: "Bundle", icon: "bundle" },
+  rfspec: { title: ".rfspec", icon: "rfspec" },
+  chaos: { title: "Chaos", icon: "chaos-explore" },
+  gate: { title: "CI Gate", icon: "ci-gate" },
   inspector: { title: "Inspect", icon: "info" },
   protocol: { title: "Protocol", icon: "protocol" },
   problems: { title: "Problems", icon: "gap-warning" },
@@ -123,6 +130,29 @@ const SAMPLES = Object.freeze([
     spec: "",
     bundle: "",
     diffBase: "",
+  },
+  {
+    key: "chaos_explore",
+    label: "Chaos Explorer (PCT)",
+    desc: "40 seeded schedules, convergence curve & minimized .rfbundle",
+    preset: "formal",
+    trace: "chaos_minimized.rftb",
+    spec: "bounded_queue.rfspec",
+    bundle: "chaos_win.rfbundle",
+    diffBase: "",
+    chaosReport: "explore_report.json",
+    focusPanel: "chaos",
+  },
+  {
+    key: "ci_gate_fail",
+    label: "CI Regression Gate",
+    desc: "Fail-closed baseline vs candidate scorecard + PR Markdown",
+    preset: "formal",
+    trace: "bounded_queue_fail_lat.rftf",
+    spec: "bounded_queue.rfspec",
+    bundle: "",
+    diffBase: "bounded_queue_pass_lat.rftf",
+    focusPanel: "gate",
   },
 ]);
 
@@ -205,6 +235,13 @@ const state = {
   paletteItems: [],
   paletteIdx: 0,
   prevFocus: null,
+  chaosData: null,
+  chaosAnimStart: 0,
+  rfspecData: null,
+  gateData: null,
+  gateError: "",
+  gateLoading: false,
+  webgl2Ready: false,
 };
 
 const camera = new SpringCamera({ panX: 0, zoom: 1, reducedMotion: state.reducedMotion });
@@ -212,6 +249,9 @@ let timelineCanvas = null;
 let densityCanvas = null;
 let diffCanvas = null;
 let topologyCanvas = null;
+let chaosCanvas = null;
+let dragGhostEl = null;
+const canvasSizeCache = new WeakMap();
 let panelBodies = new Map();
 let dirtyFlags = 0;
 const DIRTY_STATIC = 1;
@@ -336,7 +376,7 @@ function setReducedMotion(flag) {
 function saveLayout() {
   try {
     localStorage.setItem(
-      "rf.wb.layout.v2",
+      "rf.wb.layout.v3",
       JSON.stringify({ presetKey: state.presetKey, tree: state.layoutTree })
     );
   } catch {
@@ -506,6 +546,9 @@ function updateActivityBar() {
     ["timeline", "Folded DAG & Timeline", "timeline"],
     ["diff", "Merkle Trace Diff", "diff"],
     ["cause", "First-Violation & Cone", "causal-cone"],
+    ["chaos", "Chaos Explorer (PCT)", "chaos-explore"],
+    ["rfspec", "Declarative .rfspec Studio", "rfspec"],
+    ["gate", "CI Regression Gate", "ci-gate"],
     ["bundle", "Proof Bundle (.rfbundle)", "bundle"],
     ["protocol", "Protocol Decoder", "protocol"],
     ["git", "Git Source Control", "git-branch"],
@@ -836,10 +879,80 @@ async function loadGitDiff(commitOrEmpty) {
   renderPanelIfMounted("git");
 }
 
+async function loadChaosReport(reportPath = "explore_report.json") {
+  try {
+    const r = await apiGet(`/api/chaos?report=${encodeURIComponent(reportPath)}`);
+    if (r.ok && r.data) {
+      state.chaosData = r.data;
+      state.chaosAnimStart = performance.now();
+      renderPanelIfMounted("chaos");
+      requestPaint(DIRTY_STATIC);
+    }
+  } catch {
+    // Keep empty state gracefully if report absent.
+  }
+}
+
+async function loadRfspecFile(specPath) {
+  const sp = specPath || state.specPath || "bounded_queue.rfspec";
+  try {
+    const r = await apiGet(`/api/spec?spec=${encodeURIComponent(sp)}`);
+    if (r.ok && r.data) {
+      state.rfspecData = r.data;
+      renderPanelIfMounted("rfspec");
+    }
+  } catch {
+    // Leave prior data untouched.
+  }
+}
+
+async function runCiGateQuery() {
+  const base = state.diffBasePath || "bounded_queue_pass.rftf";
+  const cand = state.tracePath || "bounded_queue_fail.rftf";
+  const sp = state.specPath || "bounded_queue.rfspec";
+  state.gateLoading = true;
+  state.gateError = "";
+  renderPanelIfMounted("gate");
+  try {
+    const qs = new URLSearchParams({
+      baseline: base,
+      candidate: cand,
+      spec: sp,
+      max_diff_segments: "0",
+    });
+    const r = await apiGet(`/api/gate?${qs.toString()}`);
+    if (r.data && typeof r.data.verdict === "string") {
+      state.gateData = r.data;
+    } else {
+      state.gateError = r.data?.diagnostic?.message || r.data?.message || `HTTP ${r.status}`;
+    }
+  } catch (err) {
+    state.gateError = String(err);
+  } finally {
+    state.gateLoading = false;
+    renderPanelIfMounted("gate");
+  }
+}
+
 async function loadSample(sample) {
   state.activeSampleKey = sample.key;
+  if (!sample.chaosReport) state.chaosData = null;
+  if (!sample.spec || !sample.spec.toLowerCase().endsWith(".rfspec")) state.rfspecData = null;
+  if (sample.focusPanel !== "gate") {
+    state.gateData = null;
+    state.gateError = "";
+  }
   applyPreset(sample.preset);
   await loadSelection(sample.trace, sample.spec, sample.bundle, sample.diffBase);
+  if (sample.chaosReport) {
+    await loadChaosReport(sample.chaosReport);
+  }
+  if (sample.spec && sample.spec.toLowerCase().endsWith(".rfspec")) {
+    await loadRfspecFile(sample.spec);
+  }
+  if (sample.focusPanel === "gate") {
+    await runCiGateQuery();
+  }
   if (sample.focusPanel) {
     focusOrOpenPanel(sample.focusPanel);
   }
@@ -1078,6 +1191,7 @@ function renderDock() {
   densityCanvas = null;
   diffCanvas = null;
   topologyCanvas = null;
+  chaosCanvas = null;
 
   const root = $("dockRoot");
   clear(root);
@@ -1137,18 +1251,31 @@ function buildDockNode(node) {
       splitter.classList.add("dragging");
       splitter.setPointerCapture(e.pointerId);
       const sr = splitEl.getBoundingClientRect();
+      let pendingRatio = node.ratio;
+      let splitRaf = 0;
       const onMove = (ev) => {
         const raw =
           node.dir === "row"
             ? (ev.clientX - sr.left) / Math.max(1, sr.width)
             : (ev.clientY - sr.top) / Math.max(1, sr.height);
-        const clamped = Math.max(0.14, Math.min(0.86, raw));
-        setGeom(branchA, "--ratio", `${(clamped * 100).toFixed(2)}%`);
-        node.ratio = clamped;
-        splitter.setAttribute("aria-valuenow", String(Math.round(clamped * 100)));
-        requestPaint(DIRTY_STATIC);
+        pendingRatio = Math.max(0.14, Math.min(0.86, raw));
+        if (!splitRaf) {
+          splitRaf = requestAnimationFrame(() => {
+            splitRaf = 0;
+            setGeom(branchA, "--ratio", `${(pendingRatio * 100).toFixed(2)}%`);
+            node.ratio = pendingRatio;
+            splitter.setAttribute("aria-valuenow", String(Math.round(pendingRatio * 100)));
+            requestPaint(DIRTY_STATIC);
+          });
+        }
       };
       const onUp = () => {
+        if (splitRaf) {
+          cancelAnimationFrame(splitRaf);
+          splitRaf = 0;
+          node.ratio = pendingRatio;
+          setGeom(branchA, "--ratio", `${(pendingRatio * 100).toFixed(2)}%`);
+        }
         splitter.classList.remove("dragging");
         splitter.removeEventListener("pointermove", onMove);
         splitter.removeEventListener("pointerup", onUp);
@@ -1192,10 +1319,18 @@ function buildDockNode(node) {
     tab.addEventListener("dragstart", (e) => {
       state.dragPanelId = pid;
       e.dataTransfer?.setData("text/plain", pid);
+      if (dragGhostEl) dragGhostEl.remove();
+      dragGhostEl = el("div", { class: "dock-tab-ghost" }, text(meta.title));
+      document.body.append(dragGhostEl);
+      e.dataTransfer?.setDragImage?.(dragGhostEl, 12, 12);
     });
     tab.addEventListener("dragend", () => {
       state.dragPanelId = null;
       preview.hidden = true;
+      if (dragGhostEl) {
+        dragGhostEl.remove();
+        dragGhostEl = null;
+      }
     });
     tab.addEventListener("keydown", (e) => {
       if (e.altKey && e.shiftKey && e.key === "ArrowLeft") {
@@ -1328,7 +1463,7 @@ function makeWelcomeView() {
   for (const s of SAMPLES) {
     const c = el(
       "button",
-      { type: "button", class: `sample-card${s.key === "flight_wrapped" ? " wide" : ""}`, dataset: { sample: s.key } },
+      { type: "button", class: "sample-card", dataset: { sample: s.key } },
       el("strong", null, text(s.label)),
       el("span", null, text(s.desc))
     );
@@ -1359,7 +1494,16 @@ function makeWelcomeView() {
 }
 
 function attachCanvasResize(canvas) {
-  const ro = new ResizeObserver(() => requestPaint(DIRTY_STATIC));
+  const ro = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const cr = entry.contentRect;
+      canvasSizeCache.set(canvas, {
+        w: Math.max(1, Math.floor(cr.width)),
+        h: Math.max(1, Math.floor(cr.height)),
+      });
+    }
+    requestPaint(DIRTY_STATIC);
+  });
   if (canvas.parentElement) ro.observe(canvas.parentElement);
   resizeObservers.push(ro);
 }
@@ -1994,13 +2138,13 @@ function renderPanelInto(panelId, body) {
         ["trace_events", String(bnd.trace_event_count ?? "—")],
         ["monitor_status", String(bnd.monitor_status || "—")],
         ["monitor_rechecked", String(Boolean(bnd.monitor_rechecked))],
-        ["minimized", String(Boolean(bnd.minimized))],
+        ["minimized", bnd.minimized ? "true" : "false (irreducible)"],
         ["merkle_root", bnd.trace_merkle_root ? `${shortDigest(bnd.trace_merkle_root, 16)}…` : "—"],
         ["binding_hash_0x08", bnd.binding_hash ? `${shortDigest(bnd.binding_hash, 16)}…` : "—"],
         ["causal_order_checked", String(Boolean(bnd.causal_order_checked))],
       ]),
       el("div", { class: "section-head" }, el("h3", { class: "section-title" }, text("TLA+ Specification Preview")), copyTlaBtn),
-      el("details", { open: true }, el("summary", null, text("trace.ndjson + TraceSpec.tla")), mpre),
+      el("details", { open: false }, el("summary", null, text("trace.ndjson + TraceSpec.tla")), mpre),
       el("div", { class: "section-head" }, el("h3", { class: "section-title" }, text("SMT-LIB2 (QF_LIA) Query Preview")), copySmtBtn),
       el("details", { open: false }, el("summary", null, text("SMT-LIB2 assertion script")), spre)
     );
@@ -2271,6 +2415,276 @@ function renderPanelInto(panelId, body) {
     return;
   }
 
+  if (panelId === "chaos") {
+    const pad = el("div", { class: "panel-pad" });
+    const tb = el("div", { class: "panel-toolbar" });
+    const loadBtn = el("button", { type: "button", class: "btn-subtle" }, icon("chaos-explore", 13), text(" Load Report"));
+    loadBtn.addEventListener("click", () => loadChaosReport("explore_report.json"));
+    const grp = el("div", { class: "toolbar-group" }, loadBtn);
+    tb.append(el("span", { class: "mono" }, text("PCT Chaos Explorer")), grp);
+    pad.append(tb);
+
+    if (!state.chaosData) {
+      const empty = el(
+        "div",
+        { class: "chaos-empty-frame" },
+        el("img", { src: "/chaos-empty-motif.svg", class: "chaos-empty-motif", alt: "" }),
+        el("strong", null, text("No chaos exploration report loaded")),
+        el("span", { class: "mono" }, text("Run replayfold explore --out-dir ... or click Load Report above."))
+      );
+      pad.append(empty);
+      body.append(pad);
+      return;
+    }
+
+    const rep = state.chaosData;
+    const kpis = el(
+      "div",
+      { class: "ci-metric-grid" },
+      el("div", { class: "kpi-card" }, el("span", null, text("Trials")), el("strong", { class: "num" }, text(String(rep.trials_run ?? 0)))),
+      el("div", { class: "kpi-card" }, el("span", null, text("Unique States")), el("strong", { class: "num" }, text(String(rep.unique_states_total ?? 0)))),
+      el("div", { class: "kpi-card" }, el("span", null, text("Violations")), el("strong", { class: `num${Number(rep.violations_found || 0) > 0 ? " tone-danger-text" : " tone-ok-text"}` }, text(String(rep.violations_found ?? 0)))),
+      el("div", { class: "kpi-card" }, el("span", null, text("Winning Seed")), el("strong", { class: "num" }, text(rep.found_violation ? String(rep.winning_seed) : "—")))
+    );
+    pad.append(kpis);
+
+    const actionRow = el("div", { class: "chaos-action-row" });
+    if (rep.found_violation && rep.bundle_path) {
+      const irreducible = Number(rep.minimized_failing_events) >= Number(rep.original_failing_events);
+      const minLabel = irreducible
+        ? `Inspect .rfbundle (irreducible ${rep.minimized_failing_events}/${rep.original_failing_events} ev)`
+        : `Inspect Minimized .rfbundle (${rep.minimized_failing_events}/${rep.original_failing_events} ev)`;
+      const minBtn = el(
+        "button",
+        { type: "button", class: "chaos-min-pill" },
+        icon("bundle", 12),
+        text(minLabel)
+      );
+      minBtn.addEventListener("click", async () => {
+        await loadSelection("chaos_minimized.rftb", "bounded_queue.rfspec", rep.bundle_path, "");
+        await jumpToViolation();
+      });
+      actionRow.append(minBtn);
+    }
+    actionRow.append(
+      el(
+        "div",
+        { class: "chaos-legend" },
+        el("span", null, text("─ Unique states")),
+        el("span", { class: "tone-danger-text" }, text("◆ Violation")),
+        el("span", null, text("◎ Winning seed"))
+      )
+    );
+    pad.append(actionRow);
+
+    const shell = el("div", { class: "chaos-curve-shell" });
+    const cv = el("canvas", { class: "chaos-curve-canvas", "aria-label": "Unique state coverage convergence curve" });
+    shell.append(cv);
+    chaosCanvas = cv;
+    attachCanvasResize(cv);
+    pad.append(shell);
+
+    const tbl = el("table", { class: "data-table" });
+    const head = el("tr");
+    ["Trial", "Seed", "Events", "Unique", "Status"].forEach((h) => head.append(el("th", null, text(h))));
+    tbl.append(el("thead", null, head));
+    const tbEl = el("tbody");
+    (rep.trials || []).slice(0, 60).forEach((pt) => {
+      const tr = el("tr");
+      const tone = pt.status === "violated" ? "tone-danger" : pt.status === "inconclusive_due_to_gap" ? "tone-warn" : "tone-ok";
+      tr.append(
+        el("td", { class: "num" }, text(String(pt.trial))),
+        el("td", { class: "num" }, text(String(pt.seed))),
+        el("td", { class: "num" }, text(String(pt.events))),
+        el("td", { class: "num" }, text(String(pt.unique_states))),
+        el("td", null, el("span", { class: `badge ${tone}` }, text(String(pt.status).toUpperCase())))
+      );
+      tbEl.append(tr);
+    });
+    tbl.append(tbEl);
+    pad.append(tbl);
+    body.append(pad);
+    requestPaint(DIRTY_STATIC);
+    return;
+  }
+
+  if (panelId === "rfspec") {
+    const pad = el("div", { class: "panel-pad" });
+    const tb = el("div", { class: "panel-toolbar" });
+    const sel = el("select", { class: "preset-select", "aria-label": "Choose spec file" });
+    const specFiles = state.artifacts.filter((a) => a.path.endsWith(".rfspec") || a.path.endsWith(".json")).slice(0, 24);
+    const chosen = state.rfspecData?.path || state.specPath || "bounded_queue.rfspec";
+    for (const sf of specFiles) {
+      sel.append(el("option", { value: sf.path, selected: sf.path === chosen ? "selected" : null }, text(sf.path)));
+    }
+    const loadBtn = el("button", { type: "button", class: "btn-subtle" }, icon("rfspec", 13), text(" Parse"));
+    loadBtn.addEventListener("click", () => loadRfspecFile(sel.value || chosen));
+    tb.append(sel, loadBtn);
+    pad.append(tb);
+
+    if (!state.rfspecData) {
+      pad.append(el("p", { class: "mono" }, text("Select a .rfspec file and click Parse for syntax coloring & verdict gutters.")));
+      body.append(pad);
+      return;
+    }
+    const sd = state.rfspecData;
+    const ruleByLine = new Map();
+    for (const rl of sd.parsed?.rules || []) {
+      if (rl.line) ruleByLine.set(Number(rl.line), rl);
+    }
+    const violRule = String(state.summary?.monitor?.first_violating_rule_id || "");
+    const violEv = state.summary?.monitor?.first_violating_event_id;
+    const monStatus = String(state.summary?.monitor?.status || "");
+
+    const metaRow = el(
+      "div",
+      { class: "toolbar-group" },
+      el("span", { class: `badge ${sd.valid ? "tone-info" : "tone-danger"}` }, text(sd.valid ? "✓ SYNTAX OK" : "✕ SYNTAX ERROR")),
+      violRule ? el("span", { class: "badge tone-danger" }, text(`✕ RUNTIME: ${violRule}`)) : null,
+      el("span", { class: "meta-pill" }, text(`${sd.parsed?.rule_count ?? 0} rules`)),
+      sd.parsed?.spec_hash ? el("span", { class: "meta-pill", title: sd.parsed.spec_hash }, text(`hash: ${shortDigest(sd.parsed.spec_hash, 12)}`)) : null
+    );
+    pad.append(metaRow);
+
+    const ed = el("div", { class: "rfspec-editor", role: "region", "aria-label": ".rfspec source viewer" });
+    const lines = String(sd.raw_text || "").split("\n").slice(0, 200);
+    lines.forEach((ln, idx) => {
+      const lnum = idx + 1;
+      const rl = ruleByLine.get(lnum);
+      const isViol = rl && violRule && rl.id === violRule;
+      const gutterCls = !rl ? "" : isViol ? "fail" : monStatus === "inconclusive_due_to_gap" ? "gap" : monStatus === "satisfied" ? "ok" : "";
+      const codeSpan = el("span", { class: "rfspec-code" });
+      for (const tok of tokenizeRfspecLine(ln)) {
+        if (tok.cls) codeSpan.append(el("span", { class: tok.cls }, text(tok.text)));
+        else codeSpan.append(text(tok.text));
+      }
+      let badgeEl = null;
+      if (isViol) {
+        badgeEl = el("button", { type: "button", class: "badge tone-danger", title: "Jump to violating DAG event" }, text(`✕ e${violEv || "?"}`));
+        badgeEl.addEventListener("click", () => jumpToViolation());
+      } else if (rl && monStatus === "satisfied") {
+        badgeEl = el("span", { class: "badge tone-ok" }, text("✓ OK"));
+      }
+      ed.append(
+        el(
+          "div",
+          { class: `rfspec-line${isViol ? " violated" : ""}` },
+          el("span", { class: `rfspec-ln${isViol ? " violated" : ""}` }, text(String(lnum))),
+          el("span", { class: `rfspec-gutter ${gutterCls}` }),
+          codeSpan,
+          badgeEl
+        )
+      );
+    });
+    pad.append(ed);
+    body.append(pad);
+    return;
+  }
+
+  if (panelId === "gate") {
+    const pad = el("div", { class: "panel-pad" });
+    const tb = el("div", { class: "panel-toolbar" });
+    const runBtn = el("button", { type: "button", class: "btn-primary", disabled: state.gateLoading }, icon("ci-gate", 13), text(state.gateLoading ? " Evaluating…" : " Run Gate"));
+    runBtn.addEventListener("click", () => runCiGateQuery());
+    const cpBtn = el(
+      "button",
+      { type: "button", class: "btn-subtle", disabled: !state.gateData },
+      icon("copy-md", 13),
+      text(" Copy PR Markdown")
+    );
+    cpBtn.addEventListener("click", () => copyText(formatCiGateMarkdown(state.gateData), "PR Markdown copied"));
+    tb.append(runBtn, cpBtn);
+    pad.append(tb);
+
+    if (state.gateError) {
+      pad.append(el("span", { class: "badge tone-danger" }, text(state.gateError)));
+    }
+    if (!state.gateData) {
+      pad.append(el("p", { class: "mono" }, text("Click Run Gate to evaluate baseline vs candidate against the active .rfspec/JSON spec.")));
+      body.append(pad);
+      return;
+    }
+    const g = state.gateData;
+    const pres = deriveCiGateVerdict(g);
+    const heroCls = pres.verdict === "PASS" ? "pass" : pres.verdict === "INCONCLUSIVE_DUE_TO_GAP" ? "gap" : "fail";
+    pad.append(
+      el(
+        "div",
+        { class: `ci-hero-banner ${heroCls}`, role: "status" },
+        el("strong", null, text(`${pres.glyph} CI Gate: ${pres.label}`)),
+        el("span", { class: "mono" }, text(`${g.baseline_label} → ${g.candidate_label}`))
+      )
+    );
+    pad.append(
+      el(
+        "div",
+        { class: "ci-metric-grid" },
+        el(
+          "div",
+          { class: "kpi-card" },
+          el("span", null, text("Monitor")),
+          el(
+            "strong",
+            {
+              class:
+                g.monitor_status === "violated"
+                  ? "tone-danger-text"
+                  : g.monitor_status === "inconclusive_due_to_gap"
+                    ? "tone-warn-text"
+                    : "tone-ok-text",
+            },
+            text(String(g.monitor_status || "—").toUpperCase())
+          )
+        ),
+        el("div", { class: "kpi-card" }, el("span", null, text("Diff Segments")), el("strong", { class: "num" }, text(String(g.diff_segments ?? 0)))),
+        el("div", { class: "kpi-card" }, el("span", null, text("Subtrees Pruned")), el("strong", { class: "num" }, text(String(g.subtrees_pruned ?? 0))))
+      )
+    );
+
+    if (pres.p50Delta || pres.p99Delta) {
+      const addBar = (lbl, d) => {
+        if (!d) return null;
+        const maxV = Math.max(1, d.base, d.cand);
+        const bw = `${Math.round((d.base / maxV) * 100)}%`;
+        const cw = `${Math.round((d.cand / maxV) * 100)}%`;
+        const deltaCls = d.dir === "up" ? "ci-delta-up" : d.dir === "down" ? "ci-delta-down" : "ci-delta-flat";
+        const bFill = el("div", { class: "ci-bar-fill base" });
+        setGeom(bFill, "--bar-w", bw);
+        const cFill = el("div", { class: `ci-bar-fill ${d.dir === "up" ? "reg" : "ok"}` });
+        setGeom(cFill, "--bar-w", cw);
+        return el(
+          "div",
+          null,
+          el("div", { class: "ci-bar-row" }, el("span", null, text(`${lbl} base`)), el("div", { class: "ci-bar-track" }, bFill), el("span", { class: "num" }, text(`${d.base} us`))),
+          el("div", { class: "ci-bar-row" }, el("span", null, text(`${lbl} cand`)), el("div", { class: "ci-bar-track" }, cFill), el("span", { class: deltaCls }, text(`${d.arrow} ${d.cand} us (${d.pct > 0 ? "+" : ""}${d.pct}%)`)))
+        );
+      };
+      const b50 = addBar("p50", pres.p50Delta);
+      const b99 = addBar("p99", pres.p99Delta);
+      if (b50) pad.append(b50);
+      if (b99) pad.append(b99);
+    } else {
+      pad.append(el("span", { class: "meta-pill" }, text("Latency percentiles: n/a (no lat_us / duration_us recorded)")));
+    }
+
+    if (Array.isArray(g.failure_reasons) && g.failure_reasons.length) {
+      for (const r of g.failure_reasons) {
+        const alertRow = el("div", { class: "ci-alert-row" }, icon("violation", 13), text(r));
+        pad.append(alertRow);
+      }
+    }
+    pad.append(
+      el(
+        "details",
+        { open: false },
+        el("summary", null, text("PR Markdown preview")),
+        el("pre", { class: "code-box wrap" }, text(formatCiGateMarkdown(g)))
+      )
+    );
+    body.append(pad);
+    return;
+  }
+
   if (panelId.startsWith("plugin:")) {
     renderDeclarativePluginPanel(panelId.slice(7), body);
     return;
@@ -2406,6 +2820,9 @@ function renderDeclarativePluginPanel(pluginId, body) {
 /* --- Terminal Streaming --- */
 function appendTerminalLine(cls, chunk) {
   state.terminalLines.push({ cls, text: chunk });
+  if (state.terminalLines.length > 500) {
+    state.terminalLines.splice(0, state.terminalLines.length - 500);
+  }
   const termBody = panelBodies.get("terminal");
   const out = termBody?.querySelector(".terminal-output");
   if (out) {
@@ -2482,9 +2899,13 @@ async function killTerminalCommand() {
 function syncCanvasDpr(canvas) {
   const parent = canvas.parentElement;
   if (!parent) return null;
-  const rect = parent.getBoundingClientRect();
-  const w = Math.max(1, Math.floor(rect.width));
-  const h = Math.max(1, Math.floor(rect.height));
+  let cached = canvasSizeCache.get(canvas);
+  if (!cached) {
+    const rect = parent.getBoundingClientRect();
+    cached = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) };
+    canvasSizeCache.set(canvas, cached);
+  }
+  const { w, h } = cached;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const pw = Math.round(w * dpr);
   const ph = Math.round(h * dpr);
@@ -2556,31 +2977,147 @@ function paintFrame(ts) {
   }
 
   let prims = 0;
+  const onlyHover = (flags & ~DIRTY_HOVER) === 0 && !springActive && !hasFlow;
   if (timelineCanvas && (flags || springActive || hasFlow)) {
     prims += drawTimeline(timelineCanvas);
   }
-  if (densityCanvas && (flags || springActive)) {
+  if (!onlyHover && densityCanvas && (flags || springActive)) {
     prims += drawDensityStrip(densityCanvas);
   }
-  if (diffCanvas && flags) {
+  if (!onlyHover && diffCanvas && flags) {
     prims += drawDiffCanvas(diffCanvas);
   }
-  if (topologyCanvas && (flags || hasFlow)) {
+  if (!onlyHover && topologyCanvas && (flags || hasFlow)) {
     prims += drawTopology(topologyCanvas);
+  }
+  let chaosAnim = false;
+  if (!onlyHover && chaosCanvas && (flags || state.chaosAnimStart > 0)) {
+    const out = drawChaosCurve(chaosCanvas, ts);
+    prims += out.prims;
+    chaosAnim = out.animating;
   }
 
   state.lastPrims = prims;
   state.lastRenderMs = Math.round((performance.now() - t0) * 100) / 100;
   state.fps = dt > 0 ? Math.min(120, Math.round(1 / Math.max(dt, 0.008))) : 0;
-  updateStatusBar();
+  if (flags & (DIRTY_STATIC | DIRTY_CAMERA)) {
+    $("sbCanvas").textContent = `Prims: ${state.lastPrims}`;
+    $("sbPerf").textContent = `${state.lastQueryMs}ms / ${state.lastRenderMs}ms`;
+    if (flags & DIRTY_STATIC) updateStatusBar();
+  }
 
-  if (keepAnimating) {
+  if (keepAnimating || chaosAnim) {
     dirtyFlags |= DIRTY_FLOW;
     rafId = requestAnimationFrame(paintFrame);
   } else {
     state.fps = 0;
     lastFrameTs = 0;
   }
+}
+
+function drawChaosCurve(canvas, nowTs) {
+  const info = syncCanvasDpr(canvas);
+  if (!info) return { prims: 0, animating: false };
+  const { ctx, w, h } = info;
+  const dark = state.theme === "dark";
+  ctx.fillStyle = dark ? "#11151d" : "#f8fafc";
+  ctx.fillRect(0, 0, w, h);
+  const trials = state.chaosData?.trials || [];
+  if (!trials.length) {
+    return { prims: 1, animating: false };
+  }
+  const padL = 38;
+  const padR = 14;
+  const padT = 14;
+  const padB = 22;
+  const plotW = Math.max(10, w - padL - padR);
+  const plotH = Math.max(10, h - padT - padB);
+  const maxU = Math.max(1, Number(state.chaosData?.unique_states_total || trials[trials.length - 1].unique_states || 1));
+
+  // Ease-out-quart trace-in (360ms; instant under reduced motion).
+  let progress = 1;
+  let animating = false;
+  if (!state.reducedMotion && state.chaosAnimStart > 0) {
+    const elapsed = Math.max(0, (nowTs || performance.now()) - state.chaosAnimStart);
+    const t = Math.min(1, elapsed / 360);
+    progress = 1 - Math.pow(1 - t, 4);
+    if (t < 1) animating = true;
+    else state.chaosAnimStart = 0;
+  }
+
+  // Horizontal grid lines (high-contrast ticks)
+  ctx.strokeStyle = dark ? "#252c38" : "#e2e8f0";
+  ctx.lineWidth = 1;
+  ctx.font = "600 10px ui-monospace, Menlo, Consolas, monospace";
+  ctx.fillStyle = dark ? "#aeb6c6" : "#3d4657";
+  for (let i = 0; i <= 2; ++i) {
+    const gy = padT + (plotH * i) / 2;
+    ctx.beginPath();
+    ctx.moveTo(padL, gy);
+    ctx.lineTo(w - padR, gy);
+    ctx.stroke();
+    ctx.fillText(String(Math.round(maxU * (1 - i / 2))), 6, gy + 3);
+  }
+
+  const count = Math.max(1, Math.min(trials.length, Math.ceil(trials.length * progress)));
+  const xs = new Float32Array(count);
+  const ys = new Float32Array(count);
+  for (let i = 0; i < count; ++i) {
+    const fracX = trials.length > 1 ? i / (trials.length - 1) : 0;
+    xs[i] = padL + fracX * plotW;
+    ys[i] = padT + plotH - (Number(trials[i].unique_states || 0) / maxU) * plotH;
+  }
+
+  // Area fill under curve
+  ctx.fillStyle = dark ? "rgba(56,189,248,0.14)" : "rgba(2,132,199,0.12)";
+  ctx.beginPath();
+  ctx.moveTo(xs[0], padT + plotH);
+  for (let i = 0; i < count; ++i) ctx.lineTo(xs[i], ys[i]);
+  ctx.lineTo(xs[count - 1], padT + plotH);
+  ctx.closePath();
+  ctx.fill();
+
+  // Stroke convergence line
+  ctx.strokeStyle = dark ? "#38bdf8" : "#0284c7";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(xs[0], ys[0]);
+  for (let i = 1; i < count; ++i) ctx.lineTo(xs[i], ys[i]);
+  ctx.stroke();
+
+  // Bug-hit diamond markers (+ distinct halo ring for winning seed)
+  const winSeed = String(state.chaosData?.winning_seed || "");
+  let hits = 0;
+  for (let i = 0; i < count; ++i) {
+    if (trials[i].status === "violated") {
+      const isWin = state.chaosData?.found_violation && String(trials[i].seed) === winSeed;
+      if (isWin) {
+        ctx.strokeStyle = dark ? "#38bdf8" : "#0284c7";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(xs[i], ys[i], 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = dark ? "#fda4af" : "#e11d48";
+      ctx.strokeStyle = dark ? "#b4233c" : "#881337";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(xs[i], ys[i] - 5);
+      ctx.lineTo(xs[i] + 5, ys[i]);
+      ctx.lineTo(xs[i], ys[i] + 5);
+      ctx.lineTo(xs[i] - 5, ys[i]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ++hits;
+    }
+  }
+  ctx.fillStyle = dark ? "#aeb6c6" : "#3d4657";
+  ctx.fillText(`trials: 1..${trials.length}`, padL, h - 6);
+  ctx.textAlign = "right";
+  ctx.fillText(`states: ${maxU} · hits: ${hits}`, w - padR, h - 6);
+  ctx.textAlign = "left";
+  return { prims: count + hits + 6, animating };
 }
 
 function drawTimeline(canvas) {
@@ -3048,16 +3585,20 @@ function drawTopology(canvas) {
     ctx.fillStyle = dark ? "#cbd5e1" : "#334155";
     ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
     ctx.fillText(`${ed.count}`, mx - 6, my - 8);
-    if (isFaultPath && !state.reducedMotion) {
+    if (isFaultPath && !state.reducedMotion && pulseRemainingSec > 0) {
+      const env = Math.min(1, pulseRemainingSec / 0.5);
+      ctx.globalAlpha = env;
       for (let k = 0; k < 2; ++k) {
         const u = (flowPhase / 1.8 + k * 0.5) % 1;
-        const px = ed.x1 + (ed.x2 - ed.x1) * u;
-        const py = ed.y1 + (ed.y2 - ed.y1) * u;
+        const mu = 1 - u;
+        const px = mu * mu * mu * ed.x1 + 3 * mu * mu * u * mx + 3 * mu * u * u * mx + u * u * u * ed.x2;
+        const py = mu * mu * mu * ed.y1 + 3 * mu * mu * u * ed.y1 + 3 * mu * u * u * ed.y2 + u * u * u * ed.y2;
         ctx.fillStyle = dark ? "#fda4af" : "#be123c";
         ctx.beginPath();
         ctx.arc(px, py, 3, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
   }
   for (const nd of lay.nodes) {
@@ -3193,18 +3734,23 @@ function bindTopologyInteraction(cv) {
 /* --- Dialogs: Command Palette, Plugin Manager, Move Tab, About --- */
 function buildPaletteEntries() {
   const entries = [
-    ...SAMPLES.map((s) => ({ label: `> Load Sample: ${s.label}`, detail: s.desc, action: () => loadSample(s) })),
-    ...Object.entries(LAYOUT_PRESETS).map(([k, v]) => ({ label: `: Layout: ${v.label}`, detail: "Dock preset", action: () => applyPreset(k) })),
-    ...Object.entries(BASE_PANEL_META).map(([id, m]) => ({ label: `> Focus Panel: ${m.title}`, detail: id, action: () => focusOrOpenPanel(id) })),
-    { label: "> Jump to First Violation", detail: "v", action: () => jumpToViolation() },
-    { label: "> Run Merkle Pass-vs-Fail Diff", detail: "Alt+Shift+D", action: () => runDiff() },
-    { label: `> Toggle Theme (${state.theme === "dark" ? "Light" : "Dark"})`, detail: "t", action: () => setTheme(state.theme === "dark" ? "light" : "dark") },
-    { label: `> Toggle Reduced Motion (${state.reducedMotion ? "OFF" : "ON"})`, detail: "Motion", action: () => setReducedMotion(!state.reducedMotion) },
-    { label: "> Manage Plugins…", detail: `${state.plugins.length} loaded`, action: () => openPluginManager() },
-    { label: "> About ReplayFold", detail: "v0.1.0", action: () => openAbout() },
+    ...SAMPLES.map((s) => ({ group: "Samples", label: s.label, detail: s.desc, action: () => loadSample(s) })),
+    ...Object.entries(BASE_PANEL_META).map(([id, m]) => ({ group: "Views & Panels", label: `Focus Panel: ${m.title}`, detail: id, action: () => focusOrOpenPanel(id) })),
+    ...Object.entries(LAYOUT_PRESETS).map(([k, v]) => ({ group: "Layouts", label: `Layout: ${v.label}`, detail: "Dock preset", action: () => applyPreset(k) })),
+    { group: "Actions", label: "Jump to First Violation", detail: "v", action: () => jumpToViolation() },
+    { group: "Actions", label: "Run Merkle Pass-vs-Fail Diff", detail: "Alt+Shift+D", action: () => runDiff() },
+    { group: "Actions", label: "Open Chaos Explorer (PCT)", detail: "Alt+Shift+C", action: () => { focusOrOpenPanel("chaos"); loadChaosReport("explore_report.json"); } },
+    { group: "Actions", label: "Open .rfspec Studio", detail: "Alt+Shift+S", action: () => { focusOrOpenPanel("rfspec"); loadRfspecFile(state.specPath || "bounded_queue.rfspec"); } },
+    { group: "Actions", label: "Run CI Regression Gate", detail: "Alt+Shift+G", action: () => { focusOrOpenPanel("gate"); runCiGateQuery(); } },
+    { group: "Theme & Motion", label: `Switch Theme (${state.theme === "dark" ? "Light" : "Dark"})`, detail: "t", action: () => setTheme(state.theme === "dark" ? "light" : "dark") },
+    { group: "Theme & Motion", label: `Toggle Reduced Motion (${state.reducedMotion ? "OFF" : "ON"})`, detail: "Motion", action: () => setReducedMotion(!state.reducedMotion) },
+    { group: "Theme & Motion", label: "Keyboard Shortcuts & Visual Legend", detail: "?", action: () => $("helpDialog").showModal() },
+    { group: "Plugins", label: "Manage Plugins…", detail: `${state.plugins.length} loaded`, action: () => openPluginManager() },
+    { group: "Plugins", label: "About ReplayFold", detail: "v0.1.0", action: () => openAbout() },
     ...state.plugins.flatMap((p) =>
       (p.ui?.commands || []).map((c) => ({
-        label: `# Plugin: ${p.name} — ${c.title}`,
+        group: "Plugins",
+        label: `${p.name} — ${c.title}`,
         detail: `${p.id} · ${c.capability}`,
         action: () => openPluginPanelAndPrompt(p.id, c.id),
       }))
@@ -3214,16 +3760,30 @@ function buildPaletteEntries() {
 }
 
 function renderPaletteList(query) {
-  const q = query.trim().toLowerCase();
   const list = $("paletteList");
   clear(list);
-  state.paletteItems = buildPaletteEntries().filter((it) => !q || `${it.label} ${it.detail}`.toLowerCase().includes(q));
+  const matches = matchPaletteQuery(query, buildPaletteEntries()).slice(0, 48);
+  state.paletteItems = matches.map((m) => m.item);
   state.paletteIdx = Math.min(state.paletteIdx, Math.max(0, state.paletteItems.length - 1));
-  state.paletteItems.slice(0, 40).forEach((it, i) => {
+  let lastGroup = "";
+  matches.forEach((m, i) => {
+    const it = m.item;
+    if (!query.trim() && it.group !== lastGroup) {
+      lastGroup = it.group;
+      list.append(el("li", { class: "palette-group-header", role: "presentation" }, text(it.group)));
+    }
+    const labelSpan = el("span");
+    const lbl = it.label;
+    if (m.ranges.length > 0) {
+      const [s, e] = m.ranges[0];
+      labelSpan.append(text(lbl.slice(0, s)), el("mark", { class: "palette-hl" }, text(lbl.slice(s, e))), text(lbl.slice(e)));
+    } else {
+      labelSpan.append(text(lbl));
+    }
     const li = el(
       "li",
       { class: `palette-item${i === state.paletteIdx ? " active" : ""}`, role: "option" },
-      el("span", null, text(it.label)),
+      labelSpan,
       el("span", { class: "menu-shortcut" }, text(it.detail))
     );
     li.addEventListener("click", () => {
@@ -3402,7 +3962,15 @@ async function runCounterfactualReplay() {
 /* --- Bootstrap & Global Event Wiring --- */
 function init() {
   try {
-    const saved = JSON.parse(localStorage.getItem("rf.wb.layout.v2") || "null");
+    const probe = document.createElement("canvas");
+    state.webgl2Ready = Boolean(probe.getContext?.("webgl2"));
+  } catch {
+    state.webgl2Ready = false;
+  }
+  const mql = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  mql?.addEventListener?.("change", (ev) => setReducedMotion(ev.matches));
+  try {
+    const saved = JSON.parse(localStorage.getItem("rf.wb.layout.v3") || "null");
     if (saved && saved.tree && LAYOUT_PRESETS[saved.presetKey]) {
       state.presetKey = saved.presetKey;
       state.layoutTree = saved.tree;
@@ -3490,6 +4058,24 @@ function init() {
       e.preventDefault();
       if (state.selectedEvent) state.cfTargetEventId = String(state.selectedEvent.event_id);
       focusOrOpenPanel("counterfactual");
+      return;
+    }
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === "c") {
+      e.preventDefault();
+      focusOrOpenPanel("chaos");
+      loadChaosReport("explore_report.json");
+      return;
+    }
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      focusOrOpenPanel("rfspec");
+      loadRfspecFile(state.specPath || "bounded_queue.rfspec");
+      return;
+    }
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === "g") {
+      e.preventDefault();
+      focusOrOpenPanel("gate");
+      runCiGateQuery();
       return;
     }
     const tag = (e.target?.tagName || "").toLowerCase();
