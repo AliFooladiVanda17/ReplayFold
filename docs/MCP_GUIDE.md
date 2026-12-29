@@ -42,8 +42,8 @@ Security invariants enforced by `--http`:
 ### Opt-In Execution & Write Gates
 
 - Default mode is strictly **read-only**.
-- `--allow-exec`: enables `replayfold_minimize_fault` and `replayfold_replay`. Without it, calls return JSON-RPC error `-32001` (`permission denied`).
-- `--allow-write`: enables writing `out_path` artifacts inside an allowlisted `--root` on `replayfold_export_formal` (`format="tla"` expects a directory path; `format="smt"` expects a `.smt2` file path), `replayfold_stitch_summary`, and `replayfold_minimize_fault`. Existing targets are never overwritten unless `force: true`.
+- `--allow-exec`: enables `replayfold_minimize_fault`, `replayfold_replay`, `replayfold_run_plugin`, and `replayfold_counterfactual`. Without it, calls return JSON-RPC error `-32001` (`permission denied`).
+- `--allow-write`: enables writing `out_path` artifacts inside an allowlisted `--root` on `replayfold_export_formal` (`format="tla"` expects a directory path; `format="smt"` expects a `.smt2` file path), `replayfold_export_otel`, `replayfold_stitch_summary`, and `replayfold_minimize_fault`. Existing targets are never overwritten unless `force: true`.
 
 ## 2. Drop-In Client Configurations
 
@@ -120,7 +120,7 @@ Replace `<REPO>`, `<ARTIFACTS_DIR>`, and `<CLI_BIN>` with absolute paths on your
 }
 ```
 
-> Add `"--allow-exec"` only when you intentionally want the agent to execute `replayfold_replay` or `replayfold_minimize_fault`.
+> Add `"--allow-exec"` only when you intentionally want the agent to execute `replayfold_replay`, `replayfold_minimize_fault`, `replayfold_run_plugin`, or `replayfold_counterfactual`.
 
 ## 3. MCP Surface Reference
 
@@ -128,11 +128,11 @@ Replace `<REPO>`, `<ARTIFACTS_DIR>`, and `<CLI_BIN>` with absolute paths on your
 
 | Tool | Gate | Purpose |
 | --- | --- | --- |
-| `replayfold_list_artifacts` | Read-only | List `.rftf`, `.rftb`, `.cpg`, `.jsonl`, `.json`, `.rfbundle` files inside `--root` |
+| `replayfold_list_artifacts` | Read-only | List `.rftf`, `.rftb`, `.cpg`, `.jsonl`, `.json`, `.rfspec`, `.rfbundle` files inside `--root` |
 | `replayfold_trace_summary` | Read-only | Event count, actors, fold metadata, RFC 6962 Merkle root, gap/truncation/lossy flags, optional monitor/bundle summary |
 | `replayfold_query_blocks` | Read-only | Bounded LOD block summaries (`limit` 1–256) over `.rftf`/`.rftb` |
 | `replayfold_expand_range` | Read-only | Bounded event slice (`count` 1–128) and crossing causal edges |
-| `replayfold_check_invariants` | Read-only | Evaluate `MonitorSpec` v1 (`SATISFIED`, `VIOLATED`, `INCONCLUSIVE_DUE_TO_GAP`, or `CONFLICT` on bundle disagreement) |
+| `replayfold_check_invariants` | Read-only | Evaluate `MonitorSpec` v1 or `.rfspec` (`SATISFIED`, `VIOLATED`, `INCONCLUSIVE_DUE_TO_GAP`, or `CONFLICT` on bundle disagreement) |
 | `replayfold_causal_cone` | Read-only | Earliest violating event and bounded backward causal cone (`truncated`, `gap_obscured`) |
 | `replayfold_diff_traces` | Read-only | Merkle-accelerated diff with first-divergence before/after snapshots |
 | `replayfold_verify_bundle` | Read-only | Verify `.rfbundle` v1 Merkle root, domain-`0x08` binding, `require_causal_order`, and expected hashes |
@@ -140,6 +140,13 @@ Replace `<REPO>`, `<ARTIFACTS_DIR>`, and `<CLI_BIN>` with absolute paths on your
 | `replayfold_export_formal` | Read-only preview (write if `out_path`) | Generate bounded TLA+ or SMT-LIB2 verification snippets (`out_path` is a directory for `tla` and `.smt2` file for `smt`) |
 | `replayfold_minimize_fault` | `--allow-exec` (+ `--allow-write` for `out_path`) | Run generic reducer (`single_delete`, `ddmin`, `hierarchical`, `dependency`, `probdd`, `wprobdd`) on `.jsonl` |
 | `replayfold_replay` | `--allow-exec` | Replay `.jsonl` (`faulty`/`fixed`) or isolated `.rftb` service trace (`replay-service`) |
+| `replayfold_list_plugins` | Read-only | List discovered plugins, capability grants, and declared UI commands/panels |
+| `replayfold_run_plugin` | `--allow-exec` | Run an allowlisted plugin command (`run_external_tool` plugins remain capability-gated) |
+| `replayfold_time_travel_step` | Read-only | Return bidirectional state snapshot, key-level delta, and optional watch keys at step `i` |
+| `replayfold_counterfactual` | `--allow-exec` | Apply deterministic seam patch list and return RFC 6962 Merkle + monitor verdict delta |
+| `replayfold_parse_spec` | Read-only | Parse and validate `.rfspec` DSL or JSON monitor spec with `line:col` diagnostics |
+| `replayfold_gate_report` | Read-only | Evaluate baseline vs candidate CI regression gate (fail-closed) and emit JSON/PR Markdown |
+| `replayfold_export_otel` | Read-only preview (write if `out_path`) | Export `.rftb`/`.rftf` trace to Perfetto/Chrome Trace Event JSON or OTLP JSON |
 
 ### Resources
 

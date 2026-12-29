@@ -1,6 +1,6 @@
 # Language Bindings
 
-Safe, idiomatic multi-language SDKs backed by the ABI-stable C99 `replayfold_c` v1.1 shared library (`51` `rf_*` exports), keeping one unified mental model (`Context`, `Recorder`, `Span`, `send`/`recv`, `checkpoint`, `encode_binary_header`/`decode_binary_header`, `format_w3c_headers`/`parse_w3c_headers`, `ShmRing`, `Monitor`, `Replay`, and `.rfbundle` v1 verification).
+Safe, idiomatic multi-language SDKs backed by the ABI-stable C99 `replayfold_c` v1.2 shared library (`53` `rf_*` exports), keeping one unified mental model (`Context`, `Recorder`, `Span`, `send`/`recv`, `checkpoint`, `encode_binary_header`/`decode_binary_header`, `format_w3c_headers`/`parse_w3c_headers`, `ShmRing`, `Monitor`, `Replay`, and `.rfbundle` v1 verification).
 
 | Language | Directory | Backend | Local Verification Status |
 | --- | --- | --- | --- |

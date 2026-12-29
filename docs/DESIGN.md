@@ -1,6 +1,6 @@
 # ReplayFold Design Contract
 
-This document defines the authoritative behavior, invariants, state machines, failure identities, verdict semantics, and reduction contract for ReplayFold (v0.1.x). All results produced by ReplayFold are **simulation evidence** from a bounded, synthetic, single-process discrete-event model.
+This document defines the authoritative behavior, invariants, state machines, failure identities, verdict semantics, and reduction contract for ReplayFold's Case A/B discrete-event simulation kernel (`v1.0.x`). All results produced by this kernel are **simulation evidence** from a bounded, synthetic, single-process discrete-event model.
 
 ## 1. Core Principles
 

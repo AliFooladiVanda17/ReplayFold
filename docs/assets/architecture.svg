@@ -137,7 +137,7 @@
   <text x="914" y="216" class="tag-ok">INSPECT &amp; EXTEND</text>
   <text x="914" y="237" class="hdr">Workbench IDE &amp; MCP</text>
   <text x="914" y="256" class="body">127.0.0.1 · 19 MCP tools</text>
-  <text x="914" y="273" class="body">5 plugins · offline web/</text>
+  <text x="914" y="273" class="body">5 plugins · MCP stdio/HTTP</text>
 
   <line x1="28" y1="308" x2="1132" y2="308" class="rule"/>
   <text x="30" y="330" class="footer">Guarantees:  unfold(fold(T)) == T (bit-identical)  ·  kDiscontinuityGap forbids false SATISFIED  ·  ABI v1.2 backward-compatible  ·  MIT License</text>

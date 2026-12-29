@@ -9,6 +9,6 @@
     <PackageId>ReplayFold.Sdk</PackageId>
     <Version>1.0.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Description>ABI-stable P/Invoke .NET SDK for ReplayFold (C99 ABI v1.1)</Description>
+    <Description>ABI-stable P/Invoke .NET SDK for ReplayFold (C99 ABI v1.2; v1.1 surface)</Description>
   </PropertyGroup>
 </Project>

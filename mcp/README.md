@@ -36,8 +36,8 @@ A per-session cryptographic bearer token (`REPLAYFOLD_MCP_TOKEN=...`) is printed
 | Flag | Default | Effect |
 | --- | --- | --- |
 | `--root <dir>` | *(required, repeatable)* | Explicit workspace allowlist. Symlinks, NTFS reparse points/junctions, `..`, UNC/device paths, `%` tricks, and non-regular files are rejected. |
-| `--allow-exec` | `false` | Enables `replayfold_minimize_fault` and `replayfold_replay`. Without it, both return JSON-RPC error `-32001`. |
-| `--allow-write` | `false` | Enables writing files via `out_path` on `replayfold_export_formal` (directory for `tla`, `.smt2` file for `smt`), `replayfold_stitch_summary`, and `replayfold_minimize_fault`. |
+| `--allow-exec` | `false` | Enables `replayfold_minimize_fault`, `replayfold_replay`, `replayfold_run_plugin`, and `replayfold_counterfactual`. Without it, calls return JSON-RPC error `-32001`. |
+| `--allow-write` | `false` | Enables writing files via `out_path` on `replayfold_export_formal` (directory for `tla`, `.smt2` file for `smt`), `replayfold_export_otel`, `replayfold_stitch_summary`, and `replayfold_minimize_fault`. |
 | `--timeout <sec>` | `30` | Hard subprocess deadline (with `proc.kill()` on timeout or stdout cap overflow). |
 
 ## Client Configurations

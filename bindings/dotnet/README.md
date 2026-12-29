@@ -1,4 +1,4 @@
-# ReplayFold C# / .NET SDK (`P/Invoke`, ABI v1.1)
+# ReplayFold C# / .NET SDK (`P/Invoke`, ABI v1.2)
 
 Zero-NuGet-dependency .NET 8 SDK using `CallingConvention.Cdecl` matching `RF_CALL`, refcounted `SafeHandle` + `IDisposable`, `ReadOnlySpan<byte>` marshaling, and W3C / 32-byte wire codecs.
 

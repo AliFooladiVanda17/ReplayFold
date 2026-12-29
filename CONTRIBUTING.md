@@ -33,11 +33,11 @@ cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\
 ctest --test-dir build/win-clang-asan-rel --output-on-failure
 ctest --test-dir build/win-clang-ubsan-mt --output-on-failure
 
-# Python oracle & integration suite (62 tests)
+# Python oracle & integration suite (86 tests)
 $env:REPLAYFOLD_BIN = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
 python -m unittest discover -s tests -p "test_*.py" -v
 
-# Studio JS syntax & unit tests (7 tests)
+# Workbench JS syntax & unit tests (18 tests)
 node --check workbench/studio_core.js
 node --check workbench/studio.js
 node --test tests/test_studio_core.mjs
@@ -62,8 +62,8 @@ cmake --preset linux-clang-tsan && cmake --build --preset linux-clang-tsan && ct
 
 ## Pre-PR Checklist
 
-- Zero new compiler warnings across all tested builds (`23/23` CTest each).
-- Python oracle/bridge suite (`62/62`) and Node Studio tests (`7/7`) pass.
+- Zero new compiler warnings across all tested builds (`27/27` CTest each).
+- Python oracle/bridge suite (`86/86`) and Node Workbench tests (`18/18`) pass.
 - `clang-format --dry-run --Werror` passes on edited C/C++ files.
 - `python tools/report.py --check-drift` passes when `web/` or offline viewer output changes.
 - Line endings match `.gitattributes` and `.editorconfig` (UTF-8, LF default; CRLF for `.bat`/`.cmd`/`.ps1`).

@@ -1,6 +1,6 @@
 # Verification Matrix (`v1.0.0`)
 
-Traceability mapping ReplayFold's engineering specification (`ReplayFold-Production-Prompt.md`, kept untracked outside Git) and Milestones 1–19 contracts to implementations, executable checks, and verified outcomes.
+Traceability mapping ReplayFold's engineering specification (`ReplayFold-Production-Prompt.md`, gitignored and absent from Git history) and Milestones 1–19 contracts to implementations, executable checks, and verified outcomes.
 
 Status key: **Verified (local)** = executed on Windows 11 x64 (`i7-13650HX`); **CI-configured** = present in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) / [`.github/workflows/release.yml`](../.github/workflows/release.yml), unexecuted locally.
 
@@ -24,7 +24,7 @@ Status key: **Verified (local)** = executed on Windows 11 x64 (`i7-13650HX`); **
 | PCT Chaos Explorer, `.rfspec` DSL, OTLP/Perfetto interop, CI Gate & honest `prove` runner | `core/src/{chaos_explore,rfspec,otel_interop,ci_gate,solver_prove}.cpp` | `test_m18_core`, `test_m18_e2e.py` | **Verified (local)** — pass (`z3`/`cvc5`/`tlc` unavailable locally) |
 | Dockable Workbench IDE (`127.0.0.1`) & unified offline `web/` viewer (`docs/index.html`) | `workbench/`, `web/`, `tools/{view.html,report.py,studio_server.py}` | `test_studio_core.mjs` (`18/18`), `test_studio_bridge.py` (`6/6`), `test_report.py` (`6/6`), `--check-drift`, 2× HiDPI Chrome CDP | **Verified (local)** — `0` console errors, `0` external requests, `0` overflow |
 | Fuzzing, `558`-input regression corpus, concurrency chaos & `1,600`-seed determinism | `tests/fuzz/`, `tests/test_fuzz_corpus.cpp`, `tests/test_concurrency_chaos.cpp` | `test_fuzz_corpus`, `test_concurrency_chaos` | **Verified (local)** — `0` crashes/UB |
-| Clean-tree Release benchmarks (`dirty=false`) | `benchmarks/`, [BENCHMARKS.md](BENCHMARKS.md) | `docs/benchmarks/m8_raw_{msvc,clang}.json` | Updated in Milestone 19 clean-tree run |
-| Relocatable `cmake --install`, `FetchContent`, release packager & SHA-256 verification | `packaging/`, `scripts/package_release.py` | `scripts/package_release.py --version 1.0.0 --verify-package` | Verified on `1.0.0` staging prefix |
+| Clean-tree Release benchmarks (`dirty=false`) | `benchmarks/`, [BENCHMARKS.md](BENCHMARKS.md) | `docs/benchmarks/{m8,shm}_raw_{msvc,clang}.json` | **Verified (local)** — `82edb00`, `dirty=false` (prior to 1-line `RF_EVENT_TRIGGER` guard fix in `ValidateEventDesc`) |
+| Relocatable `cmake --install`, `FetchContent`, release packager & SHA-256 verification | `packaging/`, `scripts/package_release.py` | `scripts/package_release.py --version 1.0.0 --verify-package` | **Verified (local)** — `22,831,683 B`, SHA-256 `5b5660c02e3d9148bf9294d9233ed670f176937ca4baca5d7cf1a3a36d95a061` |
 | Linux GCC/Clang/ELF, macOS AppleClang/Mach-O, `vcpkg`, `Conan 2`, Docker, remote GitHub Actions | `packaging/`, `.github/workflows/{ci,release}.yml` | Static validation only | **CI-configured / starter** (tools unavailable locally) |
 | Clean Git hygiene (`ReplayFold-Production-Prompt.md` & `.agents/` absent from history, MIT license) | [LICENSE](../LICENSE), [.gitignore](../.gitignore) | `git log --all --name-only`, `git status` | **Verified (local)** — clean |

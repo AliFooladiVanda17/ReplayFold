@@ -8,10 +8,10 @@ See [C_SDK.md](C_SDK.md) for the authoritative ABI contract and [examples/legacy
 
 ## Phase 1: Zero-Risk Dormant Integration
 
-1. Link against `ReplayFold::c_shared` (recommended for huge multi-module binaries so the core stays isolated behind 38 `rf_*` exports) or `ReplayFold::c_static`.
+1. Link against `ReplayFold::c_shared` (recommended for huge multi-module binaries so the core stays isolated behind 53 `rf_*` exports, ABI v1.2) or `ReplayFold::c_static`.
 2. Create a single process `rf_context_t` (or `replayfold_sdk::Context`) with `start_active = 0`:
    - Under Clang `-O3`, a dormant probe measures **`0.164 ns/op`** (matching the native baseline; see [BENCHMARKS.md](BENCHMARKS.md)).
-   - Under MSVC `/O2`, a dormant probe measures **`1.088 ns/op`**.
+   - Under MSVC `/O2`, a dormant probe measures **`1.025 ns/op`**.
    - Define `REPLAYFOLD_DISABLE=1` per target for a zero-instruction compile-out build while preserving host side effects via `RF_EVAL_WITH_PROBE(expr, probe_expr)` or `RF_CPP_PRESERVE(expr)`.
 3. Confirm host builds pass cleanly with `/W4 /WX /EHs-c- /GR-` (MSVC) or `-Wall -Wextra -Werror -fno-exceptions -fno-rtti` (GCC/Clang).
 
@@ -54,11 +54,11 @@ On POSIX, pass `-D_POSIX_C_SOURCE=200809L` before the first header include so `r
      --include-tla --include-smt --enforce-causal-order --force
    replayfold bundle-verify repro.rfbundle --require-causal-order
    ```
-5. **Inspect interactively:** Open `repro.rfbundle` and the folded `.rftf` trace in Studio (`python tools/studio_server.py --root <dir> --cli <replayfold>`).
+5. **Inspect interactively:** Open `repro.rfbundle` and the folded `.rftf` trace in Workbench (`python tools/studio_server.py --root <dir> --cli <replayfold>`).
 
 ## Windows & Ubuntu/Linux Rollout Checklist
 
-- [ ] Build against `ReplayFold::c_shared` with zero leaked C++ symbols (`llvm-readobj --coff-exports` / `nm -D` / `nm -gU`: 38 `rf_*` / `_rf_*` exports).
+- [ ] Build against `ReplayFold::c_shared` with zero leaked C++ symbols (`llvm-readobj --coff-exports` / `nm -D` / `nm -gU`: 53 `rf_*` / `_rf_*` exports).
 - [ ] Run host test suite with `start_active = 0` confirming zero behavioral change and preserved `errno` / `GetLastError()`.
 - [ ] Exercise `REPLAYFOLD_DISABLE=1` build verifying zero `rf_*` link dependencies.
 - [ ] Capture one known injected fault, verify `RF_MONITOR_VIOLATED`, replay deterministically, and archive its verified `.rfbundle`.

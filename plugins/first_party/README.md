@@ -1,5 +1,3 @@
-# First-Party Plugins
+# First-Party Plugins (Moved)
 
-Reserved for future first-party ReplayFold extensions (for example, domain-specific invariant packs, external solver bridges, or custom trace sinks) kept strictly decoupled from `core/`.
-
-> **Status:** Architectural placeholder (not yet implemented).
+All five official first-party plugins live under [`plugins/official/`](../official/) (`cppcheck`, `valgrind`, `system-telemetry`, `filesystem-trace`, and native C99 `protocol-decoder`). See [`plugins/README.md`](../README.md) and [`docs/PLUGIN_SDK.md`](../../docs/PLUGIN_SDK.md).

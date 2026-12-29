@@ -1,5 +1,7 @@
 # ReplayFold Testing & Verification
 
+> **Historical baseline note:** Detailed per-executable tables below cover the original `6` Case A/B simulation test binaries. For the complete `v1.0.0` matrix (`27/27` CTest executables across all 6 configs, `86/86` Python, `18/18` Workbench JS, Python/TS SDKs, and packager), see [VERIFICATION_MATRIX.md](VERIFICATION_MATRIX.md) and [STATUS.md](STATUS.md).
+
 ReplayFold separates specification verification (independent Python oracle), C++20 unit/integration suites (CTest), end-to-end CLI checks (Python stdlib `unittest`), and optional AI adapter tests.
 
 See [STATUS.md](STATUS.md) for the recorded verification snapshot and [DESIGN.md](DESIGN.md) for verdict semantics (`clean`, `target_reproduced`, `different_failure`, `invalid_history`, `malformed_input`, `resource_exhaustion`).

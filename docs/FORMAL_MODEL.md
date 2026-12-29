@@ -8,7 +8,7 @@ This document provides a concise cross-module reference to the formal structures
 
 An execution trace is a finite append-only sequence of events $E = (e_0, e_1, \dots, e_{n-1})$, where each event carries:
 - Globally unique `event_id` (`u64`), `actor_id` (`u64`), and strictly increasing per-actor `seq_in_actor` (`u64`).
-- Event kind (`kOp`, `kSpawn`, `kJoin`, `kSyncSend`, `kSyncRecv`, `kCheckpoint`, `kDiscontinuityGap`, `kThreadExit`, `kMetadata`).
+- Event kind (`kOp`, `kSpawn`, `kJoin`, `kSyncSend`, `kSyncRecv`, `kCheckpoint`, `kDiscontinuityGap`, `kThreadExit`, `kMetadata`, `kSend`, `kRecv`, `kTrigger`).
 - Explicit causal dependencies `causal_deps` (finite set of predecessor `event_id`s).
 - Optional logical clock payload (`VectorClock` for small/fixed actor sets, or Almeida–Shoker–Baquero `IntervalTreeClock` for dynamic spawn/join).
 - Bounded UTF-8 `op_descriptor` and byte payloads (`input_bytes`, `output_bytes`, `state_snapshot_bytes`) with explicit truncation flags (`kCpgFlagInputTruncated`, `kCpgFlagOutputTruncated`, `kCpgFlagSnapshotTruncated`).
