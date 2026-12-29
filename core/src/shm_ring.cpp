@@ -85,7 +85,9 @@ struct ShmControlHeader {
   std::uint32_t reserved1;
   std::atomic<std::uint64_t> producer_pid;
   std::atomic<std::uint64_t> actor_id_counter;
-  std::uint8_t pad_tail[40];
+  std::atomic<std::uint64_t> trigger_epoch;
+  std::atomic<std::uint32_t> trigger_reason;
+  std::uint8_t pad_tail[28];
 };
 
 static_assert(offsetof(ShmControlHeader, write_ticket) == kHeaderStaticBytes,
@@ -199,7 +201,7 @@ bool ValidateAndComputeUsed(const ShmPublishInput& input, std::size_t payload_ca
 bool IsValidShmEventKind(CpgEventKind kind) noexcept {
   const auto raw = static_cast<std::uint8_t>(kind);
   return raw >= static_cast<std::uint8_t>(CpgEventKind::kOp) &&
-         raw <= static_cast<std::uint8_t>(CpgEventKind::kRecv) &&
+         raw <= static_cast<std::uint8_t>(CpgEventKind::kTrigger) &&
          kind != CpgEventKind::kDiscontinuityGap;
 }
 
@@ -877,8 +879,35 @@ ShmRingStats ShmRing::Stats() const noexcept {
       }
     }
   }
+  s.trigger_epoch = hdr->trigger_epoch.load(std::memory_order_acquire);
+  s.trigger_reason = hdr->trigger_reason.load(std::memory_order_acquire);
   s.service_name = impl_->cached_service_name;
   return s;
+}
+
+void ShmRing::RequestDumpTrigger(std::uint32_t reason_code) noexcept {
+  if (!impl_ || impl_->base == nullptr) {
+    return;
+  }
+  auto* hdr = impl_->Header();
+  const std::uint32_t clamped = (reason_code >= 1U && reason_code <= 4U)
+                                    ? reason_code
+                                    : static_cast<std::uint32_t>(ShmTriggerReason::kHostApi);
+  hdr->trigger_reason.store(clamped, std::memory_order_release);
+  (void)hdr->trigger_epoch.fetch_add(1ULL, std::memory_order_acq_rel);
+}
+
+ShmTriggerSignal ShmRing::PollDumpTrigger() const noexcept {
+  ShmTriggerSignal sig;
+  if (!impl_ || impl_->base == nullptr) {
+    return sig;
+  }
+  const auto* hdr = impl_->Header();
+  sig.epoch = hdr->trigger_epoch.load(std::memory_order_acquire);
+  if (sig.epoch > 0ULL) {
+    sig.reason = hdr->trigger_reason.load(std::memory_order_acquire);
+  }
+  return sig;
 }
 
 std::uint64_t ShmRing::NodeId() const noexcept {

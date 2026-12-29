@@ -183,6 +183,11 @@ public:
     return rf_recorder_flush(handle_, sync_storage ? 1 : 0);
   }
 
+  rf_status_t trigger_dump(uint32_t reason_code = RF_TRIGGER_HOST_API,
+                           std::uint64_t* out_id = NULL) noexcept {
+    return rf_recorder_trigger_dump(handle_, reason_code, out_id);
+  }
+
   RF_CPP_NODISCARD rf_status_t stats(rf_recorder_stats_t& out) const noexcept {
     RF_INIT_STRUCT(&out, rf_recorder_stats_t);
     return rf_recorder_get_stats(handle_, &out);
@@ -379,6 +384,10 @@ public:
 
   rf_status_t mark_producer_exit() noexcept {
     return rf_shm_mark_producer_exit(handle_);
+  }
+
+  rf_status_t trigger_dump(uint32_t reason_code = RF_TRIGGER_HOST_API) noexcept {
+    return rf_shm_trigger_dump(handle_, reason_code);
   }
 
   RF_CPP_NODISCARD rf_status_t stats(rf_shm_stats_t& out) const noexcept {

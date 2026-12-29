@@ -50,6 +50,7 @@ static_assert(RF_EVENT_THREAD_EXIT ==
 static_assert(RF_EVENT_METADATA == static_cast<std::uint32_t>(replayfold::CpgEventKind::kMetadata));
 static_assert(RF_EVENT_SEND == static_cast<std::uint32_t>(replayfold::CpgEventKind::kSend));
 static_assert(RF_EVENT_RECV == static_cast<std::uint32_t>(replayfold::CpgEventKind::kRecv));
+static_assert(RF_EVENT_TRIGGER == static_cast<std::uint32_t>(replayfold::CpgEventKind::kTrigger));
 
 static_assert(RF_BACKPRESSURE_BLOCK ==
               static_cast<std::uint32_t>(replayfold::BackpressurePolicy::kBlock));
@@ -1959,6 +1960,38 @@ RF_API rf_status_t RF_CALL rf_shm_get_stats(const rf_shm_ring_t* ring, rf_shm_st
   out_stats->torn_skipped = st.torn_skipped;
   out_stats->producer_alive = st.producer_alive ? 1u : 0u;
   out_stats->producer_state = static_cast<uint32_t>(st.producer_state);
+  return RF_OK;
+}
+
+RF_API rf_status_t RF_CALL rf_recorder_trigger_dump(rf_recorder_t* rec, uint32_t reason_code,
+                                                    uint64_t* out_event_id) {
+  if (rec == nullptr || rec->inner == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  ErrnoGuard eg;
+  try {
+    const std::uint32_t clamped = (reason_code >= 1U && reason_code <= 4U)
+                                      ? reason_code
+                                      : static_cast<std::uint32_t>(RF_TRIGGER_HOST_API);
+    const std::string payload = std::string("{\"reason_code\":") + std::to_string(clamped) + "}";
+    replayfold::EventInput in;
+    in.kind = replayfold::CpgEventKind::kTrigger;
+    in.op_descriptor = "flight_trigger";
+    in.input_bytes = std::span<const std::uint8_t>(
+        reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size());
+    return RecordStatusToRfStatus(rec->inner->Record(in, out_event_id));
+  } catch (const std::bad_alloc&) {
+    return RF_ERR_OOM;
+  } catch (...) {
+    return RF_ERR_INTERNAL;
+  }
+}
+
+RF_API rf_status_t RF_CALL rf_shm_trigger_dump(rf_shm_ring_t* ring, uint32_t reason_code) {
+  if (ring == nullptr || ring->inner == nullptr) {
+    return RF_ERR_INVALID_ARG;
+  }
+  ring->inner->RequestDumpTrigger(reason_code);
   return RF_OK;
 }
 

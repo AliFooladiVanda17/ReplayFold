@@ -3,7 +3,7 @@
 
 /**
  * @file replayfold_c.h
- * @brief ReplayFold ABI-Stable C99 Embeddable SDK (v1.1).
+ * @brief ReplayFold ABI-Stable C99 Embeddable SDK (v1.2).
  *
  * Strict ISO C99 public interface with zero C++ types, zero STL exposure, and
  * zero exceptions crossing the extern "C" boundary. Every option/descriptor
@@ -36,7 +36,7 @@ extern "C" {
 /* --- ABI Version & Export Macros --- */
 
 #define RF_ABI_VERSION_MAJOR 1u
-#define RF_ABI_VERSION_MINOR 1u
+#define RF_ABI_VERSION_MINOR 2u
 #define RF_ABI_VERSION (((uint32_t)RF_ABI_VERSION_MAJOR << 16u) | (uint32_t)RF_ABI_VERSION_MINOR)
 
 #if defined(_WIN32) || defined(__CYGWIN__)
@@ -105,7 +105,17 @@ enum {
   RF_EVENT_THREAD_EXIT = 8u,
   RF_EVENT_METADATA = 9u,
   RF_EVENT_SEND = 10u,
-  RF_EVENT_RECV = 11u
+  RF_EVENT_RECV = 11u,
+  RF_EVENT_TRIGGER = 12u
+};
+
+/* --- Flight-Recorder Trigger Reasons (v1.2) --- */
+
+enum {
+  RF_TRIGGER_MONITOR_VIOLATED = 1u,
+  RF_TRIGGER_LATENCY_SPIKE = 2u,
+  RF_TRIGGER_HOST_API = 3u,
+  RF_TRIGGER_OPERATOR = 4u
 };
 
 /* --- Distributed Trace Context & Shared-Memory Constants (v1.1) --- */
@@ -548,6 +558,21 @@ RF_API rf_status_t RF_CALL rf_shm_publish(rf_shm_ring_t* ring, const rf_event_de
 RF_API rf_status_t RF_CALL rf_shm_mark_producer_exit(rf_shm_ring_t* ring);
 /** @brief Reads wait-free SHM ring counters and producer liveness into `out_stats`. */
 RF_API rf_status_t RF_CALL rf_shm_get_stats(const rf_shm_ring_t* ring, rf_shm_stats_t* out_stats);
+
+/* --- Flight-Recorder Dump Triggers (v1.2) --- */
+
+/**
+ * @brief Records an explicit `RF_EVENT_TRIGGER` event instructing downstream collectors to freeze
+ *        and dump the current rolling window. Preserves `errno` / `GetLastError()`.
+ */
+RF_API rf_status_t RF_CALL rf_recorder_trigger_dump(rf_recorder_t* rec, uint32_t reason_code,
+                                                    uint64_t* out_event_id);
+
+/**
+ * @brief Wait-free out-of-band dump trigger signal on a local SHM ring (`replayfold-agent`).
+ *        Zero locks, zero heap allocations, zero stall on host producer threads.
+ */
+RF_API rf_status_t RF_CALL rf_shm_trigger_dump(rf_shm_ring_t* ring, uint32_t reason_code);
 
 /* --- 1-Line Legacy C99 Probes & Compile-Out Mode --- */
 

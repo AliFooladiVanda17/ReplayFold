@@ -88,6 +88,8 @@ add_library(
   core/src/shm_ring.cpp
   core/src/stitch.cpp
   core/src/plugin.cpp
+  core/src/flight_recorder.cpp
+  core/src/time_travel.cpp
 )
 add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
