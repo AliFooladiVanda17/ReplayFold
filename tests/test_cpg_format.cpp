@@ -927,10 +927,15 @@ void TestEventRecordsAllKindsAndValidation() {
                                                   {}, MakeGapBlock(1U, 5U, 5U, 0U)),
                                 0U, limits, out_ev, err),
            Verdict::kClean);  // reason == 0
-  CHECK_NE(DecodeCpgEventRecord(BuildEventBodyRaw(1U, 1U, 5U, 7U, 0U, 0U, 0U, {}, {}, "g", {}, {},
+  CHECK_EQ(DecodeCpgEventRecord(BuildEventBodyRaw(1U, 1U, 5U, 7U, 0U, 0U, 0U, {}, {}, "g", {}, {},
                                                   {}, MakeGapBlock(1U, 5U, 5U, 6U)),
                                 0U, limits, out_ev, err),
-           Verdict::kClean);  // reason == 6
+           Verdict::kClean);  // reason == 6 (kWindowWrapped)
+  CHECK_EQ(out_ev.gap->drop_reason, replayfold::DropReason::kWindowWrapped);
+  CHECK_NE(DecodeCpgEventRecord(BuildEventBodyRaw(1U, 1U, 5U, 7U, 0U, 0U, 0U, {}, {}, "g", {}, {},
+                                                  {}, MakeGapBlock(1U, 5U, 5U, 7U)),
+                                0U, limits, out_ev, err),
+           Verdict::kClean);  // reason == 7
   CHECK_NE(DecodeCpgEventRecord(BuildEventBodyRaw(1U, 1U, 5U, 7U, 0U, 0U, 0U, {}, {}, "g", {}, {},
                                                   {}, MakeGapBlock(1U, 5U, 5U, 1U, 0x01U)),
                                 0U, limits, out_ev, err),
