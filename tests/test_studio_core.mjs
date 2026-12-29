@@ -9,11 +9,15 @@ import {
   computeEventLayout,
   computeStateDeltaClient,
   computeTopologyLayout,
+  deriveCiGateVerdict,
   deriveSummaryVerdict,
   escapePreviewText,
+  formatCiGateMarkdown,
   laneColorForActor,
+  matchPaletteQuery,
   shortDigest,
   tokenizeFormalLine,
+  tokenizeRfspecLine,
   triggerReasonPresentation,
   validateCounterfactualPatchForm,
   validatePluginPanelPayload,
@@ -316,4 +320,45 @@ test("M17 triggerReasonPresentation, computeStateDeltaClient, and validateCounte
   const ok = validateCounterfactualPatchForm({ target_event_id: "3", action: "delay_skew_ms", value: "50" });
   assert.equal(ok.ok, true);
   assert.equal(ok.patch.value, 50);
+});
+
+test("M18 tokenizeRfspecLine, deriveCiGateVerdict, formatCiGateMarkdown, matchPaletteQuery, and presets", () => {
+  const toks = tokenizeRfspecLine('invariant q_ok: state.size <= 4 # bound');
+  assert.ok(toks.some((t) => t.cls === "syn-kw" && t.text === "invariant"));
+  assert.ok(toks.some((t) => t.cls === "syn-op" && t.text === "<="));
+  assert.ok(toks.some((t) => t.cls === "syn-num" && t.text === "4"));
+  assert.ok(toks.some((t) => t.cls === "syn-com" && t.text.startsWith("#")));
+  const tempToks = tokenizeRfspecLine("conservation c: state.a == state.b + state.c");
+  assert.ok(tempToks.some((t) => t.cls === "syn-kw-temporal" && t.text === "conservation"));
+
+  const passV = deriveCiGateVerdict({
+    verdict: "PASS",
+    baseline_latency: { available: true, p50_us: 100, p99_us: 200 },
+    candidate_latency: { available: true, p50_us: 90, p99_us: 240 },
+  });
+  assert.equal(passV.label, "PASS");
+  assert.equal(passV.p50Delta.dir, "down");
+  assert.equal(passV.p99Delta.dir, "up");
+  assert.equal(passV.p99Delta.pct, 20);
+
+  const gapV = deriveCiGateVerdict({ verdict: "INCONCLUSIVE_DUE_TO_GAP" });
+  assert.equal(gapV.label, "GAP BLOCKED");
+  assert.equal(gapV.tone, "tone-warn");
+
+  const md = formatCiGateMarkdown({ verdict: "FAIL", baseline_label: "a", candidate_label: "b", diff_segments: 2 });
+  assert.match(md, /ReplayFold CI Regression Gate: \*\*FAIL\*\*/);
+
+  const matched = matchPaletteQuery("chaos", [
+    { label: "Bounded Queue Fault", detail: "queue" },
+    { label: "Chaos Explorer (PCT)", detail: "explore" },
+  ]);
+  assert.equal(matched.length, 1);
+  assert.deepEqual(matched[0].ranges, [[0, 5]]);
+
+  for (const preset of ["fault", "distributed", "formal", "compact"]) {
+    const panels = listAllPanels(getPresetTree(preset));
+    assert.ok(panels.includes("chaos"), `missing chaos in ${preset}`);
+    assert.ok(panels.includes("rfspec"), `missing rfspec in ${preset}`);
+    assert.ok(panels.includes("gate"), `missing gate in ${preset}`);
+  }
 });

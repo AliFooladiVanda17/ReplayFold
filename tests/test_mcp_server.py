@@ -280,6 +280,9 @@ class TestMcpServerEndToEnd(unittest.TestCase):
                     "replayfold_counterfactual",
                     "replayfold_list_plugins",
                     "replayfold_run_plugin",
+                    "replayfold_parse_spec",
+                    "replayfold_gate_report",
+                    "replayfold_export_otel",
                 },
             )
 

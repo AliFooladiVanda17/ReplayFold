@@ -247,3 +247,16 @@ else()
     PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Werror
   )
 endif()
+
+# --- Milestone 18: Chaos Explorer, .rfspec DSL, OTLP/Chrome Interop, CI Gate & Solver Prove ---
+
+add_executable(test_m18_core test_m18_core.cpp)
+target_include_directories(
+  test_m18_core
+  PRIVATE "${CMAKE_SOURCE_DIR}/core/src"
+)
+target_link_libraries(
+  test_m18_core
+  PRIVATE replayfold_core replayfold_warnings replayfold_sanitizers
+)
+add_test(NAME test_m18_core COMMAND test_m18_core)
