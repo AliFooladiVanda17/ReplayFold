@@ -319,11 +319,146 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
             ("trigger_threshold_us", "1000"),
         ],
     )
+    # 8. Milestone 18 real artifacts: .rfspec DSL, Chaos Explorer report + minimized bundle,
+    #    CI regression gate scorecards (pass + fail), and OTLP / Chrome Trace exports.
+    bq_rfspec = out_dir / "bounded_queue.rfspec"
+    bq_rfspec.write_text(
+        "\n".join(
+            [
+                '# ReplayFold declarative specification (.rfspec)',
+                'spec bounded_queue_rfspec "Bounded queue safety & conservation"',
+                'invariant queue_bounds: state.size >= 0 and state.size <= state.cap',
+                'conservation queue_conservation: state.enqueued == state.dequeued + state.size require_all',
+                'monotonic enqueued_mono: state.enqueued',
+                'monotonic dequeued_mono: state.dequeued',
+                'always non_negative_size: state.size >= 0',
+                'contract enqueue_step on "enqueue": pre state.size < state.cap; post state.size >= 0',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    ex_rfspec = out_dir / "exchange_risk.rfspec"
+    ex_rfspec.write_text(
+        "\n".join(
+            [
+                '# ReplayFold declarative specification (.rfspec)',
+                'spec exchange_risk_rfspec "Distributed exchange fill & position invariants"',
+                'invariant non_negative_position: state.position >= 0',
+                'invariant no_overfill: state.filled_qty <= state.ordered_qty',
+                'monotonic filled_mono: state.filled_qty',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    chaos_dir = out_dir / "chaos"
+    chaos_dir.mkdir(parents=True, exist_ok=True)
+    # explore returns 1 when a bug is found (expected!), so invoke via subprocess directly.
+    exp_res = subprocess.run(
+        [
+            str(cli),
+            "explore",
+            "--workload",
+            "bounded_queue",
+            "--seeds",
+            "1..40",
+            "--depth",
+            "2",
+            "--reorder-pct",
+            "25",
+            "--drop-pct",
+            "0",
+            "--all",
+            "--spec",
+            str(bq_rfspec),
+            "--out-dir",
+            str(chaos_dir),
+            "--force",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if exp_res.returncode not in (0, 1):
+        raise RuntimeError(f"explore failed ({exp_res.returncode}): {exp_res.stderr}\n{exp_res.stdout}")
+    if (chaos_dir / "explore_report.json").is_file():
+        (out_dir / "explore_report.json").write_bytes((chaos_dir / "explore_report.json").read_bytes())
+    if (chaos_dir / "chaos_win.rfbundle").is_file():
+        (out_dir / "chaos_win.rfbundle").write_bytes((chaos_dir / "chaos_win.rfbundle").read_bytes())
+    if (chaos_dir / "winning_minimized.rftb").is_file():
+        (out_dir / "chaos_minimized.rftb").write_bytes((chaos_dir / "winning_minimized.rftb").read_bytes())
+
+    # 2b. Latency-annotated pass/fail traces so CI Gate displays real proportional p50/p99 bars.
+    bq_pass_lat = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0,"lat_us":95}'),
+        pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0,"lat_us":110}'),
+        pack_event(3, 2, 1, 1, event_flags=1, causal_deps=[2], op_descriptor="enqueue", snapshot_bytes=b'{"size":2,"cap":4,"enqueued":2,"dequeued":0,"lat_us":125}'),
+        pack_event(4, 2, 2, 1, event_flags=1, causal_deps=[3], op_descriptor="dequeue", snapshot_bytes=b'{"size":1,"cap":4,"enqueued":2,"dequeued":1,"lat_us":108}'),
+        pack_event(5, 2, 3, 1, event_flags=1, causal_deps=[4], op_descriptor="dequeue", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":2,"dequeued":2,"lat_us":115}'),
+    ]
+    bq_fail_lat = [
+        pack_event(1, 1, 1, 6, event_flags=1, op_descriptor="init", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":0,"dequeued":0,"lat_us":105}'),
+        pack_event(2, 1, 2, 1, event_flags=1, causal_deps=[1], op_descriptor="enqueue", snapshot_bytes=b'{"size":1,"cap":4,"enqueued":1,"dequeued":0,"lat_us":160}'),
+        pack_event(3, 2, 1, 1, event_flags=1, causal_deps=[2], op_descriptor="enqueue", snapshot_bytes=b'{"size":5,"cap":4,"enqueued":2,"dequeued":0,"lat_us":340}'),
+        pack_event(4, 2, 2, 1, event_flags=1, causal_deps=[3], op_descriptor="dequeue", snapshot_bytes=b'{"size":1,"cap":4,"enqueued":2,"dequeued":1,"lat_us":210}'),
+        pack_event(5, 2, 3, 1, event_flags=1, causal_deps=[4], op_descriptor="dequeue", snapshot_bytes=b'{"size":0,"cap":4,"enqueued":2,"dequeued":2,"lat_us":185}'),
+    ]
+    bq_pass_lat_rftb = out_dir / "bounded_queue_pass_lat.rftb"
+    bq_fail_lat_rftb = out_dir / "bounded_queue_fail_lat.rftb"
+    write_rftb(bq_pass_lat_rftb, bq_pass_lat, [(1, "prod"), (2, "cons")], trace_id=111)
+    write_rftb(bq_fail_lat_rftb, bq_fail_lat, [(1, "prod"), (2, "cons")], trace_id=112)
+    run_cli(cli, "fold-cpg", str(bq_pass_lat_rftb), "--out", str(out_dir / "bounded_queue_pass_lat.rftf"), "--force")
+    run_cli(cli, "fold-cpg", str(bq_fail_lat_rftb), "--out", str(out_dir / "bounded_queue_fail_lat.rftf"), "--force")
+
+    # CI Gate reports (exit 0 = PASS, exit 1 = FAIL, exit 3 = INCONCLUSIVE_DUE_TO_GAP)
+    for gname, base_f, cand_f in (
+        ("gate_pass.json", bq_pass_lat_rftb, bq_pass_lat_rftb),
+        ("gate_fail.json", bq_pass_lat_rftb, bq_fail_lat_rftb),
+    ):
+        g_res = subprocess.run(
+            [
+                str(cli),
+                "gate",
+                str(base_f),
+                str(cand_f),
+                "--spec",
+                str(bq_rfspec),
+                "--max-diff-segments",
+                "0",
+                "--out",
+                str(out_dir / gname),
+                "--force",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        if g_res.returncode not in (0, 1, 3):
+            raise RuntimeError(f"gate failed ({g_res.returncode}): {g_res.stderr}\n{g_res.stdout}")
+
+    run_cli(
+        cli, "export-trace", str(bq_fail_rftb), "--format", "otlp", "--out", str(out_dir / "sample_otlp.json"), "--force"
+    )
+    run_cli(
+        cli,
+        "export-trace",
+        str(bq_fail_rftb),
+        "--format",
+        "chrome-trace",
+        "--out",
+        str(out_dir / "sample_chrome_trace.json"),
+        "--force",
+    )
+
     return {
         "out_dir": str(out_dir),
         "large_events": str(large_events),
         "distributed_exchange": "true" if has_exchange else "false",
         "flight_recorder_sample": "true",
+        "m18_artifacts": "true",
     }
 
 

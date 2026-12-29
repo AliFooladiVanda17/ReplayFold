@@ -170,7 +170,7 @@ def _tool_result(summary_text: str, structured: dict[str, object], *, is_error: 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "replayfold_list_artifacts",
-        "description": "List ReplayFold traces (.rftf, .rftb, .cpg, .jsonl), specs (.json), and proof bundles (.rfbundle) strictly inside allowlisted --root directories.",
+        "description": "List ReplayFold traces (.rftf, .rftb, .cpg, .jsonl), specs (.json, .rfspec), and proof bundles (.rfbundle) strictly inside allowlisted --root directories.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
@@ -228,7 +228,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "replayfold_check_invariants",
-        "description": "Evaluate a MonitorSpec v1 JSON spec against a trace and honestly report SATISFIED, VIOLATED, INCONCLUSIVE_DUE_TO_GAP, or CONFLICT (if cross-checked bundle disagrees).",
+        "description": "Evaluate a MonitorSpec v1 JSON or declarative .rfspec specification against a trace and honestly report SATISFIED, VIOLATED, INCONCLUSIVE_DUE_TO_GAP, or CONFLICT (if cross-checked bundle disagrees).",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
@@ -415,6 +415,55 @@ TOOLS: list[dict[str, Any]] = [
                 "trace": {"type": "string", "minLength": 1, "maxLength": 512},
                 "patches": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object"}},
                 "spec": {"type": "string", "minLength": 1, "maxLength": 512},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "replayfold_parse_spec",
+        "description": "Parse and validate a declarative .rfspec DSL file (or MonitorSpec v1 JSON) strictly inside allowlisted --root directories, returning canonical spec_hash and 1-based line:col rule locations (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["spec"],
+            "properties": {
+                "spec": {"type": "string", "minLength": 1, "maxLength": 512},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "replayfold_gate_report",
+        "description": "Evaluate a fail-closed CI regression gate comparing baseline vs candidate traces against a .rfspec or JSON spec with optional Merkle-diff and latency budgets (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["baseline", "candidate", "spec"],
+            "properties": {
+                "baseline": {"type": "string", "minLength": 1, "maxLength": 512},
+                "candidate": {"type": "string", "minLength": 1, "maxLength": 512},
+                "spec": {"type": "string", "minLength": 1, "maxLength": 512},
+                "max_diff_segments": {"type": "integer", "minimum": 0, "maximum": 1_000_000},
+                "max_p99_us": {"type": "integer", "minimum": 0, "maximum": 1_000_000_000},
+                "max_p99_regression_pct": {"type": "integer", "minimum": 0, "maximum": 100000},
+                "strict_gaps": {"type": "boolean"},
+                "enforce_causal_order": {"type": "boolean"},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "replayfold_export_otel",
+        "description": "Export a trace as Perfetto/Chrome Trace Event JSON or OpenTelemetry (OTLP) JSON (bounded preview read-only, or writes to an allowlisted .json out_path when --allow-write is enabled).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["trace", "format"],
+            "properties": {
+                "trace": {"type": "string", "minLength": 1, "maxLength": 512},
+                "format": {"type": "string", "enum": ["chrome-trace", "otlp"]},
+                "out_path": {"type": "string", "minLength": 1, "maxLength": 512},
+                "force": {"type": "boolean"},
                 "root_index": {"type": "integer", "minimum": 0},
             },
         },
@@ -1538,12 +1587,12 @@ def _handle_counterfactual(policy: ServerPolicy, args: dict[str, Any]) -> dict[s
         raise McpError(ERR_INVALID_PARAMS, "'patches' must be a non-empty array of at most 64 objects")
     if any(not isinstance(p, dict) for p in patches):
         raise McpError(ERR_INVALID_PARAMS, "each entry in 'patches' must be an object")
-    t_idx, trace_path = resolve_safe_read_path(policy, trace_rel, TRACE_EXTENSIONS, root_idx)
-    roots_used = [(t_idx, "trace")]
+    t_root, trace_path = resolve_safe_read_path(policy, trace_rel, TRACE_EXTENSIONS, root_idx)
+    roots_used = [(t_root.index, "trace")]
     spec_path: Path | None = None
     if spec_rel is not None:
-        s_idx, spec_path = resolve_safe_read_path(policy, spec_rel, SPEC_EXTENSIONS, root_idx)
-        roots_used.append((s_idx, "spec"))
+        s_root, spec_path = resolve_safe_read_path(policy, spec_rel, SPEC_EXTENSIONS, root_idx)
+        roots_used.append((s_root.index, "spec"))
     _ensure_same_root(roots_used)
     with tempfile.TemporaryDirectory(prefix="rf_mcp_cf_") as td:
         pf = Path(td) / "patches.json"
@@ -1572,6 +1621,152 @@ def _handle_counterfactual(policy: ServerPolicy, args: dict[str, Any]) -> dict[s
     )
 
 
+def _handle_parse_spec(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_args(args, allowed={"spec", "root_index"}, required={"spec"})
+    spec_rel = _req_str(args, "spec")
+    root_idx = _opt_root_index(args)
+    _, spec_path = resolve_safe_read_path(policy, spec_rel, SPEC_EXTENSIONS, root_idx)
+    rc, payload, stderr_text = run_cli_json(
+        policy.cli_bin,
+        ["parse-spec", str(spec_path)],
+        max_stdout_bytes=policy.max_stdout_bytes,
+        timeout_sec=policy.timeout_sec,
+    )
+    if rc != 0:
+        return _tool_result(
+            f"Spec parse failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    return _tool_result(
+        f"Parsed spec '{payload.get('spec_id')}' with {payload.get('rule_count')} rule(s) "
+        f"(hash {str(payload.get('spec_hash', ''))[:16]}...).",
+        payload,
+    )
+
+
+def _handle_gate_report(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_args(
+        args,
+        allowed={
+            "baseline",
+            "candidate",
+            "spec",
+            "max_diff_segments",
+            "max_p99_us",
+            "max_p99_regression_pct",
+            "strict_gaps",
+            "enforce_causal_order",
+            "root_index",
+        },
+        required={"baseline", "candidate", "spec"},
+    )
+    root_idx = _opt_root_index(args)
+    b_root, base_path = resolve_safe_read_path(policy, _req_str(args, "baseline"), TRACE_EXTENSIONS, root_idx)
+    c_root, cand_path = resolve_safe_read_path(policy, _req_str(args, "candidate"), TRACE_EXTENSIONS, root_idx)
+    s_root, spec_path = resolve_safe_read_path(policy, _req_str(args, "spec"), SPEC_EXTENSIONS, root_idx)
+    _ensure_same_root([(b_root.index, "baseline"), (c_root.index, "candidate"), (s_root.index, "spec")])
+    cli_args = ["gate", str(base_path), str(cand_path), "--spec", str(spec_path)]
+    if "max_diff_segments" in args and args["max_diff_segments"] is not None:
+        cli_args.extend(
+            ["--max-diff-segments", str(_opt_int(args, "max_diff_segments", 0, 0, 1_000_000))]
+        )
+    if "max_p99_us" in args and args["max_p99_us"] is not None:
+        cli_args.extend(["--max-p99-us", str(_opt_int(args, "max_p99_us", 0, 0, 1_000_000_000))])
+    if "max_p99_regression_pct" in args and args["max_p99_regression_pct"] is not None:
+        cli_args.extend(
+            ["--max-p99-regression-pct", str(_opt_int(args, "max_p99_regression_pct", 0, 0, 100000))]
+        )
+    if not _opt_bool(args, "strict_gaps", True):
+        cli_args.append("--no-strict-gaps")
+    if _opt_bool(args, "enforce_causal_order", False):
+        cli_args.append("--enforce-causal-order")
+    rc, payload, stderr_text = run_cli_json(
+        policy.cli_bin,
+        cli_args,
+        max_stdout_bytes=policy.max_stdout_bytes,
+        timeout_sec=policy.timeout_sec,
+    )
+    if rc not in (0, 1, 3) or "verdict" not in payload:
+        return _tool_result(
+            f"CI gate failed to run (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    verdict = str(payload.get("verdict", "UNKNOWN"))
+    return _tool_result(
+        f"CI Gate verdict={verdict} (exit {rc}) diff_segments={payload.get('diff_segments')} "
+        f"monitor={payload.get('monitor_status')}.",
+        {"exit_code": rc, **payload},
+    )
+
+
+def _handle_export_otel(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_args(
+        args,
+        allowed={"trace", "format", "out_path", "force", "root_index"},
+        required={"trace", "format"},
+    )
+    root_idx = _opt_root_index(args)
+    fmt = _opt_enum(args, "format", ("chrome-trace", "otlp"))
+    assert fmt is not None
+    t_root, trace_path = resolve_safe_read_path(policy, _req_str(args, "trace"), TRACE_EXTENSIONS, root_idx)
+    out_raw = _opt_str(args, "out_path")
+    force = _opt_bool(args, "force", False)
+    if out_raw is not None:
+        if not policy.allow_write:
+            raise McpError(
+                ERR_PERMISSION_DENIED,
+                "writing export output requires replayfold-mcp --allow-write",
+            )
+        o_root, out_path = resolve_safe_write_path(
+            policy, out_raw, frozenset({".json"}), root_index=root_idx, force=force
+        )
+        _ensure_same_root([(t_root.index, "trace"), (o_root.index, "out_path")])
+        cli_args = ["export-trace", str(trace_path), "--format", fmt, "--out", str(out_path)]
+        if force:
+            cli_args.append("--force")
+        rc, payload, stderr_text = run_cli_json(
+            policy.cli_bin,
+            cli_args,
+            max_stdout_bytes=policy.max_stdout_bytes,
+            timeout_sec=policy.timeout_sec,
+        )
+        if rc != 0:
+            return _tool_result(
+                f"Export failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+                {"exit_code": rc, "error": payload, "stderr": stderr_text},
+                is_error=True,
+            )
+        return _tool_result(f"Exported {fmt} trace to {out_raw} ({payload.get('events')} events).", payload)
+
+    with tempfile.TemporaryDirectory(prefix="rf_mcp_otel_") as td:
+        tmp_out = Path(td) / "export.json"
+        rc, payload, stderr_text = run_cli_json(
+            policy.cli_bin,
+            ["export-trace", str(trace_path), "--format", fmt, "--out", str(tmp_out), "--force"],
+            max_stdout_bytes=policy.max_stdout_bytes,
+            timeout_sec=policy.timeout_sec,
+        )
+        if rc != 0:
+            return _tool_result(
+                f"Export failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+                {"exit_code": rc, "error": payload, "stderr": stderr_text},
+                is_error=True,
+            )
+        preview, truncated = read_regular_text_bounded(tmp_out, MAX_TEXT_PREVIEW_BYTES)
+    return _tool_result(
+        f"Exported {fmt} preview ({len(preview)} chars{', truncated' if truncated else ''}).",
+        {
+            "format": fmt,
+            "events": payload.get("events"),
+            "bytes": payload.get("bytes"),
+            "preview": preview,
+            "truncated": truncated,
+        },
+    )
+
+
 _TOOL_HANDLERS = {
     "replayfold_list_artifacts": _handle_list_artifacts,
     "replayfold_trace_summary": _handle_trace_summary,
@@ -1589,6 +1784,9 @@ _TOOL_HANDLERS = {
     "replayfold_run_plugin": _handle_run_plugin,
     "replayfold_time_travel_step": _handle_time_travel_step,
     "replayfold_counterfactual": _handle_counterfactual,
+    "replayfold_parse_spec": _handle_parse_spec,
+    "replayfold_gate_report": _handle_gate_report,
+    "replayfold_export_otel": _handle_export_otel,
 }
 
 
