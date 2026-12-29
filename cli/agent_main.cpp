@@ -5,6 +5,7 @@
 #include "replayfold/fold.hpp"
 #include "replayfold/monitor.hpp"
 #include "replayfold/proof_bundle.hpp"
+#include "replayfold/rfspec.hpp"
 #include "replayfold/shm_ring.hpp"
 #include "replayfold/types.hpp"
 #include "safe_io.hpp"
@@ -299,9 +300,9 @@ int main(int argc, char** argv) {
       std::cerr << "error: failed to read spec: " << diag.message << "\n";
       return 2;
     }
-    if (replayfold::ParseMonitorSpecJson(
+    if (replayfold::ParseMonitorSpecAuto(
             std::string_view(reinterpret_cast<const char*>(spec_bytes.data()), spec_bytes.size()),
-            monitor_spec, diag) != replayfold::Verdict::kClean) {
+            spec_path_str, monitor_spec, diag) != replayfold::Verdict::kClean) {
       std::cerr << "error: invalid monitor spec: " << diag.message << "\n";
       return 2;
     }

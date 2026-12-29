@@ -90,6 +90,11 @@ add_library(
   core/src/plugin.cpp
   core/src/flight_recorder.cpp
   core/src/time_travel.cpp
+  core/src/rfspec.cpp
+  core/src/chaos_explore.cpp
+  core/src/otel_interop.cpp
+  core/src/ci_gate.cpp
+  core/src/solver_prove.cpp
 )
 add_library(ReplayFold::core ALIAS replayfold_core)
 target_compile_features(replayfold_core PUBLIC cxx_std_20)
