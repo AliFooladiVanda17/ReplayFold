@@ -36,9 +36,9 @@ rf_configure_noexc_nortti(legacy_worker_shared)
 target_include_directories(
   legacy_worker_shared
   PRIVATE
-    "${CMAKE_SOURCE_DIR}/sdk/c/include"
-    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
-    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+    "${PROJECT_SOURCE_DIR}/sdk/c/include"
+    "${PROJECT_SOURCE_DIR}/sdk/cpp/include"
+    "${PROJECT_SOURCE_DIR}/sdk/shims/include"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
@@ -74,9 +74,9 @@ target_compile_definitions(legacy_worker_disabled PRIVATE RF_STATIC REPLAYFOLD_D
 target_include_directories(
   legacy_worker_disabled
   PRIVATE
-    "${CMAKE_SOURCE_DIR}/sdk/c/include"
-    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
-    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+    "${PROJECT_SOURCE_DIR}/sdk/c/include"
+    "${PROJECT_SOURCE_DIR}/sdk/cpp/include"
+    "${PROJECT_SOURCE_DIR}/sdk/shims/include"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 

@@ -7,10 +7,10 @@ set_target_properties(
     C_EXTENSIONS OFF
     C_VISIBILITY_PRESET hidden
     OUTPUT_NAME protocol_decoder
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/official/protocol-decoder"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/official/protocol-decoder"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/plugins/official/protocol-decoder"
+    LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/plugins/official/protocol-decoder"
 )
-target_include_directories(rf_plugin_protocol_decoder PRIVATE "${CMAKE_SOURCE_DIR}/plugins/sdk")
+target_include_directories(rf_plugin_protocol_decoder PRIVATE "${PROJECT_SOURCE_DIR}/plugins/sdk")
 target_link_libraries(rf_plugin_protocol_decoder PRIVATE replayfold_c_warnings)
 if(MSVC)
   target_compile_options(rf_plugin_protocol_decoder PRIVATE /TC /W4 /WX)
@@ -20,22 +20,22 @@ endif()
 if(APPLE)
   target_link_options(
     rf_plugin_protocol_decoder
-    PRIVATE "-Wl,-exported_symbols_list,${CMAKE_SOURCE_DIR}/plugins/sdk/rf_plugin.exp"
+    PRIVATE "-Wl,-exported_symbols_list,${PROJECT_SOURCE_DIR}/plugins/sdk/rf_plugin.exp"
   )
   set_target_properties(
     rf_plugin_protocol_decoder
-    PROPERTIES LINK_DEPENDS "${CMAKE_SOURCE_DIR}/plugins/sdk/rf_plugin.exp"
+    PROPERTIES LINK_DEPENDS "${PROJECT_SOURCE_DIR}/plugins/sdk/rf_plugin.exp"
   )
 elseif(UNIX)
   target_link_options(
     rf_plugin_protocol_decoder
     PRIVATE
       "-Wl,--exclude-libs,ALL"
-      "-Wl,--version-script=${CMAKE_SOURCE_DIR}/plugins/sdk/rf_plugin.map"
+      "-Wl,--version-script=${PROJECT_SOURCE_DIR}/plugins/sdk/rf_plugin.map"
   )
   set_target_properties(
     rf_plugin_protocol_decoder
-    PROPERTIES LINK_DEPENDS "${CMAKE_SOURCE_DIR}/plugins/sdk/rf_plugin.map"
+    PROPERTIES LINK_DEPENDS "${PROJECT_SOURCE_DIR}/plugins/sdk/rf_plugin.map"
   )
 endif()
 add_custom_command(
@@ -43,7 +43,7 @@ add_custom_command(
   POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_CURRENT_SOURCE_DIR}/plugin.json"
-    "${CMAKE_BINARY_DIR}/plugins/official/protocol-decoder/plugin.json"
+    "${PROJECT_BINARY_DIR}/plugins/official/protocol-decoder/plugin.json"
 )
 if(REPLAYFOLD_ENABLE_INSTALL)
   install(
