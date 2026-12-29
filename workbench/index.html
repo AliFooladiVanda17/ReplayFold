@@ -1,237 +1,150 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-reduced-motion="false">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ReplayFold Studio — Causal DAG, Diff &amp; Proof Inspector</title>
+  <title>ReplayFold Workbench — Causal DAG, Distributed Diff &amp; Proof IDE</title>
+  <link rel="icon" type="image/svg+xml" href="/brand-mark.svg">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/motion.css">
   <link rel="stylesheet" href="/studio.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">RF</span>
-      <div class="brand-text">
-        <h1>ReplayFold Studio</h1>
-        <p class="subtitle">Local-only causal trace, Merkle diff &amp; <code>.rfbundle</code> inspector</p>
+  <div class="wb-shell">
+    <header class="menubar-shell">
+      <div class="mb-left">
+        <div class="mb-brand">
+          <img src="/brand-mark.svg" alt="">
+          <span>ReplayFold</span>
+        </div>
+        <nav id="menuBar" class="menubar" role="menubar" aria-label="Application menu"></nav>
       </div>
+      <div class="mb-center">
+        <button id="artifactChip" type="button" class="artifact-chip mono" title="Open Command Palette (Ctrl+Shift+P)">Welcome — Choose a sample or artifact</button>
+      </div>
+      <div class="mb-right">
+        <span id="pinnedVerdictBadge" class="badge" role="status" aria-live="polite">○ NO_MONITOR</span>
+        <button id="jumpViolationBtn" type="button" class="btn-subtle" disabled title="Jump to first violation (v)">Violation</button>
+        <select id="presetSelect" class="preset-select" aria-label="Dock layout preset">
+          <option value="fault">Fault Debugging</option>
+          <option value="distributed">Distributed Services</option>
+          <option value="formal">Formal Verification</option>
+          <option value="compact">Compact</option>
+        </select>
+        <button id="paletteBtn" type="button" class="icon-btn" title="Command Palette (Ctrl+Shift+P)" aria-label="Open Command Palette"></button>
+        <button id="motionBtn" type="button" class="icon-btn" title="Toggle Reduced Motion" aria-label="Toggle Reduced Motion"></button>
+        <button id="themeBtn" type="button" class="icon-btn" title="Toggle Dark/Light Theme (t)" aria-label="Toggle theme"></button>
+      </div>
+    </header>
+
+    <div class="wb-middle">
+      <aside id="activityBar" class="activity-bar" role="toolbar" aria-orientation="vertical" aria-label="Workbench views"></aside>
+      <main id="dockRoot" class="dock-root" aria-label="Dockable workspace"></main>
     </div>
 
-    <div class="preset-bar" role="group" aria-label="One-click sample and artifact switcher">
-      <button id="presetBqFaultBtn" type="button" class="pill-btn" data-preset="bq_fault">Bounded Queue Fault</button>
-      <button id="presetDiffBtn" type="button" class="pill-btn" data-preset="diff">Pass-vs-Fail Diff</button>
-      <button id="presetLargeBtn" type="button" class="pill-btn" data-preset="large">131k Folded Trace</button>
-      <button id="presetGapBtn" type="button" class="pill-btn" data-preset="gap">Gap-Inconclusive</button>
-      <button id="toggleFilesBtn" type="button" class="pill-btn" aria-expanded="false" aria-controls="fileDrawer">Local File…</button>
+    <footer id="statusBar" class="statusbar mono" role="contentinfo">
+      <div class="sb-group">
+        <span id="sbVerdict">○ NO_MONITOR</span>
+        <span id="sbArtifact">No artifact</span>
+        <span id="sbPlugins">Plugins: 0</span>
+        <span id="sbGit">Git: —</span>
+        <span id="sbTerminal">Terminal: locked</span>
+      </div>
+      <div class="sb-group">
+        <span id="sbLoading" class="loading-chip" hidden>Loading…</span>
+        <span id="sbDom">DOM: 0</span>
+        <span id="sbCanvas">Prims: 0</span>
+        <span id="sbPerf">0 ms</span>
+        <span id="sbFps">— fps</span>
+        <span>127.0.0.1</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="menuPopupLayer" hidden></div>
+  <div id="hoverTooltip" class="hover-tooltip" hidden></div>
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <dialog id="paletteDialog" aria-modal="true" aria-labelledby="paletteTitle">
+    <h2 id="paletteTitle" hidden>Command Palette</h2>
+    <input id="paletteInput" class="palette-input" type="text" placeholder="> command, : preset, # plugin, @ pos…" aria-label="Command palette search">
+    <ul id="paletteList" class="palette-list" role="listbox" aria-label="Matching commands"></ul>
+  </dialog>
+
+  <dialog id="pluginModal" aria-modal="true" aria-labelledby="pluginModalTitle">
+    <div class="dialog-head">
+      <h2 id="pluginModalTitle">Plugin Manager</h2>
+      <button id="closePluginModalBtn" type="button" class="btn-subtle">Close</button>
     </div>
+    <div id="pluginModalBody" class="dialog-body"></div>
+  </dialog>
 
-    <div class="topbar-actions">
-      <button id="toggleInspectorBtn" type="button" aria-expanded="true" aria-controls="inspectorDrawer" title="Toggle right-hand inspector (i)">Inspector</button>
-      <button id="themeBtn" type="button" aria-label="Toggle dark or light theme" title="Toggle theme (t)">Light</button>
-      <button id="helpBtn" type="button" aria-label="Show keyboard shortcuts and visual legend" title="Shortcuts &amp; Legend (?)">?</button>
-    </div>
-  </header>
-
-  <section id="fileDrawer" class="file-drawer" hidden aria-label="Manual local artifact selectors">
-    <div class="controls-row">
-      <label>Trace
-        <select id="traceSelect" aria-label="Select trace artifact"></select>
-      </label>
-      <label>Spec
-        <select id="specSelect" aria-label="Select monitor spec JSON"></select>
-      </label>
-      <label>Bundle
-        <select id="bundleSelect" aria-label="Select proof bundle artifact"></select>
-      </label>
-      <label>Diff Baseline
-        <select id="diffBaseSelect" aria-label="Select baseline trace for diff"></select>
-      </label>
-      <button id="loadBtn" type="button" class="btn-primary">Load Selection</button>
-    </div>
-  </section>
-
-  <section id="verdictBanner" class="verdict-banner tone-muted" role="status" aria-live="polite">
-    <span id="verdictBadge" class="badge">○ NO_MONITOR</span>
-    <span id="verdictText" class="verdict-text">Choose a sample above or open Local File… to inspect a trace or verified .rfbundle.</span>
-    <span id="loadingChip" class="loading-chip" hidden aria-live="polite">Loading…</span>
-    <div class="banner-actions">
-      <button id="jumpViolationBtn" type="button" disabled>Jump to Violation (v)</button>
-      <button id="collapseFoldBtn" type="button" disabled>Collapsed LOD (c)</button>
-    </div>
-  </section>
-
-  <nav class="tabs" role="tablist" aria-label="Studio views">
-    <button role="tab" aria-selected="true" data-tab="timeline" id="tab-timeline">1. Folded DAG &amp; Timeline</button>
-    <button role="tab" aria-selected="false" data-tab="cause" id="tab-cause">2. First-Violation &amp; Causal Cone</button>
-    <button role="tab" aria-selected="false" data-tab="diff" id="tab-diff">3. Merkle Trace Diff</button>
-    <button role="tab" aria-selected="false" data-tab="bundle" id="tab-bundle">4. Replay, Seams &amp; .rfbundle</button>
-  </nav>
-
-  <main class="workspace">
-    <section id="panel-timeline" class="panel active" role="tabpanel" aria-labelledby="tab-timeline">
-      <div class="panel-toolbar">
-        <span id="lodLabel" class="mono">LOD: blocks</span>
-        <div class="jump-group">
-          <label>Pos <input id="jumpInput" type="text" placeholder="0" size="9" aria-label="Jump to event position"></label>
-          <button id="jumpPosBtn" type="button">Go</button>
-          <button id="zoomOutBtn" type="button" aria-label="Zoom out">-</button>
-          <button id="zoomInBtn" type="button" aria-label="Zoom in">+</button>
-          <button id="prevPageBtn" type="button">Prev Blocks</button>
-          <button id="nextPageBtn" type="button">Next Blocks</button>
-        </div>
-      </div>
-
-      <div id="timelineGrid" class="timeline-grid">
-        <div class="timeline-main">
-          <div class="canvas-shell">
-            <canvas id="timelineCanvas" tabindex="0" aria-label="Interactive folded causal DAG and multi-thread swimlane timeline"></canvas>
-          </div>
-          <div id="timelineMeta" class="detail-strip mono">Click any folded block pill to expand its events on demand. Drag or use Arrow keys to pan, +/- to zoom, i for Inspector, ? for Legend.</div>
-        </div>
-
-        <aside id="inspectorDrawer" class="inspector-drawer" aria-label="Context inspector">
-          <div class="inspector-section">
-            <div class="section-head">
-              <h2>Active Artifact</h2>
-              <button id="copyRootBtn" type="button" class="btn-mini" disabled>Copy Root</button>
-            </div>
-            <dl id="inspectorArtifact" class="kv-list compact mono"></dl>
-          </div>
-          <div class="inspector-section">
-            <div class="section-head">
-              <h2>Selected Item</h2>
-            </div>
-            <dl id="inspectorSelection" class="kv-list compact mono"></dl>
-            <pre id="inspectorPayload" class="code-box compact-code">Click a folded block or event node to inspect details.</pre>
-          </div>
-          <div class="inspector-section">
-            <div class="section-head">
-              <h2>CLI Repro Command</h2>
-              <button id="copyCliBtn" type="button" class="btn-mini" disabled>Copy CLI</button>
-            </div>
-            <pre id="inspectorCli" class="code-box compact-code">—</pre>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <section id="panel-cause" class="panel" role="tabpanel" aria-labelledby="tab-cause">
-      <div class="split-grid">
-        <div class="card">
-          <h2>Monitor Verdict &amp; Discontinuity Honesty</h2>
-          <dl id="monitorSummary" class="kv-list mono"></dl>
-        </div>
-        <div class="card">
-          <h2>Backward Causal Cone</h2>
-          <div id="coneNotice" class="detail-strip mono">No active violation cone loaded.</div>
-          <ul id="coneList" class="list-box mono"></ul>
-        </div>
-      </div>
-    </section>
-
-    <section id="panel-diff" class="panel" role="tabpanel" aria-labelledby="tab-diff">
-      <div class="panel-toolbar">
-        <span id="diffStats" class="mono">Select a Diff Baseline (or click Pass-vs-Fail Diff above) to run Merkle Diff.</span>
-        <div class="jump-group">
-          <button id="runDiffBtn" type="button" class="btn-primary">Run Merkle Diff</button>
-          <button id="prevDiffBtn" type="button" disabled>Prev (p)</button>
-          <button id="nextDiffBtn" type="button" disabled>Next (n)</button>
-        </div>
-      </div>
-      <div class="canvas-shell short">
-        <canvas id="diffCanvas" aria-label="Merkle trace diff heatmap"></canvas>
-      </div>
-      <div class="split-grid">
-        <div class="card">
-          <h2>Divergent Ranges</h2>
-          <ul id="diffRangesList" class="list-box mono"></ul>
-        </div>
-        <div class="card">
-          <h2>First Divergent State Snapshot (Before / After)</h2>
-          <div class="side-by-side">
-            <div>
-              <h3>Baseline</h3>
-              <pre id="diffBaseSnapshot" class="code-box">—</pre>
-            </div>
-            <div>
-              <h3>Candidate</h3>
-              <pre id="diffCandSnapshot" class="code-box">—</pre>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="panel-bundle" class="panel" role="tabpanel" aria-labelledby="tab-bundle">
-      <div class="split-grid">
-        <div class="card">
-          <h2>Selected Event &amp; Seam Payload</h2>
-          <dl id="eventDetail" class="kv-list mono"></dl>
-          <h3>Input / Output / State</h3>
-          <pre id="eventPayloadBox" class="code-box">Select an event in the timeline view.</pre>
-        </div>
-        <div class="card">
-          <div class="section-head">
-            <h2>.rfbundle v1 Proof Certificate</h2>
-            <button id="copyBundleHashBtn" type="button" class="btn-mini" disabled>Copy Hash</button>
-          </div>
-          <dl id="bundleDetail" class="kv-list mono"></dl>
-          <div class="section-head sub-head">
-            <h3>Embedded TLA+ Preview</h3>
-            <button id="copyTlaBtn" type="button" class="btn-mini" disabled>Copy TLA+</button>
-          </div>
-          <pre id="tlaPreviewBox" class="code-box">—</pre>
-          <div class="section-head sub-head">
-            <h3>Embedded SMT-LIB2 Preview</h3>
-            <button id="copySmtBtn" type="button" class="btn-mini" disabled>Copy SMT</button>
-          </div>
-          <pre id="smtPreviewBox" class="code-box">—</pre>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="statusbar mono">
-    <span id="statNodes">DOM nodes: 0</span>
-    <span id="statCanvas">Canvas primitives: 0</span>
-    <span id="statEvents">Events: 0</span>
-    <span id="statLatency">Last query: 0 ms</span>
-    <span id="statRender">Render: 0 ms</span>
-    <span class="status-note">127.0.0.1 loopback only · zero external requests</span>
-  </footer>
-
-  <dialog id="helpDialog" aria-labelledby="helpDialogTitle">
+  <dialog id="helpDialog" aria-modal="true" aria-labelledby="helpDialogTitle">
     <div class="dialog-head">
       <h2 id="helpDialogTitle">Keyboard Shortcuts &amp; Visual Legend</h2>
       <button id="closeHelpBtn" type="button" class="btn-primary">Close</button>
     </div>
-    <div class="help-grid">
-      <div>
-        <h3>Visual Legend</h3>
-        <ul class="legend-list">
-          <li><span class="swatch swatch-fold" aria-hidden="true"></span><span><strong>Folded Block Pill</strong> — compressed RFTF leaf block with event count and digest prefix.</span></li>
-          <li><span class="swatch swatch-fault" aria-hidden="true"></span><span><strong>Fault / Violation Marker</strong> — block or event containing an invariant counterexample.</span></li>
-          <li><span class="swatch swatch-gap" aria-hidden="true"></span><span><strong>Hatched Gap / Truncation</strong> — dropped-event discontinuity or truncated payload; blocks false certification.</span></li>
-          <li><span class="swatch swatch-event" aria-hidden="true"></span><span><strong>Event Node &amp; Arrow</strong> — discrete actor event with directed happens-before dependency.</span></li>
-          <li><span class="swatch swatch-cone" aria-hidden="true"></span><span><strong>Backward Causal Cone</strong> — transitive predecessor chain contributing to the first violation.</span></li>
-          <li><span class="swatch swatch-cross" aria-hidden="true"></span><span><strong>Dashed Crossing Stub</strong> — causal edge entering or leaving the current expanded range.</span></li>
-        </ul>
-      </div>
-      <div>
-        <h3>Keyboard Shortcuts</h3>
-        <ul class="shortcut-list mono">
-          <li><kbd>1</kbd>–<kbd>4</kbd> Switch Studio views</li>
-          <li><kbd>i</kbd> Toggle right-hand Inspector drawer</li>
-          <li><kbd>←</kbd>/<kbd>→</kbd> or <kbd>A</kbd>/<kbd>D</kbd> Pan timeline</li>
-          <li><kbd>+</kbd>/<kbd>-</kbd> Zoom in / out</li>
-          <li><kbd>Home</kbd>/<kbd>End</kbd> Jump to start / end of window</li>
-          <li><kbd>v</kbd> Jump to first violation</li>
-          <li><kbd>c</kbd> Collapse expanded slice to LOD blocks</li>
-          <li><kbd>n</kbd>/<kbd>p</kbd> Next / previous range in Diff view</li>
-          <li><kbd>t</kbd> Toggle dark / light theme</li>
-          <li><kbd>?</kbd> Toggle this dialog (<kbd>Esc</kbd> closes)</li>
-        </ul>
+    <div class="dialog-body">
+      <div class="help-grid">
+        <div>
+          <h3>Visual Legend</h3>
+          <ul class="legend-list">
+            <li><span class="swatch swatch-fold" aria-hidden="true"></span><span><strong>Folded Block Pill</strong> — compressed RFTF leaf block with event count and digest prefix.</span></li>
+            <li><span class="swatch swatch-fault" aria-hidden="true"></span><span><strong>VIOLATED</strong> — concrete invariant counterexample witnessed.</span></li>
+            <li><span class="swatch swatch-gap" aria-hidden="true"></span><span><strong>INCONCLUSIVE_DUE_TO_GAP</strong> — hatched dropped-event discontinuity or truncation.</span></li>
+            <li><span class="swatch swatch-conflict" aria-hidden="true"></span><span><strong>CONFLICT</strong> — trace, spec, or .rfbundle binding mismatch.</span></li>
+            <li><span class="swatch swatch-event" aria-hidden="true"></span><span><strong>Event &amp; Edge</strong> — discrete actor event and happens-before arrow.</span></li>
+            <li><span class="swatch swatch-cone" aria-hidden="true"></span><span><strong>Backward Causal Cone</strong> — transitive predecessors contributing to first violation.</span></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Keyboard Shortcuts</h3>
+          <ul class="shortcut-list mono">
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> / <kbd>F1</kbd> Command Palette</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>4</kbd> Switch Dock Layout Presets</li>
+            <li><kbd>Alt</kbd>+<kbd>Arrows</kbd> Resize active splitter</li>
+            <li><kbd>Alt</kbd>+<kbd>M</kbd> Maximize / restore active panel</li>
+            <li><kbd>Alt</kbd>+<kbd>X</kbd> Close active tab (<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> reopen)</li>
+            <li><kbd>Ctrl</kbd>+<kbd>`</kbd> Focus / open Terminal panel</li>
+            <li><kbd>←</kbd>/<kbd>→</kbd> or <kbd>A</kbd>/<kbd>D</kbd> Pan Timeline · <kbd>+</kbd>/<kbd>-</kbd> Zoom</li>
+            <li><kbd>v</kbd> Jump to Violation · <kbd>c</kbd> Collapse to LOD</li>
+            <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> Run Merkle Diff · <kbd>n</kbd>/<kbd>p</kbd> Next/Prev</li>
+            <li><kbd>t</kbd> Toggle Theme · <kbd>?</kbd> Shortcuts &amp; Legend</li>
+          </ul>
+        </div>
       </div>
     </div>
+  </dialog>
+
+  <dialog id="aboutDialog" aria-modal="true" aria-labelledby="aboutDialogTitle">
+    <div class="dialog-head">
+      <h2 id="aboutDialogTitle">About ReplayFold Workbench</h2>
+      <button id="closeAboutBtn" type="button" class="btn-primary">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div class="about-layout">
+        <div class="about-emblem">
+          <img src="/brand-mark.svg" alt="ReplayFold brand mark">
+        </div>
+        <h3 class="welcome-title">ReplayFold</h3>
+        <p class="welcome-sub">Deterministic causal trace recording, equivalence-preserving folding, fault minimization, formal proof bundles, and multi-language SDKs.</p>
+        <div class="about-meta">
+          <span class="badge tone-info">v0.1.0</span>
+          <span class="badge">MIT License</span>
+          <span class="badge tone-ok">100% Offline</span>
+          <span class="badge">Zero-CDN CSP</span>
+        </div>
+        <p id="aboutRuntimeInfo" class="mono"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="moveTabDialog" aria-modal="true" aria-labelledby="moveTabTitle">
+    <div class="dialog-head">
+      <h2 id="moveTabTitle">Move Active Tab</h2>
+      <button id="closeMoveTabBtn" type="button" class="btn-subtle">Close</button>
+    </div>
+    <div id="moveTabBody" class="dialog-body"></div>
   </dialog>
 
   <script type="module" src="/studio.js"></script>

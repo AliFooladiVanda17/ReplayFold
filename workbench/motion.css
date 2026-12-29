@@ -1,0 +1,76 @@
+@keyframes rf-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rf-palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rf-bar-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.menu-popup:not([hidden]) {
+  animation: rf-menu-in 140ms cubic-bezier(0.2, 0, 0, 1);
+  transform-origin: top left;
+}
+
+dialog[open] {
+  animation: rf-palette-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dock-splitter::after {
+  transition:
+    background-color 120ms ease-out,
+    opacity 120ms ease-out;
+}
+
+.dock-drop-preview {
+  transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.loading-chip:not([hidden]) {
+  animation: rf-bar-pulse 1100ms ease-in-out infinite;
+}
+
+.toast:not([hidden]) {
+  animation: rf-menu-in 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+  animation-iteration-count: 1 !important;
+}
