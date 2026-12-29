@@ -388,6 +388,37 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "replayfold_time_travel_step",
+        "description": "Inspect a trace at any 0-based step index with key-level state diffs and watch-key evaluations (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["trace"],
+            "properties": {
+                "trace": {"type": "string", "minLength": 1, "maxLength": 512},
+                "index": {"type": "integer", "minimum": 0},
+                "watch": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+                "stride": {"type": "integer", "minimum": 1, "maximum": 4096},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
+    {
+        "name": "replayfold_counterfactual",
+        "description": "Apply declarative seam patches (drop, duplicate, delay_skew_ms, inject_error, override_rng, mutate_payload) to a copy of a trace, compute Original vs. Counterfactual RFC 6962 Merkle diff and monitor verdict delta. Strictly gated behind --allow-exec.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["trace", "patches"],
+            "properties": {
+                "trace": {"type": "string", "minLength": 1, "maxLength": 512},
+                "patches": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object"}},
+                "spec": {"type": "string", "minLength": 1, "maxLength": 512},
+                "root_index": {"type": "integer", "minimum": 0},
+            },
+        },
+    },
 ]
 
 
@@ -1444,6 +1475,103 @@ def _handle_run_plugin(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, 
     return _tool_result(f"Executed plugin '{plugin_id}' command '{command}'.", payload)
 
 
+def _handle_time_travel_step(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_args(
+        args,
+        allowed={"trace", "index", "watch", "stride", "root_index"},
+        required={"trace"},
+    )
+    root_idx = _opt_root_index(args)
+    trace_rel = _req_str(args, "trace")
+    idx = _opt_int(args, "index", 0, 0, 100_000_000)
+    stride = _opt_int(args, "stride", 16, 1, 4096)
+    watch_raw = args.get("watch")
+    watch_keys: list[str] = []
+    if watch_raw is not None:
+        if not isinstance(watch_raw, list) or len(watch_raw) > 32:
+            raise McpError(ERR_INVALID_PARAMS, "'watch' must be an array of at most 32 strings")
+        for wk in watch_raw:
+            if (
+                not isinstance(wk, str)
+                or not wk
+                or len(wk) > 128
+                or "," in wk
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in wk)
+            ):
+                raise McpError(ERR_INVALID_PARAMS, "invalid watch key")
+            watch_keys.append(wk)
+    _, trace_path = resolve_safe_read_path(policy, trace_rel, TRACE_EXTENSIONS, root_idx)
+    cli_args = ["step", str(trace_path), "--index", str(idx), "--stride", str(stride)]
+    if watch_keys:
+        cli_args.extend(["--watch", ",".join(watch_keys)])
+    rc, payload, stderr_text = run_cli_json(
+        policy.cli_bin, cli_args, max_stdout_bytes=policy.max_stdout_bytes, timeout_sec=policy.timeout_sec
+    )
+    if rc != 0:
+        return _tool_result(
+            f"Time-travel step failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    return _tool_result(
+        f"Step {payload.get('step_index')}/{payload.get('total_events')}: {len(payload.get('deltas', []))} state delta(s).",
+        payload,
+    )
+
+
+def _handle_counterfactual(policy: ServerPolicy, args: dict[str, Any]) -> dict[str, Any]:
+    if not policy.allow_exec:
+        raise McpError(
+            ERR_PERMISSION_DENIED,
+            "replayfold_counterfactual is disabled by default; restart replayfold-mcp with --allow-exec",
+        )
+    _validate_args(
+        args,
+        allowed={"trace", "patches", "spec", "root_index"},
+        required={"trace", "patches"},
+    )
+    root_idx = _opt_root_index(args)
+    trace_rel = _req_str(args, "trace")
+    spec_rel = _opt_str(args, "spec")
+    patches = args.get("patches")
+    if not isinstance(patches, list) or not patches or len(patches) > 64:
+        raise McpError(ERR_INVALID_PARAMS, "'patches' must be a non-empty array of at most 64 objects")
+    if any(not isinstance(p, dict) for p in patches):
+        raise McpError(ERR_INVALID_PARAMS, "each entry in 'patches' must be an object")
+    t_idx, trace_path = resolve_safe_read_path(policy, trace_rel, TRACE_EXTENSIONS, root_idx)
+    roots_used = [(t_idx, "trace")]
+    spec_path: Path | None = None
+    if spec_rel is not None:
+        s_idx, spec_path = resolve_safe_read_path(policy, spec_rel, SPEC_EXTENSIONS, root_idx)
+        roots_used.append((s_idx, "spec"))
+    _ensure_same_root(roots_used)
+    with tempfile.TemporaryDirectory(prefix="rf_mcp_cf_") as td:
+        pf = Path(td) / "patches.json"
+        pf.write_text(
+            json.dumps({"patches": patches}, separators=(",", ":"), allow_nan=False),
+            encoding="utf-8",
+            newline="\n",
+        )
+        cli_args = ["counterfactual", str(trace_path), "--patches", str(pf)]
+        if spec_path is not None:
+            cli_args.extend(["--spec", str(spec_path)])
+        rc, payload, stderr_text = run_cli_json(
+            policy.cli_bin, cli_args, max_stdout_bytes=policy.max_stdout_bytes, timeout_sec=policy.timeout_sec
+        )
+    if rc != 0:
+        return _tool_result(
+            f"Counterfactual replay failed (exit {rc}): {stderr_text or payload.get('verdict', 'error')}",
+            {"exit_code": rc, "error": payload, "stderr": stderr_text},
+            is_error=True,
+        )
+    return _tool_result(
+        f"Counterfactual diff: identical={payload.get('identical_merkle')}, "
+        f"first_div={payload.get('first_divergence_step')}, "
+        f"verdict={payload.get('original_verdict')}->{payload.get('counterfactual_verdict')}.",
+        payload,
+    )
+
+
 _TOOL_HANDLERS = {
     "replayfold_list_artifacts": _handle_list_artifacts,
     "replayfold_trace_summary": _handle_trace_summary,
@@ -1459,6 +1587,8 @@ _TOOL_HANDLERS = {
     "replayfold_replay": _handle_replay,
     "replayfold_list_plugins": _handle_list_plugins,
     "replayfold_run_plugin": _handle_run_plugin,
+    "replayfold_time_travel_step": _handle_time_travel_step,
+    "replayfold_counterfactual": _handle_counterfactual,
 }
 
 

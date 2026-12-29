@@ -58,7 +58,7 @@ bool IsPowerOfTwo(std::size_t value) noexcept {
 bool IsValidEventKind(CpgEventKind kind) noexcept {
   const auto raw = static_cast<std::uint8_t>(kind);
   return raw >= static_cast<std::uint8_t>(CpgEventKind::kOp) &&
-         raw <= static_cast<std::uint8_t>(CpgEventKind::kRecv);
+         raw <= static_cast<std::uint8_t>(CpgEventKind::kTrigger);
 }
 
 bool IsValidClockTag(ClockTag tag) noexcept {
@@ -68,7 +68,7 @@ bool IsValidClockTag(ClockTag tag) noexcept {
 
 bool IsValidDropReasonByte(std::uint8_t raw) noexcept {
   return raw >= static_cast<std::uint8_t>(DropReason::kRingFull) &&
-         raw <= static_cast<std::uint8_t>(DropReason::kConsumerError);
+         raw <= static_cast<std::uint8_t>(DropReason::kWindowWrapped);
 }
 
 // Zero-allocation strict RFC 3629 UTF-8 validator rejecting control chars (< 0x20 or 0x7F).

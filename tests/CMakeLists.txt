@@ -178,6 +178,11 @@ add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
 replayfold_add_test_executable(test_distributed test_distributed.cpp)
 target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)
 
+# --- Milestone 17: Flight Recorder, Time-Travel & Counterfactual Replay ---
+
+replayfold_add_test_executable(test_flight_and_time_travel test_flight_and_time_travel.cpp)
+target_link_libraries(test_flight_and_time_travel PRIVATE replayfold_c_static Threads::Threads)
+
 # --- Milestone 15: Native C99 Plugin ABI & Protocol Decoder Fuzz Test ---
 
 add_executable(

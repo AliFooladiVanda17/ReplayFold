@@ -547,7 +547,9 @@ void TestDistributedStitchOrphanDuplicateAndIsolatedReplay() {
 }
 
 void TestC99V11ApiSmoke() {
-  CHECK_EQ(rf_abi_version(), (1u << 16u) | 1u);
+  CHECK_EQ(rf_abi_version(), RF_ABI_VERSION);
+  CHECK_EQ(RF_ABI_VERSION_MAJOR, 1u);
+  CHECK_TRUE(RF_ABI_VERSION_MINOR >= 1u);
   rf_trace_ctx_t tx;
   rf_trace_ctx_t rx;
   CHECK_EQ(rf_trace_ctx_init(&tx, 0u, 777u, 11u, 22u, 1798000000000000ULL, 3u,

@@ -140,7 +140,7 @@ bool IsKnownChunkType(std::uint16_t chunk_type) noexcept {
 
 bool IsValidEventKind(std::uint8_t raw) noexcept {
   return raw >= static_cast<std::uint8_t>(CpgEventKind::kOp) &&
-         raw <= static_cast<std::uint8_t>(CpgEventKind::kRecv);
+         raw <= static_cast<std::uint8_t>(CpgEventKind::kTrigger);
 }
 
 bool IsValidClockTag(std::uint8_t raw) noexcept {
@@ -149,7 +149,7 @@ bool IsValidClockTag(std::uint8_t raw) noexcept {
 
 bool IsValidDropReason(std::uint8_t raw) noexcept {
   return raw >= static_cast<std::uint8_t>(DropReason::kRingFull) &&
-         raw <= static_cast<std::uint8_t>(DropReason::kConsumerError);
+         raw <= static_cast<std::uint8_t>(DropReason::kWindowWrapped);
 }
 
 bool ValidateUtf8NoControl(std::string_view text, std::string_view field_name, Diagnostic& error) {
@@ -206,7 +206,7 @@ Verdict ValidateGap(const CpgGapMetadata& gap, std::uint64_t seq_in_actor, Event
   }
   if (!IsValidDropReason(static_cast<std::uint8_t>(gap.drop_reason))) {
     return SetError(Verdict::kMalformedInput, error, "invalid_gap_metadata",
-                    "gap drop_reason must be in [1..5]", event_id);
+                    "gap drop_reason must be in [1..6]", event_id);
   }
   return Verdict::kClean;
 }
@@ -252,7 +252,7 @@ Verdict ValidateEventSemantics(const CpgEvent& event, std::uint32_t feature_flag
   }
   if (!IsValidEventKind(static_cast<std::uint8_t>(event.kind))) {
     return SetError(Verdict::kMalformedInput, error, "invalid_event_kind",
-                    "event kind must be in [1..9]", event.event_id);
+                    "event kind must be in [1..12]", event.event_id);
   }
   if (event.actor_id == 0ULL && event.kind != CpgEventKind::kMetadata) {
     return SetError(Verdict::kMalformedInput, error, "invalid_actor_id",
@@ -654,6 +654,8 @@ std::string_view ToString(CpgEventKind kind) noexcept {
       return "send";
     case CpgEventKind::kRecv:
       return "recv";
+    case CpgEventKind::kTrigger:
+      return "trigger";
   }
   return "unknown";
 }
@@ -684,6 +686,8 @@ std::string_view ToString(DropReason reason) noexcept {
       return "shutdown_flush";
     case DropReason::kConsumerError:
       return "consumer_error";
+    case DropReason::kWindowWrapped:
+      return "window_wrapped";
   }
   return "unknown";
 }
@@ -964,7 +968,7 @@ Verdict DecodeCpgEventRecord(std::span<const std::uint8_t> record_body, std::uin
   }
   if (!IsValidEventKind(raw_kind)) {
     return SetError(Verdict::kMalformedInput, error, "invalid_event_kind",
-                    "event kind must be in [1..9]", event_id);
+                    "event kind must be in [1..12]", event_id);
   }
   if (!IsValidClockTag(raw_clock_tag)) {
     return SetError(Verdict::kMalformedInput, error, "invalid_clock_tag",
@@ -1025,7 +1029,7 @@ Verdict DecodeCpgEventRecord(std::span<const std::uint8_t> record_body, std::uin
     const std::uint8_t raw_reason = gp[24];
     if (!IsValidDropReason(raw_reason)) {
       return SetError(Verdict::kMalformedInput, error, "invalid_gap_metadata",
-                      "gap drop_reason must be in [1..5]", event_id);
+                      "gap drop_reason must be in [1..6]", event_id);
     }
     CpgGapMetadata gap;
     gap.dropped_count = ReadLe64(gp + 0U);

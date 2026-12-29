@@ -89,6 +89,7 @@ enum class CpgEventKind : std::uint8_t {
   kMetadata = 9U,
   kSend = 10U,
   kRecv = 11U,
+  kTrigger = 12U,
 };
 
 enum class ClockTag : std::uint8_t {
@@ -104,6 +105,7 @@ enum class DropReason : std::uint8_t {
   kMixed = 3U,
   kShutdownFlush = 4U,
   kConsumerError = 5U,
+  kWindowWrapped = 6U,
 };
 
 enum class CpgEofStatus : std::uint8_t {

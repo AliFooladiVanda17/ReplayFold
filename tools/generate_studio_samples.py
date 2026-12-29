@@ -24,6 +24,7 @@ from test_cpg_oracle import (  # noqa: E402
     CHUNK_ACTOR_TABLE,
     CHUNK_EOF_TRAILER,
     CHUNK_EVENTS,
+    CHUNK_METADATA,
     DROP_RING_FULL,
     KIND_DISCONTINUITY_GAP,
     crc32c,
@@ -31,9 +32,29 @@ from test_cpg_oracle import (  # noqa: E402
     pack_event,
 )
 
+DROP_WINDOW_WRAPPED = 6
+KIND_TRIGGER = 12
+
+
+def _pack_metadata_chunk(entries: list[tuple[str, str]]) -> bytes:
+    body = bytearray()
+    for k, v in entries:
+        kb = k.encode("utf-8")
+        vb = v.encode("utf-8")
+        body.extend(struct.pack("<H", len(kb)))
+        body.extend(kb)
+        body.extend(struct.pack("<I", len(vb)))
+        body.extend(vb)
+    return pack_chunk(CHUNK_METADATA, 0, len(entries), bytes(body))
+
 
 def write_rftb(
-    out_path: Path, events: list[bytes], actors: list[tuple[int, str]], trace_id: int, gap_count: int = 0
+    out_path: Path,
+    events: list[bytes],
+    actors: list[tuple[int, str]],
+    trace_id: int,
+    gap_count: int = 0,
+    metadata: list[tuple[str, str]] | None = None,
 ) -> None:
     hdr_wo_crc = struct.pack(
         "<4sHHHHHHIHHQQQI8x", b"RFTB", 1, 0, 1, 0, 64, 0, 0, 1, 0, trace_id, 17, 0, 65536
@@ -45,11 +66,14 @@ def write_rftb(
         actor_payload.extend(struct.pack("<QH", aid, len(lb)))
         actor_payload.extend(lb)
     actor_chunk = pack_chunk(CHUNK_ACTOR_TABLE, 0, len(actors), bytes(actor_payload))
+    extra_chunks = [_pack_metadata_chunk(metadata)] if metadata else []
     events_chunk = pack_chunk(CHUNK_EVENTS, 0, len(events), b"".join(events))
-    off_trailer = len(header) + len(actor_chunk) + len(events_chunk)
-    trailer_payload = struct.pack("<QQQQQ4s", len(events), gap_count, 2, 0, off_trailer, b"RFTE")
+    off_trailer = len(header) + len(actor_chunk) + sum(len(c) for c in extra_chunks) + len(events_chunk)
+    trailer_payload = struct.pack(
+        "<QQQQQ4s", len(events), gap_count, 2 + len(extra_chunks), 0, off_trailer, b"RFTE"
+    )
     trailer_chunk = pack_chunk(CHUNK_EOF_TRAILER, 0, 0, trailer_payload)
-    out_path.write_bytes(header + actor_chunk + events_chunk + trailer_chunk)
+    out_path.write_bytes(header + actor_chunk + b"".join(extra_chunks) + events_chunk + trailer_chunk)
 
 
 def run_cli(cli: Path, *args: str) -> None:
@@ -258,10 +282,48 @@ def generate_samples(out_dir: Path, cli: Path, large_events: int = 131072) -> di
 
     # 6. Real 4-process distributed exchange (clean + duplicate-fill fault) when built alongside CLI
     has_exchange = _generate_distributed_exchange(out_dir, cli)
+
+    # 7. Flight-Recorder wrapped-window dump (honest kWindowWrapped leading gap + latency spike trigger)
+    fr_evs = [
+        pack_event(
+            900001,
+            0xFFFFFF0000000001,
+            128,
+            KIND_DISCONTINUITY_GAP,
+            op_descriptor="window_wrapped",
+            gap=(128, 1, 128, DROP_WINDOW_WRAPPED),
+        ),
+        pack_event(129, 1, 10, 6, event_flags=1, op_descriptor="match_state", snapshot_bytes=b'{"pos":10,"cash":5000,"lat_us":140}'),
+        pack_event(130, 2, 10, 6, event_flags=1, causal_deps=[129], op_descriptor="hub_fwd_order", snapshot_bytes=b'{"pos":10,"cash":5000,"lat_us":820}'),
+        pack_event(131, 1, 11, KIND_TRIGGER, event_flags=1, causal_deps=[130], op_descriptor="flight_trigger", input_bytes=b'{"reason":"latency_spike"}', snapshot_bytes=b'{"pos":12,"cash":4800,"lat_us":2450}'),
+        pack_event(132, 3, 10, 6, event_flags=1, causal_deps=[131], op_descriptor="risk_state", snapshot_bytes=b'{"pos":12,"cash":4800,"lat_us":190}'),
+    ]
+    write_rftb(
+        out_dir / "flight_wrapped_dump.rftb",
+        fr_evs,
+        [
+            (1, "matching_core"),
+            (2, "message_hub"),
+            (3, "risk_service"),
+            (0xFFFFFF0000000001, "flight_gap"),
+        ],
+        trace_id=777,
+        gap_count=1,
+        metadata=[
+            ("flight_recorder", "1"),
+            ("window_wrapped", "1"),
+            ("evicted_events", "128"),
+            ("trigger_reason", "latency_spike"),
+            ("trigger_event_id", "131"),
+            ("trigger_latency_us", "2450"),
+            ("trigger_threshold_us", "1000"),
+        ],
+    )
     return {
         "out_dir": str(out_dir),
         "large_events": str(large_events),
         "distributed_exchange": "true" if has_exchange else "false",
+        "flight_recorder_sample": "true",
     }
 
 

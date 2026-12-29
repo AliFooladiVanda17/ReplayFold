@@ -25,6 +25,7 @@ _rf_recorder_record_event
 _rf_recorder_record_op
 _rf_recorder_record_recv
 _rf_recorder_record_send
+_rf_recorder_trigger_dump
 _rf_replay_close
 _rf_replay_event_count
 _rf_replay_next_event
@@ -42,6 +43,7 @@ _rf_shm_get_stats
 _rf_shm_mark_producer_exit
 _rf_shm_open
 _rf_shm_publish
+_rf_shm_trigger_dump
 _rf_status_string
 _rf_trace_ctx_decode_wire32
 _rf_trace_ctx_encode_wire32

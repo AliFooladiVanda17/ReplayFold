@@ -1,6 +1,7 @@
 #include "pal.hpp"
 #include "replayfold/cpg_format.hpp"
 #include "replayfold/distributed.hpp"
+#include "replayfold/flight_recorder.hpp"
 #include "replayfold/fold.hpp"
 #include "replayfold/monitor.hpp"
 #include "replayfold/proof_bundle.hpp"
@@ -12,8 +13,10 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -22,6 +25,25 @@
 #include <vector>
 
 namespace {
+
+bool ParseStrictU64(std::string_view s, std::uint64_t& out) noexcept {
+  if (s.empty()) {
+    return false;
+  }
+  std::uint64_t v = 0ULL;
+  for (const char ch : s) {
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+    const std::uint64_t d = static_cast<std::uint64_t>(ch - '0');
+    if (v > (std::numeric_limits<std::uint64_t>::max() - d) / 10ULL) {
+      return false;
+    }
+    v = v * 10ULL + d;
+  }
+  out = v;
+  return true;
+}
 
 volatile std::sig_atomic_t g_stop = 0;
 
@@ -49,6 +71,19 @@ struct RingCollector {
   std::filesystem::path rftf_path;
   std::filesystem::path bundle_path;
   replayfold::MonitorStatus monitor_status = replayfold::MonitorStatus::kSatisfied;
+  // 24/7 Flight-Recorder state (used only when --flight-recorder is active).
+  std::unique_ptr<replayfold::FlightRecorderWindow> fr_window;
+  std::unique_ptr<replayfold::HopLatencyTracker> fr_latency;
+  std::deque<replayfold::CpgEvent> fr_mon_events;
+  std::deque<std::uint64_t> fr_mon_sizes;
+  std::uint64_t fr_mon_bytes = 0ULL;
+  std::uint64_t fr_last_trigger_epoch = 0ULL;
+  bool fr_triggered = false;
+  std::size_t fr_tail_remaining = 0U;
+  bool fr_dumped = false;
+  replayfold::FlightTriggerInfo fr_trigger_info;
+  replayfold::FlightDumpSummary fr_dump_summary;
+  std::uint64_t fr_actor_seq_overflow = 0ULL;
 };
 
 constexpr std::size_t kMaxTraceCtxChunkEntries = 200000U;
@@ -158,6 +193,8 @@ void PrintUsage() {
                "                        [--max-events N] [--idle-exit-ms N]\n"
                "                        [--create-rings] [--fold] [--spec <monitor.json>] "
                "[--bundle] [--force]\n"
+               "                        [--flight-recorder [--window-events N] [--window-bytes M]\n"
+               "                         [--post-trigger-events K] [--trigger-latency-us U]]\n"
                "Note: --ring accepts <name> or <name>:<node_id>:<service>.\n";
 }
 
@@ -175,6 +212,8 @@ int main(int argc, char** argv) {
   bool do_bundle = false;
   bool force = false;
   bool create_rings = false;
+  bool flight_recorder = false;
+  replayfold::FlightRecorderConfig fr_cfg;
   std::string spec_path_str;
 
   for (int i = 1; i < argc; ++i) {
@@ -196,6 +235,32 @@ int main(int argc, char** argv) {
       idle_exit_ms = std::strtoull(argv[++i], nullptr, 10);
     } else if (arg == "--spec" && i + 1 < argc) {
       spec_path_str = argv[++i];
+    } else if (arg == "--window-events" && i + 1 < argc) {
+      std::uint64_t val = 0ULL;
+      if (!ParseStrictU64(argv[++i], val) || val == 0ULL) {
+        std::cerr << "error: invalid --window-events (must be positive integer)\n";
+        return 2;
+      }
+      fr_cfg.window_events = static_cast<std::size_t>(val);
+    } else if (arg == "--window-bytes" && i + 1 < argc) {
+      if (!ParseStrictU64(argv[++i], fr_cfg.window_bytes) || fr_cfg.window_bytes < 64ULL) {
+        std::cerr << "error: invalid --window-bytes (must be integer >= 64)\n";
+        return 2;
+      }
+    } else if (arg == "--post-trigger-events" && i + 1 < argc) {
+      std::uint64_t val = 0ULL;
+      if (!ParseStrictU64(argv[++i], val)) {
+        std::cerr << "error: invalid --post-trigger-events (must be non-negative integer)\n";
+        return 2;
+      }
+      fr_cfg.post_trigger_events = static_cast<std::size_t>(val);
+    } else if (arg == "--trigger-latency-us" && i + 1 < argc) {
+      if (!ParseStrictU64(argv[++i], fr_cfg.trigger_latency_us)) {
+        std::cerr << "error: invalid --trigger-latency-us (must be non-negative integer)\n";
+        return 2;
+      }
+    } else if (arg == "--flight-recorder") {
+      flight_recorder = true;
     } else if (arg == "--fold") {
       do_fold = true;
     } else if (arg == "--bundle") {
@@ -275,6 +340,10 @@ int main(int argc, char** argv) {
     rc->rftb_path = out_dir / (name + ".rftb");
     rc->rftf_path = out_dir / (name + ".rftf");
     rc->bundle_path = out_dir / (name + ".rfbundle");
+    if (flight_recorder) {
+      rc->fr_window = std::make_unique<replayfold::FlightRecorderWindow>(fr_cfg);
+      rc->fr_latency = std::make_unique<replayfold::HopLatencyTracker>();
+    }
     if (create_rings) {
       replayfold::ShmRingConfig cfg;
       cfg.slot_count = 4096U;
@@ -292,6 +361,11 @@ int main(int argc, char** argv) {
   }
 
   auto OpenWriterForCollector = [&](RingCollector& rc) -> bool {
+    if (flight_recorder) {
+      // Zero steady-state disk writes: open RFTB file only upon freeze-and-dump trigger.
+      rc.fr_last_trigger_epoch = rc.ring->PollDumpTrigger().epoch;
+      return true;
+    }
     replayfold::Diagnostic diag;
     replayfold::CpgWriterOptions wopts;
     wopts.header.trace_id = rc.ring->NodeId();
@@ -362,6 +436,140 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
 
+  auto FireTrigger = [&](RingCollector& rc, replayfold::ShmTriggerReason reason,
+                         replayfold::EventId eid, std::uint64_t lat_us) {
+    if (rc.fr_triggered) {
+      return;
+    }
+    rc.fr_triggered = true;
+    rc.fr_tail_remaining = fr_cfg.post_trigger_events;
+    rc.fr_trigger_info =
+        replayfold::FlightTriggerInfo{reason, eid, lat_us, fr_cfg.trigger_latency_us,
+                                      std::string(replayfold::TriggerReasonToString(reason))};
+  };
+
+  auto ProcessFrEvent = [&](RingCollector& rc, const replayfold::ShmConsumedEvent& ce) {
+    const std::uint64_t prev_seq = rc.last_actor_seq[ce.event.actor_id];
+    if (ce.event.seq_in_actor > prev_seq) {
+      rc.last_actor_seq[ce.event.actor_id] = ce.event.seq_in_actor;
+    }
+    rc.fr_window->Push(ce.event, ce.trace_ctx);
+    ++rc.emitted_events;
+    if (ce.event.kind == replayfold::CpgEventKind::kTrigger) {
+      FireTrigger(rc, replayfold::ShmTriggerReason::kHostApi, ce.event.event_id, 0ULL);
+    }
+    if (fr_cfg.trigger_latency_us > 0ULL && !rc.fr_triggered) {
+      const auto lat = rc.fr_latency->Observe(ce.event, ce.trace_ctx);
+      if (lat.has_value() && *lat > fr_cfg.trigger_latency_us) {
+        FireTrigger(rc, replayfold::ShmTriggerReason::kLatencySpike, ce.event.event_id, *lat);
+      }
+    }
+    if (has_spec && !rc.fr_triggered) {
+      // Mirror fr_window's event and byte budgets (capped at 512 events to bound per-event
+      // drain CPU and prevent ring backpressure) while catching both snapshot and action rules.
+      constexpr std::size_t kMaxOnlineTriggerEvents = 512U;
+      const std::size_t max_mon_ev = std::min<std::size_t>(
+          std::max<std::size_t>(1U, fr_cfg.window_events), kMaxOnlineTriggerEvents);
+      const std::uint64_t ev_bytes =
+          replayfold::FlightRecorderWindow::EstimateEventBytes(ce.event, ce.trace_ctx);
+      rc.fr_mon_events.push_back(ce.event);
+      rc.fr_mon_sizes.push_back(ev_bytes);
+      const std::uint64_t avail = std::numeric_limits<std::uint64_t>::max() - rc.fr_mon_bytes;
+      rc.fr_mon_bytes += std::min(ev_bytes, avail);
+      while (rc.fr_mon_events.size() > max_mon_ev ||
+             (rc.fr_mon_events.size() > 1U && rc.fr_mon_bytes > fr_cfg.window_bytes)) {
+        const std::uint64_t old_b = rc.fr_mon_sizes.front();
+        rc.fr_mon_bytes = (rc.fr_mon_bytes >= old_b) ? (rc.fr_mon_bytes - old_b) : 0ULL;
+        rc.fr_mon_sizes.pop_front();
+        rc.fr_mon_events.pop_front();
+      }
+      const bool should_check =
+          (ce.event.kind == replayfold::CpgEventKind::kCheckpoint ||
+           !ce.event.state_snapshot_bytes.empty() || rc.fr_mon_events.size() <= 64U ||
+           (rc.emitted_events & 15ULL) == 0ULL);
+      if (should_check) {
+        std::vector<replayfold::CpgEvent> mon_slice(rc.fr_mon_events.begin(),
+                                                    rc.fr_mon_events.end());
+        replayfold::MonitorReport mrep;
+        replayfold::Diagnostic mdiag;
+        if (replayfold::CheckTraceWithMonitor(mon_slice, monitor_spec, {}, mrep, mdiag) ==
+                replayfold::Verdict::kClean &&
+            mrep.status == replayfold::MonitorStatus::kViolated) {
+          FireTrigger(rc, replayfold::ShmTriggerReason::kMonitorViolated,
+                      mrep.first_violating_event_id != 0ULL ? mrep.first_violating_event_id
+                                                            : ce.event.event_id,
+                      0ULL);
+        }
+      }
+    }
+    if (rc.fr_triggered) {
+      if (rc.fr_tail_remaining == 0U) {
+        rc.finished = true;
+      } else {
+        --rc.fr_tail_remaining;
+      }
+    }
+  };
+
+  auto HandleConsumed = [&](RingCollector& rc, const replayfold::ShmConsumedEvent& ce,
+                            replayfold::Diagnostic& err) {
+    if (flight_recorder) {
+      ProcessFrEvent(rc, ce);
+    } else {
+      EmitConsumed(rc, ce, err);
+    }
+  };
+
+  auto HandleGap = [&](RingCollector& rc, std::uint64_t count, replayfold::DropReason reason,
+                       replayfold::Diagnostic& err) {
+    if (count == 0ULL) {
+      return;
+    }
+    if (flight_recorder) {
+      // Dedicated synthetic actor distinct from FreezeToRftb's kWindowWrapGapActorId
+      // (0xFFFFFF0000000001ULL) so wrap_gap and shm_gap streams never collide or reorder.
+      constexpr replayfold::ActorId kShmGapActorId = 0xFFFFFF0000000002ULL;
+      const std::uint64_t prev_seq = rc.fr_actor_seq_overflow;
+      if (prev_seq == std::numeric_limits<std::uint64_t>::max()) {
+        return;
+      }
+      const std::uint64_t first_drop = prev_seq + 1ULL;
+      const std::uint64_t max_span = std::numeric_limits<std::uint64_t>::max() - first_drop;
+      const std::uint64_t clamped = std::min(count - 1ULL, max_span);
+      const std::uint64_t last_drop = first_drop + clamped;
+      replayfold::CpgEvent gap;
+      gap.event_id = rc.next_synthetic_id++;
+      gap.actor_id = kShmGapActorId;
+      gap.seq_in_actor = last_drop;
+      gap.kind = replayfold::CpgEventKind::kDiscontinuityGap;
+      gap.op_descriptor = "shm_gap";
+      gap.gap = replayfold::CpgGapMetadata{clamped + 1ULL, first_drop, last_drop, reason};
+      rc.fr_actor_seq_overflow = last_drop;
+      rc.fr_window->Push(gap, std::nullopt);
+      ++rc.gap_events;
+    } else {
+      EmitGap(rc, count, reason, err);
+    }
+  };
+
+  auto HandleDropDeltas = [&](RingCollector& rc, replayfold::Diagnostic& err) {
+    if (flight_recorder) {
+      const replayfold::ShmRingStats st = rc.ring->Stats();
+      if (st.dropped_full > rc.last_seen_dropped_full) {
+        HandleGap(rc, st.dropped_full - rc.last_seen_dropped_full,
+                  replayfold::DropReason::kRingFull, err);
+        rc.last_seen_dropped_full = st.dropped_full;
+      }
+      if (st.dropped_oversize > rc.last_seen_dropped_oversize) {
+        HandleGap(rc, st.dropped_oversize - rc.last_seen_dropped_oversize,
+                  replayfold::DropReason::kPayloadOversize, err);
+        rc.last_seen_dropped_oversize = st.dropped_oversize;
+      }
+    } else {
+      FlushDropDeltas(rc, err);
+    }
+  };
+
   // Drain loop.
   auto last_progress = std::chrono::steady_clock::now();
   std::uint64_t total_consumed = 0ULL;
@@ -382,18 +590,37 @@ int main(int argc, char** argv) {
         did_work = true;
         if (ps == replayfold::ShmPollStatus::kCorruptSlot) {
           ++rc->corrupt_slots;
-          EmitGap(*rc, 1ULL, replayfold::DropReason::kConsumerError, err);
+          HandleGap(*rc, 1ULL, replayfold::DropReason::kConsumerError, err);
         } else {
-          EmitConsumed(*rc, ce, err);
+          HandleConsumed(*rc, ce, err);
           ++total_consumed;
         }
+        if (rc->finished) {
+          break;
+        }
       }
-      FlushDropDeltas(*rc, err);
+      HandleDropDeltas(*rc, err);
+      if (flight_recorder && !rc->fr_triggered) {
+        const replayfold::ShmTriggerSignal sig = rc->ring->PollDumpTrigger();
+        if (sig.epoch > rc->fr_last_trigger_epoch) {
+          rc->fr_last_trigger_epoch = sig.epoch;
+          const auto reason = (sig.reason >= 1U && sig.reason <= 4U)
+                                  ? static_cast<replayfold::ShmTriggerReason>(sig.reason)
+                                  : replayfold::ShmTriggerReason::kOperator;
+          FireTrigger(*rc, reason, 0ULL, 0ULL);
+          if (fr_cfg.post_trigger_events == 0U) {
+            rc->finished = true;
+          }
+        }
+      }
 
+      if (rc->finished) {
+        continue;
+      }
       const replayfold::ShmRingStats st = rc->ring->Stats();
       if (st.producer_state == replayfold::ShmProducerState::kCleanExit) {
         // Drain all remaining slots before clean exit, handling corrupt slots without stopping.
-        while (true) {
+        while (!rc->finished) {
           const replayfold::ShmPollStatus ps = rc->ring->TryConsume(ce);
           if (ps == replayfold::ShmPollStatus::kEmpty) {
             break;
@@ -401,27 +628,30 @@ int main(int argc, char** argv) {
           did_work = true;
           if (ps == replayfold::ShmPollStatus::kCorruptSlot) {
             ++rc->corrupt_slots;
-            EmitGap(*rc, 1ULL, replayfold::DropReason::kConsumerError, err);
+            HandleGap(*rc, 1ULL, replayfold::DropReason::kConsumerError, err);
           } else {
-            EmitConsumed(*rc, ce, err);
+            HandleConsumed(*rc, ce, err);
             ++total_consumed;
           }
         }
-        FlushDropDeltas(*rc, err);
+        HandleDropDeltas(*rc, err);
         rc->finished = true;
       } else if (st.producer_state == replayfold::ShmProducerState::kActive && !st.producer_alive) {
         std::vector<replayfold::ShmConsumedEvent> recovered;
         const std::uint64_t lost = rc->ring->RecoverAfterCrash(recovered);
         for (const auto& rce : recovered) {
-          EmitConsumed(*rc, rce, err);
+          HandleConsumed(*rc, rce, err);
           ++total_consumed;
+          if (rc->finished) {
+            break;
+          }
         }
-        FlushDropDeltas(*rc, err);
+        HandleDropDeltas(*rc, err);
         if (lost > 0ULL) {
           rc->crashed_lost_slots += lost;
-          EmitGap(*rc, lost, replayfold::DropReason::kConsumerError, err);
+          HandleGap(*rc, lost, replayfold::DropReason::kConsumerError, err);
         } else {
-          EmitGap(*rc, 1ULL, replayfold::DropReason::kShutdownFlush, err);
+          HandleGap(*rc, 1ULL, replayfold::DropReason::kShutdownFlush, err);
         }
         rc->crashed = true;
         rc->finished = true;
@@ -467,47 +697,70 @@ int main(int argc, char** argv) {
   bool any_error = false;
   for (auto& rc : collectors) {
     replayfold::Diagnostic diag;
-    if (!rc->trace_contexts.empty()) {
-      for (std::size_t off = 0U; off < rc->trace_contexts.size(); off += kMaxTraceCtxChunkEntries) {
-        const std::size_t cnt =
-            std::min<std::size_t>(kMaxTraceCtxChunkEntries, rc->trace_contexts.size() - off);
-        std::vector<std::uint8_t> tc_payload;
-        if (replayfold::EncodeTraceContextTable(std::span<const replayfold::CpgTraceContextEntry>(
-                                                    rc->trace_contexts.data() + off, cnt),
-                                                tc_payload, diag) != replayfold::Verdict::kClean) {
-          rc->had_io_error = true;
-          std::cerr << "error: failed to encode trace contexts for " << rc->ring_name << ": "
-                    << diag.message << "\n";
-          break;
-        }
-        if (rc->writer.WriteRawChunk(
-                static_cast<std::uint16_t>(replayfold::CpgChunkType::kTraceContextTable),
-                replayfold::kRftbChunkFlagOptional, static_cast<std::uint32_t>(cnt), tc_payload,
-                diag) != replayfold::Verdict::kClean) {
-          rc->had_io_error = true;
-          std::cerr << "error: failed to write trace context chunk for " << rc->ring_name << ": "
-                    << diag.message << "\n";
-          break;
-        }
+    bool should_process_file = true;
+    if (flight_recorder) {
+      if (rc->crashed) {
+        ++crashed_rings;
       }
-    }
-    if (rc->crashed) {
-      if (rc->writer.WriteMetadataEntry(replayfold::CpgMetadataEntry{"producer_crashed", {'1'}},
+      if (!rc->fr_triggered) {
+        should_process_file = false;
+      } else {
+        if (rc->fr_window->FreezeToRftb(rc->rftb_path, rc->ring->NodeId(), rc->ring->ServiceName(),
+                                        rc->fr_trigger_info, force, rc->fr_dump_summary,
                                         diag) != replayfold::Verdict::kClean) {
-        rc->had_io_error = true;
-        std::cerr << "error: failed to write crash metadata for " << rc->ring_name << ": "
-                  << diag.message << "\n";
+          rc->had_io_error = true;
+          should_process_file = false;
+          std::cerr << "error: failed to freeze flight-recorder window for " << rc->ring_name
+                    << ": " << diag.message << "\n";
+        } else {
+          rc->fr_dumped = true;
+        }
       }
-      ++crashed_rings;
-    }
-    if (rc->writer.Finalize(true, diag) != replayfold::Verdict::kClean) {
-      rc->had_io_error = true;
-      std::cerr << "error: failed to finalize " << rc->ring_name << ": " << diag.message << "\n";
+    } else {
+      if (!rc->trace_contexts.empty()) {
+        for (std::size_t off = 0U; off < rc->trace_contexts.size();
+             off += kMaxTraceCtxChunkEntries) {
+          const std::size_t cnt =
+              std::min<std::size_t>(kMaxTraceCtxChunkEntries, rc->trace_contexts.size() - off);
+          std::vector<std::uint8_t> tc_payload;
+          if (replayfold::EncodeTraceContextTable(std::span<const replayfold::CpgTraceContextEntry>(
+                                                      rc->trace_contexts.data() + off, cnt),
+                                                  tc_payload,
+                                                  diag) != replayfold::Verdict::kClean) {
+            rc->had_io_error = true;
+            std::cerr << "error: failed to encode trace contexts for " << rc->ring_name << ": "
+                      << diag.message << "\n";
+            break;
+          }
+          if (rc->writer.WriteRawChunk(
+                  static_cast<std::uint16_t>(replayfold::CpgChunkType::kTraceContextTable),
+                  replayfold::kRftbChunkFlagOptional, static_cast<std::uint32_t>(cnt), tc_payload,
+                  diag) != replayfold::Verdict::kClean) {
+            rc->had_io_error = true;
+            std::cerr << "error: failed to write trace context chunk for " << rc->ring_name << ": "
+                      << diag.message << "\n";
+            break;
+          }
+        }
+      }
+      if (rc->crashed) {
+        if (rc->writer.WriteMetadataEntry(replayfold::CpgMetadataEntry{"producer_crashed", {'1'}},
+                                          diag) != replayfold::Verdict::kClean) {
+          rc->had_io_error = true;
+          std::cerr << "error: failed to write crash metadata for " << rc->ring_name << ": "
+                    << diag.message << "\n";
+        }
+        ++crashed_rings;
+      }
+      if (rc->writer.Finalize(true, diag) != replayfold::Verdict::kClean) {
+        rc->had_io_error = true;
+        std::cerr << "error: failed to finalize " << rc->ring_name << ": " << diag.message << "\n";
+      }
     }
 
     bool folded_ok = false;
     bool bundle_ok = false;
-    if (do_fold || do_bundle) {
+    if (should_process_file && (do_fold || do_bundle)) {
       replayfold::CpgStreamReader reader;
       if (reader.OpenFile(rc->rftb_path, {}, false, &diag) == replayfold::Verdict::kClean) {
         replayfold::FoldedTrace folded;
@@ -524,7 +777,7 @@ int main(int argc, char** argv) {
         std::cerr << "error: failed to fold " << rc->ring_name << ": " << diag.message << "\n";
       }
     }
-    if (has_spec) {
+    if (should_process_file && has_spec) {
       replayfold::CpgStreamReader reader;
       if (reader.OpenFile(rc->rftb_path, {}, false, &diag) == replayfold::Verdict::kClean) {
         replayfold::MonitorReport rep;
@@ -542,7 +795,7 @@ int main(int argc, char** argv) {
                   << diag.message << "\n";
       }
     }
-    if (do_bundle && has_spec) {
+    if (should_process_file && do_bundle && has_spec) {
       std::vector<std::uint8_t> raw;
       if (replayfold::ReadRegularFileSafe(rc->rftb_path, 512ULL * 1024ULL * 1024ULL, raw, diag) ==
           replayfold::Verdict::kClean) {
@@ -593,6 +846,17 @@ int main(int argc, char** argv) {
               << ",\"trace_contexts\":" << rc->trace_contexts.size()
               << ",\"folded\":" << (folded_ok ? "true" : "false")
               << ",\"bundled\":" << (bundle_ok ? "true" : "false");
+    if (flight_recorder) {
+      std::cout << ",\"flight_recorder\":true,\"dumped\":" << (rc->fr_dumped ? "true" : "false")
+                << ",\"window_wrapped\":" << (rc->fr_window->WindowWrapped() ? "true" : "false")
+                << ",\"evicted_events\":" << rc->fr_window->EvictedEvents()
+                << ",\"retained_events\":" << rc->fr_window->RetainedEvents()
+                << ",\"trigger_reason\":\""
+                << replayfold::JsonEscapeString(
+                       replayfold::TriggerReasonToString(rc->fr_trigger_info.reason))
+                << "\",\"trigger_event_id\":\"" << rc->fr_trigger_info.trigger_event_id
+                << "\",\"trigger_latency_us\":" << rc->fr_trigger_info.observed_latency_us;
+    }
     if (has_spec) {
       std::cout << ",\"monitor_status\":\""
                 << replayfold::JsonEscapeString(replayfold::ToString(rc->monitor_status)) << "\"";

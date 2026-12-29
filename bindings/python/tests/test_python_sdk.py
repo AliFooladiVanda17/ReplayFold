@@ -69,7 +69,9 @@ class TestPythonSdk(unittest.TestCase):
                 self._exercise_library(dll)
 
     def _exercise_library(self, lib_path: Path) -> None:
-        self.assertEqual(rf.abi_version(lib_path), (1 << 16) | 1)
+        abi = rf.abi_version(lib_path)
+        self.assertEqual(abi >> 16, 1)
+        self.assertGreaterEqual(abi & 0xFFFF, 1)
         self.assertEqual(rf.version_string(lib_path), "0.1.0")
 
         # 32-byte wire header & golden parity.

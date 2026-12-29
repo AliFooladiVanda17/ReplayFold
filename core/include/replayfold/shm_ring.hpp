@@ -46,6 +46,19 @@ enum class ShmProducerState : std::uint32_t {
   kCleanExit = 2U,
 };
 
+enum class ShmTriggerReason : std::uint32_t {
+  kNone = 0U,
+  kMonitorViolated = 1U,
+  kLatencySpike = 2U,
+  kHostApi = 3U,
+  kOperator = 4U,
+};
+
+struct ShmTriggerSignal {
+  std::uint64_t epoch = 0ULL;
+  std::uint32_t reason = 0U;
+};
+
 struct ShmRingConfig {
   std::size_t slot_count = 4096U;         // Power of 2 in [16, 65536]
   std::size_t slot_payload_bytes = 512U;  // In [64, 4096]
@@ -64,6 +77,8 @@ struct ShmRingStats {
   std::uint64_t producer_pid = 0ULL;
   ShmProducerState producer_state = ShmProducerState::kInit;
   bool producer_alive = false;
+  std::uint64_t trigger_epoch = 0ULL;
+  std::uint32_t trigger_reason = 0U;
   std::string service_name;
 };
 
@@ -149,6 +164,16 @@ public:
 
   /** @brief Returns current counters and producer state (wait-free reads). */
   ShmRingStats Stats() const noexcept;
+
+  /**
+   * @brief Wait-free out-of-band dump trigger signal stored in the SHM control header.
+   *
+   * Never stalls producers, never allocates, and never takes a mutex. Preserves v1 header size.
+   */
+  void RequestDumpTrigger(std::uint32_t reason_code) noexcept;
+
+  /** @brief Reads the current monotonic trigger epoch and most recent reason code (wait-free). */
+  ShmTriggerSignal PollDumpTrigger() const noexcept;
 
   std::uint64_t NodeId() const noexcept;
   std::string_view ServiceName() const noexcept;

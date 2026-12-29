@@ -7,12 +7,15 @@ import {
   clampViewport,
   computeBlockLayout,
   computeEventLayout,
+  computeStateDeltaClient,
   computeTopologyLayout,
   deriveSummaryVerdict,
   escapePreviewText,
   laneColorForActor,
   shortDigest,
   tokenizeFormalLine,
+  triggerReasonPresentation,
+  validateCounterfactualPatchForm,
   validatePluginPanelPayload,
   verdictPresentation,
 } from "../workbench/studio_core.js";
@@ -292,4 +295,25 @@ test("deriveSummaryVerdict promotes HTTP 422 errors and spec/rule/event mismatch
     monitor: { status: "satisfied", spec_hash: "111" },
   });
   assert.equal(lossyTrace.label, "INCONCLUSIVE_DUE_TO_GAP");
+});
+
+test("M17 triggerReasonPresentation, computeStateDeltaClient, and validateCounterfactualPatchForm", () => {
+  assert.equal(triggerReasonPresentation("monitor_violated").shortTag, "MON");
+  assert.equal(triggerReasonPresentation("latency_spike").shortTag, "LAT");
+  assert.equal(triggerReasonPresentation("host_trigger").shortTag, "HOST");
+  assert.equal(triggerReasonPresentation("operator_trigger").shortTag, "OPR");
+  assert.equal(triggerReasonPresentation("weird").key, "unknown");
+
+  const deltas = computeStateDeltaClient('{"size":1,"old":9}', '{"size":5,"extra":"ok"}');
+  assert.equal(deltas.length, 3);
+  assert.equal(deltas.find((d) => d.key === "extra").kind, "added");
+  assert.equal(deltas.find((d) => d.key === "old").kind, "removed");
+  assert.equal(deltas.find((d) => d.key === "size").kind, "changed");
+
+  assert.equal(validateCounterfactualPatchForm({ target_event_id: "0", action: "drop" }).ok, false);
+  assert.equal(validateCounterfactualPatchForm({ target_event_id: "3", action: "delay_skew_ms", value: "abc" }).ok, false);
+  assert.equal(validateCounterfactualPatchForm({ target_event_id: "3", action: "mutate_payload", payload_json: "{bad" }).ok, false);
+  const ok = validateCounterfactualPatchForm({ target_event_id: "3", action: "delay_skew_ms", value: "50" });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.patch.value, 50);
 });

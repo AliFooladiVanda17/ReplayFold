@@ -25,12 +25,16 @@ import {
   clampViewport,
   computeBlockLayout,
   computeEventLayout,
+  computeStateDeltaClient,
   computeTopologyLayout,
   deriveSummaryVerdict,
   laneColorForActor,
   shortDigest,
   tokenizeFormalLine,
+  triggerReasonPresentation,
+  validateCounterfactualPatchForm,
   validatePluginPanelPayload,
+  verdictPresentation,
 } from "./studio_core.js";
 
 const BASE_PANEL_META = Object.freeze({
@@ -38,6 +42,7 @@ const BASE_PANEL_META = Object.freeze({
   services: { title: "Services", icon: "topology" },
   timeline: { title: "Timeline", icon: "timeline" },
   diff: { title: "Diff", icon: "diff" },
+  counterfactual: { title: "What-If", icon: "counterfactual-fork" },
   cause: { title: "Causal Cone", icon: "causal-cone" },
   bundle: { title: "Bundle", icon: "bundle" },
   inspector: { title: "Inspect", icon: "info" },
@@ -109,6 +114,16 @@ const SAMPLES = Object.freeze([
     bundle: "legacy_fault.rfbundle",
     diffBase: "",
   },
+  {
+    key: "flight_wrapped",
+    label: "Flight Recorder (Wrapped)",
+    desc: "Rolling ring dump w/ latency trigger & evicted prefix",
+    preset: "fault",
+    trace: "flight_wrapped_dump.rftb",
+    spec: "",
+    bundle: "",
+    diffBase: "",
+  },
 ]);
 
 const state = {
@@ -123,6 +138,7 @@ const state = {
   health: {
     terminal_enabled: false,
     plugin_exec_enabled: false,
+    counterfactual_enabled: false,
     git_available: false,
     plugin_dirs_count: 0,
   },
@@ -149,6 +165,20 @@ const state = {
   diffSlice: null,
   topology: null,
   serviceFilter: null,
+  ttCursorIdx: 0,
+  ttPlaying: false,
+  ttSpeed: 1,
+  ttTimer: 0,
+  watchKeys: ["size", "pos", "lat_us"],
+  cfTargetEventId: "",
+  cfAction: "drop",
+  cfIntValue: "50",
+  cfErrorCode: "EIO",
+  cfPayloadJson: '{"qty":1}',
+  cfTargetField: "state",
+  cfResult: null,
+  cfError: "",
+  cfRunning: false,
   protocolResult: null,
   protocolInputHex: "",
   protocolInputText: "",
@@ -191,7 +221,14 @@ const DIRTY_HOVER = 8;
 let rafId = 0;
 let lastFrameTs = 0;
 let flowPhase = 0;
+let pulseRemainingSec = 0;
 let hoverPos = { x: -1, y: -1, inside: false };
+
+function triggerFlowPulse(sec = 2.4) {
+  if (state.reducedMotion || document.hidden) return;
+  pulseRemainingSec = Math.max(pulseRemainingSec, sec);
+  requestPaint(DIRTY_FLOW);
+}
 let lastHit = null;
 let hatchCache = { key: "", pattern: null };
 let resizeObservers = [];
@@ -299,7 +336,7 @@ function setReducedMotion(flag) {
 function saveLayout() {
   try {
     localStorage.setItem(
-      "rf.wb.layout.v1",
+      "rf.wb.layout.v2",
       JSON.stringify({ presetKey: state.presetKey, tree: state.layoutTree })
     );
   } catch {
@@ -939,9 +976,10 @@ async function jumpToViolation() {
   if (ev) state.selectedEvent = ev;
   const idx = Math.max(0, state.rangeEvents.findIndex((e) => String(e.event_id) === String(vid)));
   const viewW = timelineCanvas?.clientWidth || 800;
-  const targetPan = Math.max(-40, 124 + idx * 76 - viewW * 0.42);
+  const targetPan = Math.max(-60, idx * (76 * 1.15) - (viewW * 0.42 - 124));
   focusOrOpenPanel("timeline");
   camera.jumpTo(targetPan, 1.15, 12);
+  triggerFlowPulse(2.4);
   renderPanelIfMounted("inspector");
   renderPanelIfMounted("cause");
   requestPaint(DIRTY_STATIC | DIRTY_CAMERA | DIRTY_FLOW);
@@ -1290,7 +1328,7 @@ function makeWelcomeView() {
   for (const s of SAMPLES) {
     const c = el(
       "button",
-      { type: "button", class: "sample-card", dataset: { sample: s.key } },
+      { type: "button", class: `sample-card${s.key === "flight_wrapped" ? " wide" : ""}`, dataset: { sample: s.key } },
       el("strong", null, text(s.label)),
       el("span", null, text(s.desc))
     );
@@ -1371,17 +1409,19 @@ function renderPanelInto(panelId, body) {
     }
     const tb = el("div", { class: "panel-toolbar" });
     const evTotal = Number(state.summary?.trace?.event_count || state.rangeEvents.length);
-    tb.append(
-      el(
-        "span",
-        { class: "mono" },
-        text(
-          state.lodMode === "blocks"
-            ? `LOD: ${state.blocks.length}/${state.totalLeaves} blocks (${evTotal.toLocaleString()} ev)`
-            : `Loaded e${state.rangeStart + 1}–e${state.rangeStart + state.rangeEvents.length} of ${evTotal}`
-        )
-      )
-    );
+    const firstEvId = state.rangeEvents[0]?.event_id;
+    const lastEvId = state.rangeEvents[state.rangeEvents.length - 1]?.event_id;
+    const isIdOrdinal =
+      state.rangeEvents.length > 0 &&
+      String(firstEvId) === String(state.rangeStart + 1) &&
+      String(lastEvId) === String(state.rangeStart + state.rangeEvents.length);
+    const evRangeText =
+      state.lodMode === "blocks"
+        ? `LOD: ${state.blocks.length}/${state.totalLeaves} blocks (${evTotal.toLocaleString()} ev)`
+        : isIdOrdinal
+          ? `Loaded e${firstEvId}–e${lastEvId} of ${evTotal}`
+          : `Loaded ${state.rangeStart + 1}–${state.rangeStart + state.rangeEvents.length} of ${evTotal}${state.rangeEvents.length ? ` (e${firstEvId}–e${lastEvId})` : ""}`;
+    tb.append(el("span", { class: "mono" }, text(evRangeText)));
     const grp = el("div", { class: "toolbar-group" });
     const posIn = el("input", { class: "input-field", type: "text", size: "7", placeholder: "start pos", "aria-label": "Jump to event position" });
     const goBtn = el("button", { type: "button", class: "btn-subtle" }, text("Expand"));
@@ -1408,6 +1448,50 @@ function renderPanelInto(panelId, body) {
       });
       grp.append(clrSvc);
     }
+    if (state.lodMode === "events" && state.rangeEvents.length > 0) {
+      state.ttCursorIdx = Math.max(0, Math.min(state.rangeEvents.length - 1, state.ttCursorIdx));
+      if (!state.selectedEvent) state.selectedEvent = state.rangeEvents[state.ttCursorIdx];
+    }
+    const tr = state.summary?.trace;
+    if (tr?.flight_recorder && tr.trigger_step !== null && tr.trigger_step !== undefined) {
+      triggerFlowPulse(2.4);
+    }
+    const frWrapBanner = tr?.window_wrapped
+      ? el(
+          "div",
+          { class: "fr-wrap-banner", role: "alert", "aria-live": "assertive" },
+          el(
+            "span",
+            { class: "fr-wrap-title" },
+            icon("window-wrap-warning", 14),
+            text("WINDOW WRAPPED (PRE-WINDOW HISTORY EVICTED)")
+          ),
+          el(
+            "span",
+            { class: "mono" },
+            text(
+              `evicted: ${Number(tr.evicted_events || 0).toLocaleString()} · retained: ${Number(tr.event_count || 0).toLocaleString()}${tr.trigger_reason ? ` · trigger: ${tr.trigger_reason}` : ""}`
+            )
+          )
+        )
+      : null;
+
+    if (tr?.trigger_reason) {
+      const tp = triggerReasonPresentation(tr.trigger_reason);
+      const tBtn = el(
+        "button",
+        {
+          type: "button",
+          class: "fr-trig-pill",
+          dataset: { reason: tp.key },
+          title: `Jump to ${tr.trigger_reason} trigger${tr.trigger_latency_us && tr.trigger_latency_us !== "0" ? ` (${tr.trigger_latency_us}µs > ${tr.trigger_threshold_us}µs)` : ""} (Shortcut: G)`,
+        },
+        icon(tp.icon, 12),
+        text(`${tr.trigger_reason}${tr.trigger_event_id && tr.trigger_event_id !== "0" ? ` @ e${tr.trigger_event_id}` : ""} [G]`)
+      );
+      tBtn.addEventListener("click", () => jumpToTrigger());
+      grp.append(tBtn);
+    }
     tb.append(grp);
 
     const shell = el("div", { class: "canvas-shell" });
@@ -1416,6 +1500,111 @@ function renderPanelInto(panelId, body) {
     const dShell = el("div", { class: "canvas-shell density" });
     const dcv = el("canvas", { "aria-label": "Trace density overview strip" });
     dShell.append(dcv);
+
+    // Time-Travel Scrubber Rail
+    const evs = state.lodMode === "events" ? state.rangeEvents : [];
+    const curEv = evs[state.ttCursorIdx] || null;
+    const prevEv = state.ttCursorIdx > 0 ? evs[state.ttCursorIdx - 1] : null;
+    const ttBar = el("div", { class: "tt-bar" });
+    const backBtn = el(
+      "button",
+      { type: "button", class: "icon-btn", title: "Step Back ([)", "aria-label": "Step back", disabled: evs.length === 0 || state.ttCursorIdx <= 0 },
+      icon("step-back", 14)
+    );
+    backBtn.addEventListener("click", () => stepTimeTravel(-1));
+    const playBtn = el(
+      "button",
+      { type: "button", class: "icon-btn", title: "Play / Pause (Space)", "aria-label": state.ttPlaying ? "Pause playback" : "Play trace", "aria-pressed": state.ttPlaying ? "true" : "false", disabled: evs.length < 2 },
+      icon(state.ttPlaying ? "pause" : "play", 14)
+    );
+    playBtn.addEventListener("click", () => togglePlayback());
+    const fwdBtn = el(
+      "button",
+      { type: "button", class: "icon-btn", title: "Step Forward (])", "aria-label": "Step forward", disabled: evs.length === 0 || state.ttCursorIdx >= evs.length - 1 },
+      icon("step-next", 14)
+    );
+    fwdBtn.addEventListener("click", () => stepTimeTravel(1));
+    const spdSel = el(
+      "select",
+      { class: "preset-select", "aria-label": "Playback speed" },
+      el("option", { value: "0.5" }, text("0.5×")),
+      el("option", { value: "1" }, text("1×")),
+      el("option", { value: "2" }, text("2×")),
+      el("option", { value: "4" }, text("4×"))
+    );
+    spdSel.value = String(state.ttSpeed);
+    spdSel.addEventListener("change", () => {
+      state.ttSpeed = Number(spdSel.value) || 1;
+      if (state.ttPlaying) {
+        stopPlayback();
+        startPlayback();
+      }
+    });
+    const scrubber = el("input", {
+      type: "range",
+      class: "tt-scrubber",
+      min: "0",
+      max: String(Math.max(0, evs.length - 1)),
+      value: String(state.ttCursorIdx),
+      disabled: evs.length < 2,
+      "aria-label": "Time-travel event scrubber",
+      "aria-valuetext": curEv ? `e${curEv.event_id} · ${curEv.op || curEv.kind}` : "no events loaded",
+    });
+    scrubber.addEventListener("input", () => {
+      stopPlayback();
+      setTimeTravelIndex(Number(scrubber.value) || 0, true);
+    });
+    const ttReadout = el(
+      "span",
+      { class: "tt-readout" },
+      text(curEv ? `e${curEv.event_id} (${state.ttCursorIdx + 1}/${evs.length})` : "Scrub: expand events")
+    );
+    ttBar.append(backBtn, playBtn, fwdBtn, spdSel, scrubber, ttReadout);
+
+    // State-Diff Deltas & Watch-Pin Chips
+    const watchBar = el("div", { class: "tt-watch-bar" });
+    const prevIsGapOrStart = !prevEv || String(prevEv.kind || "") === "discontinuity_gap";
+    const deltas = curEv ? computeStateDeltaClient(prevEv?.state || "", curEv.state || "") : [];
+    const deltaMap = new Map(deltas.map((d) => [d.key, d]));
+    let curObj = null;
+    try {
+      if (curEv?.state && curEv.state.trim().startsWith("{")) curObj = JSON.parse(curEv.state);
+    } catch {
+      curObj = null;
+    }
+    const watchStrip = el("div", { class: "watch-strip" });
+    for (const wk of state.watchKeys) {
+      if (curObj && !Object.prototype.hasOwnProperty.call(curObj, wk) && !deltaMap.has(wk)) continue;
+      const val = curObj && Object.prototype.hasOwnProperty.call(curObj, wk) ? JSON.stringify(curObj[wk]) : "—";
+      const d = deltaMap.get(wk);
+      const unpin = el("button", { type: "button", "aria-label": `Unpin ${wk}`, title: `Unpin ${wk}` }, text("×"));
+      unpin.addEventListener("click", () => {
+        state.watchKeys = state.watchKeys.filter((k) => k !== wk);
+        renderPanelIfMounted("timeline");
+      });
+      const tag = d ? (prevIsGapOrStart ? " · base" : d.kind === "added" ? " · new" : d.kind === "removed" ? " · del" : " · Δ") : "";
+      watchStrip.append(
+        el("span", { class: "watch-chip", title: `Pinned watch key: ${wk}` }, icon("pin", 11), text(`${wk}=${val}${tag}`), unpin)
+      );
+    }
+    const deltaList = el("div", { class: "delta-list" });
+    for (const d of deltas.slice(0, 6)) {
+      const code = prevIsGapOrStart && d.kind === "added" ? "base" : d.kind === "added" ? "add" : d.kind === "removed" ? "del" : "chg";
+      const sym = code === "base" ? "•" : code === "add" ? "+" : code === "del" ? "−" : "~";
+      const txt =
+        code === "base"
+          ? `base ${d.key}: ${d.after}`
+          : code === "add"
+            ? `${sym} ${d.key}: ${d.after}`
+            : code === "del"
+              ? `${sym} ${d.key}: ${d.before}`
+              : `${sym} ${d.key}: ${d.before} → ${d.after}`;
+      deltaList.append(el("span", { class: `delta-row${state.ttPlaying ? " flash" : ""}`, dataset: { delta: code } }, text(txt)));
+    }
+    if (watchStrip.childNodes.length || deltaList.childNodes.length) {
+      if (watchStrip.childNodes.length) watchBar.append(watchStrip);
+      if (deltaList.childNodes.length) watchBar.append(deltaList);
+    }
 
     timelineCanvas = cv;
     densityCanvas = dcv;
@@ -1428,11 +1617,178 @@ function renderPanelInto(panelId, body) {
       { class: "detail-strip mono" },
       text(
         state.lodMode === "blocks"
-          ? "Click a folded block pill to expand events · Wheel zooms at cursor · Drag or ←/→ pans · v jumps to violation"
-          : "Click an event node to inspect & decode payload · Blue halo shows backward causal cone"
+          ? "Click a folded block pill to expand events · Wheel zooms · Drag/←/→ pans · v violation · g trigger"
+          : "[ / ] step · Space play/pause · Click node to inspect or send to What-If (Alt+Shift+W)"
       )
     );
-    body.append(tb, shell, dShell, strip);
+    if (frWrapBanner) body.append(frWrapBanner);
+    body.append(tb, shell, dShell, ttBar);
+    if (watchBar.childNodes.length) body.append(watchBar);
+    body.append(strip);
+    return;
+  }
+
+  if (panelId === "counterfactual") {
+    const pad = el("div", { class: "panel-pad" });
+    if (!state.tracePath) {
+      pad.append(el("span", { class: "mono" }, text("Load a trace first, then select any event or packet to test a Counterfactual What-If patch.")));
+      body.append(pad);
+      return;
+    }
+    const targetId = state.cfTargetEventId || (state.selectedEvent ? String(state.selectedEvent.event_id) : state.summary?.monitor?.first_violating_event_id || "1");
+    if (!state.cfTargetEventId) state.cfTargetEventId = targetId;
+
+    const headRow = el(
+      "div",
+      { class: "section-head" },
+      el("h3", { class: "section-title" }, text("Counterfactual \"What-If\" Seam Patch")),
+      state.health.counterfactual_enabled
+        ? el("span", { class: "badge tone-ok" }, text("● REPLAY ENABLED"))
+        : el("span", { class: "cf-gate-badge" }, icon("lock", 11), text("GATED · READ-ONLY"))
+    );
+    pad.append(headRow);
+
+    if (!state.health.counterfactual_enabled) {
+      const cmd = "python tools/studio_server.py --root <dir> --allow-counterfactual";
+      const cpBtn = el("button", { type: "button", class: "btn-subtle" }, text("Copy Launch Flag"));
+      cpBtn.addEventListener("click", () => copyText(cmd, "Launch command copied"));
+      pad.append(
+        el(
+          "div",
+          { class: "lock-card" },
+          el("span", { class: "badge tone-warn" }, icon("lock", 12), text("COUNTERFACTUAL REPLAY GATED")),
+          el("p", null, text("Live deterministic seam replay is disabled by default. Restart the local 127.0.0.1 bridge with --allow-counterfactual to compare Original vs. patched What-If branches.")),
+          el("pre", { class: "code-box" }, text(cmd)),
+          cpBtn
+        )
+      );
+      body.append(pad);
+      return;
+    }
+
+    const tidIn = el("input", { class: "input-field", type: "text", size: "6", value: state.cfTargetEventId, "aria-label": "Target event ID", placeholder: "event_id" });
+    tidIn.addEventListener("input", () => (state.cfTargetEventId = tidIn.value.trim()));
+    const actSel = el(
+      "select",
+      { class: "preset-select", "aria-label": "Seam patch action" },
+      el("option", { value: "drop" }, text("Drop event (gap marker)")),
+      el("option", { value: "duplicate" }, text("Duplicate delivery")),
+      el("option", { value: "delay_skew_ms" }, text("Clock skew (ms)")),
+      el("option", { value: "inject_error" }, text("Inject error code")),
+      el("option", { value: "override_rng" }, text("Override PRNG u64")),
+      el("option", { value: "mutate_payload" }, text("Mutate JSON payload"))
+    );
+    actSel.value = state.cfAction;
+    actSel.addEventListener("change", () => {
+      state.cfAction = actSel.value;
+      renderPanelIfMounted("counterfactual");
+    });
+
+    const form = el(
+      "div",
+      { class: "cf-form" },
+      el("span", { class: "cf-field-label" }, text("Event e")),
+      tidIn,
+      el("span", { class: "cf-field-label" }, text("Action")),
+      actSel
+    );
+    if (state.cfAction === "delay_skew_ms" || state.cfAction === "override_rng") {
+      const valIn = el("input", { class: "input-field", type: "text", size: "8", value: state.cfIntValue, "aria-label": "Integer patch value" });
+      valIn.addEventListener("input", () => (state.cfIntValue = valIn.value));
+      form.append(valIn);
+    } else if (state.cfAction === "inject_error") {
+      const errIn = el("input", { class: "input-field", type: "text", size: "8", value: state.cfErrorCode, "aria-label": "Error code" });
+      errIn.addEventListener("input", () => (state.cfErrorCode = errIn.value));
+      form.append(errIn);
+    }
+    const runBtn = el("button", { type: "button", class: "btn-primary", disabled: state.cfRunning }, text(state.cfRunning ? "Replaying…" : "Run What-If"));
+    runBtn.addEventListener("click", () => runCounterfactualReplay());
+    form.append(runBtn);
+    pad.append(form);
+
+    if (state.cfAction === "mutate_payload") {
+      const tfSel = el(
+        "select",
+        { class: "preset-select", "aria-label": "Target JSON field" },
+        el("option", { value: "state" }, text("state snapshot")),
+        el("option", { value: "input" }, text("input bytes")),
+        el("option", { value: "output" }, text("output bytes"))
+      );
+      tfSel.value = state.cfTargetField;
+      tfSel.addEventListener("change", () => (state.cfTargetField = tfSel.value));
+      const pjIn = el("textarea", { class: "code-box wrap", rows: "2", "aria-label": "Replacement JSON payload" });
+      pjIn.value = state.cfPayloadJson;
+      pjIn.addEventListener("input", () => (state.cfPayloadJson = pjIn.value));
+      pad.append(tfSel, pjIn);
+    }
+
+    if (state.cfError) {
+      pad.append(el("div", { class: "cf-div-banner", role: "alert" }, text(state.cfError)));
+    }
+    if (state.cfResult) {
+      const cr = state.cfResult;
+      const divStep = cr.first_divergence_step;
+      const rangeCnt = (cr.diff_ranges || []).length;
+      const makeBranchBadge = (v, sawGap) => {
+        const vp = verdictPresentation(String(v || "no_monitor"), Boolean(sawGap), false);
+        return el("span", { class: `badge tone-${vp.tone}` }, icon(vp.svgIcon, 11), text(vp.label));
+      };
+      pad.append(
+        el(
+          "div",
+          { class: "cf-div-banner" },
+          el(
+            "span",
+            null,
+            text(
+              cr.identical_merkle
+                ? "◆ IDENTICAL Merkle roots"
+                : `◆ FIRST DIVERGENCE @ step ${divStep} (pruned ${cr.subtrees_pruned} subtrees)`
+            )
+          ),
+          el("span", { class: "mono" }, text(`${rangeCnt} divergent ${rangeCnt === 1 ? "range" : "ranges"}`))
+        ),
+        el(
+          "div",
+          { class: "side-by-side" },
+          el(
+            "div",
+            { class: "cf-pane", dataset: { branch: "original" } },
+            el(
+              "div",
+              { class: "section-head" },
+              el("span", { class: "cf-branch-tag" }, text("● ORIGINAL")),
+              cr.has_monitor ? makeBranchBadge(cr.original_verdict, cr.original_saw_gap) : null
+            ),
+            makeKvList([
+              ["events", String(cr.baseline_events)],
+              ["merkle_root", `${shortDigest(cr.baseline_merkle_root, 16)}…`],
+              ["rule", cr.original_rule_id || "all rules pass"],
+              ["viol_event", cr.original_violating_event_id && cr.original_violating_event_id !== "0" ? `e${cr.original_violating_event_id}` : "—"],
+              ["saw_gap", String(Boolean(cr.original_saw_gap))],
+            ])
+          ),
+          el(
+            "div",
+            { class: "cf-pane", dataset: { branch: "counterfactual" } },
+            el(
+              "div",
+              { class: "section-head" },
+              el("span", { class: "cf-branch-tag" }, text("○ COUNTERFACTUAL")),
+              cr.has_monitor ? makeBranchBadge(cr.counterfactual_verdict, cr.counterfactual_saw_gap) : null
+            ),
+            makeKvList([
+              ["events", String(cr.counterfactual_events)],
+              ["merkle_root", `${shortDigest(cr.counterfactual_merkle_root, 16)}…`],
+              ["rule", cr.counterfactual_rule_id || (cr.counterfactual_verdict === "satisfied" ? "all rules pass" : "—")],
+              ["viol_event", cr.counterfactual_violating_event_id && cr.counterfactual_violating_event_id !== "0" ? `e${cr.counterfactual_violating_event_id}` : "—"],
+              ["saw_gap", String(Boolean(cr.counterfactual_saw_gap))],
+            ])
+          )
+        )
+      );
+    }
+    body.append(pad);
     return;
   }
 
@@ -1669,7 +2025,13 @@ function renderPanelInto(panelId, body) {
       el("h3", { class: "section-title" }, text("Selected Item"))
     );
     if (state.selectedEvent) {
+      const cfBtn = el("button", { type: "button", class: "btn-subtle" }, text("What-If…"));
+      cfBtn.addEventListener("click", () => {
+        state.cfTargetEventId = String(state.selectedEvent.event_id);
+        focusOrOpenPanel("counterfactual");
+      });
       pad.append(
+        el("div", { class: "section-head" }, el("span", { class: "meta-pill" }, text(`Selected e${state.selectedEvent.event_id}`)), cfBtn),
         makeKvList([
           ["event_id", String(state.selectedEvent.event_id)],
           ["actor_id", String(state.selectedEvent.actor_id)],
@@ -2177,14 +2539,20 @@ function paintFrame(ts) {
   const springActive = camera.step(dt, (px, z) => clampViewport(px, z, units, viewW, unitW));
   if (springActive) keepAnimating = true;
 
+  const isV = state.summary?.monitor?.status === "violated";
   const hasFlow =
     !state.reducedMotion &&
     !document.hidden &&
+    pulseRemainingSec > 0 &&
     ((state.lodMode === "events" && (state.summary?.monitor?.backward_cone_ids?.length || 0) > 0) ||
-      (topologyCanvas && (state.topology?.edges?.some((e) => e.hasFault) || state.summary?.monitor?.status === "violated")));
+      (state.summary?.trace?.trigger_step !== null && state.summary?.trace?.trigger_step !== undefined) ||
+      (topologyCanvas && isV));
   if (hasFlow) {
     flowPhase += dt;
+    pulseRemainingSec = Math.max(0, pulseRemainingSec - dt);
     keepAnimating = true;
+  } else if (pulseRemainingSec > 0 && (state.reducedMotion || document.hidden)) {
+    pulseRemainingSec = 0;
   }
 
   let prims = 0;
@@ -2307,8 +2675,9 @@ function drawTimeline(canvas) {
     // Rails
     layout.actors.forEach((aid, i) => {
       const y = layout.topPad + i * layout.laneH;
-      const lbl = actorLabels.get(aid) || `actor_${aid}`;
-      const dim = state.serviceFilter && lbl !== state.serviceFilter;
+      const rawLbl = actorLabels.get(aid) || (aid === "18446742974197923841" ? "flight_gap" : `actor_${aid}`);
+      const lbl = rawLbl.length > 15 ? `${rawLbl.slice(0, 14)}…` : rawLbl;
+      const dim = state.serviceFilter && rawLbl !== state.serviceFilter;
       ctx.globalAlpha = dim ? 0.32 : 1;
       ctx.fillStyle = i % 2 === 0 ? railBg : bg;
       ctx.fillRect(0, y, w, layout.laneH);
@@ -2317,11 +2686,16 @@ function drawTimeline(canvas) {
       ctx.moveTo(0, y + layout.laneH);
       ctx.lineTo(w, y + layout.laneH);
       ctx.stroke();
-      ctx.fillStyle = laneColorForActor(lbl, i, state.theme);
+      ctx.fillStyle = laneColorForActor(rawLbl, i, state.theme);
       ctx.fillRect(0, y + 6, 3, layout.laneH - 12);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(6, y, 114, layout.laneH);
+      ctx.clip();
       ctx.fillStyle = textFg;
       ctx.font = "600 11px ui-monospace, Menlo, Consolas, monospace";
       ctx.fillText(lbl, 12, y + layout.laneH * 0.5 + 4);
+      ctx.restore();
       ctx.globalAlpha = 1;
       prims += 4;
     });
@@ -2412,12 +2786,109 @@ function drawTimeline(canvas) {
       }
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = nd.isViolating ? violCol : mutedFg;
-      ctx.font = nd.isViolating ? "700 10px ui-monospace, Menlo, Consolas, monospace" : "10px ui-monospace, Menlo, Consolas, monospace";
-      ctx.fillText(nd.isViolating ? `e${nd.eventId}!` : `e${nd.eventId}`, nd.x - 10, nd.y + rad + 13);
       ctx.globalAlpha = 1;
       hitCandidates.push({ kind: "event", x: nd.x - 14, y: nd.y - 14, w: 28, h: 28, data: nd });
-      prims += 3;
+      prims += 2;
+    }
+  }
+
+  // Flight-Recorder Window-Wrapped Left Boundary Curtain
+  if (state.summary?.trace?.window_wrapped) {
+    const grad = ctx.createLinearGradient(124, 0, 148, 0);
+    grad.addColorStop(0, dark ? "rgba(240,180,41,0.22)" : "rgba(180,83,9,0.16)");
+    grad.addColorStop(1, "rgba(240,180,41,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(124, layout.topPad, 24, h - layout.topPad);
+    ctx.fillStyle = gapCol;
+    ctx.fillRect(124, layout.topPad, 3, h - layout.topPad);
+    ctx.fillStyle = dark ? "#2e2208" : "#fef7e0";
+    ctx.strokeStyle = gapCol;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(129, 10, 56, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = dark ? "#fde68a" : "#713f12";
+    ctx.font = "700 9px ui-monospace, Menlo, Consolas, monospace";
+    ctx.fillText("WRAPPED", 135, 22);
+    prims += 4;
+  }
+
+  // Flight-Recorder Trigger Beacon Line (drawn behind node labels)
+  const trigEid = String(state.summary?.trace?.trigger_event_id || "0");
+  if (state.lodMode === "events" && trigEid !== "0") {
+    const tNode = layout.nodes.find((n) => n.eventId === trigEid);
+    if (tNode && tNode.visible) {
+      const trigCol = dark ? "#c084fc" : "#7e22ce";
+      ctx.fillStyle = dark ? "rgba(192,132,252,0.10)" : "rgba(126,34,206,0.08)";
+      ctx.fillRect(tNode.x - 4, 28, 8, h - 28);
+      ctx.strokeStyle = trigCol;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(tNode.x, 28);
+      ctx.lineTo(tNode.x, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = trigCol;
+      ctx.beginPath();
+      ctx.moveTo(tNode.x - 7, 16);
+      ctx.lineTo(tNode.x + 7, 16);
+      ctx.lineTo(tNode.x, 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = "700 9px ui-monospace, Menlo, Consolas, monospace";
+      ctx.fillText("TRIG", tNode.x + 9, 24);
+      ctx.strokeStyle = trigCol;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(tNode.x, tNode.y - 14);
+      ctx.lineTo(tNode.x + 14, tNode.y);
+      ctx.lineTo(tNode.x, tNode.y + 14);
+      ctx.lineTo(tNode.x - 14, tNode.y);
+      ctx.closePath();
+      ctx.stroke();
+      prims += 4;
+    }
+  }
+
+  // Time-Travel Cursor Line (drawn behind node labels)
+  if (state.lodMode === "events" && state.rangeEvents.length > 0 && state.ttCursorIdx < layout.nodes.length) {
+    const cNode = layout.nodes[state.ttCursorIdx];
+    if (cNode && cNode.visible) {
+      ctx.strokeStyle = dark ? "rgba(107,168,255,0.65)" : "rgba(29,94,214,0.55)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cNode.x, layout.topPad);
+      ctx.lineTo(cNode.x, h);
+      ctx.stroke();
+      // Subtle selection ring on active cursor node
+      ctx.strokeStyle = dark ? "#6ba8ff" : "#1d5ed6";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cNode.x, cNode.y, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      prims += 2;
+    }
+  }
+
+  // Node ID pill halos drawn ON TOP of vertical guide lines for razor legibility
+  if (state.lodMode === "events") {
+    ctx.font = "600 10px ui-monospace, Menlo, Consolas, monospace";
+    for (const nd of layout.nodes) {
+      if (!nd.visible) continue;
+      const rad = nd.isViolating ? 9 : 6.5;
+      const txt = nd.isViolating ? `e${nd.eventId}!` : nd.isGap ? `GAP e${nd.eventId}` : `e${nd.eventId}`;
+      const tw = ctx.measureText(txt).width;
+      const lx = Math.max(128, nd.x - tw * 0.5);
+      const ly = nd.y + rad + 13;
+      ctx.fillStyle = dark ? "rgba(20,24,32,0.90)" : "rgba(255,255,255,0.92)";
+      ctx.beginPath();
+      ctx.roundRect(lx - 3, ly - 9, tw + 6, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = nd.isViolating ? violCol : nd.isGap ? gapCol : mutedFg;
+      ctx.fillText(txt, lx, ly);
+      prims += 1;
     }
   }
 
@@ -2476,7 +2947,7 @@ function drawDensityStrip(canvas) {
       const b = blocks[i];
       const x = (i / n) * w;
       const bw = Math.max(2, w / n - 1.5);
-      ctx.fillStyle = b.has_fault ? "#fb7185" : b.has_gap ? "#f2be4e" : dark ? "#2a3548" : "#cbd5e1";
+      ctx.fillStyle = b.has_fault ? (dark ? "#fb7185" : "#be123c") : b.has_gap ? (dark ? "#f2be4e" : "#a16207") : dark ? "#2a3548" : "#cbd5e1";
       ctx.fillRect(x, b.has_fault ? 4 : 9, bw, h - (b.has_fault ? 8 : 18));
     }
   }
@@ -2498,6 +2969,19 @@ function drawDensityStrip(canvas) {
     const vx = Math.max(4, Math.min(w - 4, (Number(vstep) / totalEvents) * w));
     ctx.fillStyle = dark ? "#fb7185" : "#be123c";
     ctx.fillRect(vx - 1.5, 0, 3, h);
+  }
+  // Flight-Recorder trigger tick mark
+  const tstep = state.summary?.trace?.trigger_step;
+  if (tstep !== undefined && tstep !== null) {
+    const tx = Math.max(4, Math.min(w - 4, (Number(tstep) / totalEvents) * w));
+    ctx.fillStyle = dark ? "#c084fc" : "#7e22ce";
+    ctx.fillRect(tx - 1.5, 0, 3, h);
+  }
+  // Time-travel playhead tick (drawn LAST on top so gap/trigger ticks never occlude it)
+  if (state.lodMode === "events" && state.rangeEvents.length > 0) {
+    const px = Math.max(3, Math.min(w - 3, ((state.rangeStart + state.ttCursorIdx + 0.5) / totalEvents) * w));
+    ctx.fillStyle = dark ? "#6ba8ff" : "#1d5ed6";
+    ctx.fillRect(px - 1.5, 0, 3, h);
   }
   return blocks.length + 3;
 }
@@ -2811,10 +3295,114 @@ function openAbout() {
   $("aboutDialog").showModal();
 }
 
+function stopPlayback() {
+  state.ttPlaying = false;
+  if (state.ttTimer) {
+    clearInterval(state.ttTimer);
+    state.ttTimer = 0;
+  }
+}
+
+function setTimeTravelIndex(idx, glide = true) {
+  if (!state.rangeEvents.length) return;
+  const clamped = Math.max(0, Math.min(state.rangeEvents.length - 1, idx));
+  state.ttCursorIdx = clamped;
+  state.selectedEvent = state.rangeEvents[clamped];
+  if (glide) {
+    const viewW = timelineCanvas?.clientWidth || 800;
+    const z = camera.zoom;
+    const targetPan = Math.max(-60, clamped * (76 * z) - (viewW * 0.42 - 124));
+    camera.jumpTo(targetPan, z, 18);
+  }
+  triggerFlowPulse(1.4);
+  renderPanelIfMounted("timeline");
+  renderPanelIfMounted("inspector");
+  requestPaint(DIRTY_STATIC | DIRTY_CAMERA | DIRTY_FLOW);
+}
+
+function stepTimeTravel(delta) {
+  if (!state.rangeEvents.length) return;
+  stopPlayback();
+  setTimeTravelIndex(state.ttCursorIdx + delta, true);
+}
+
+function startPlayback() {
+  if (state.rangeEvents.length < 2) return;
+  state.ttPlaying = true;
+  const ms = Math.max(120, Math.round(700 / Math.max(0.25, state.ttSpeed)));
+  state.ttTimer = setInterval(() => {
+    if (state.ttCursorIdx >= state.rangeEvents.length - 1) {
+      stopPlayback();
+      renderPanelIfMounted("timeline");
+      return;
+    }
+    setTimeTravelIndex(state.ttCursorIdx + 1, true);
+  }, ms);
+  renderPanelIfMounted("timeline");
+}
+
+function togglePlayback() {
+  if (state.ttPlaying) {
+    stopPlayback();
+    renderPanelIfMounted("timeline");
+  } else {
+    if (state.ttCursorIdx >= state.rangeEvents.length - 1) state.ttCursorIdx = 0;
+    startPlayback();
+  }
+}
+
+async function jumpToTrigger() {
+  const tr = state.summary?.trace;
+  if (!tr || tr.trigger_step === null || tr.trigger_step === undefined || !state.tracePath) return;
+  const tpos = Number(tr.trigger_step);
+  if (state.lodMode !== "events" || tpos < state.rangeStart || tpos >= state.rangeStart + state.rangeEvents.length) {
+    await expandAt(Math.max(0, tpos - 16), 96);
+  }
+  focusOrOpenPanel("timeline");
+  setTimeTravelIndex(Math.max(0, tpos - state.rangeStart), true);
+  triggerFlowPulse(2.4);
+}
+
+async function runCounterfactualReplay() {
+  const v = validateCounterfactualPatchForm({
+    target_event_id: state.cfTargetEventId,
+    action: state.cfAction,
+    value: state.cfIntValue,
+    error_code: state.cfErrorCode,
+    payload_json: state.cfPayloadJson,
+    target_field: state.cfTargetField,
+  });
+  if (!v.ok) {
+    state.cfError = v.error;
+    renderPanelIfMounted("counterfactual");
+    return;
+  }
+  state.cfError = "";
+  state.cfRunning = true;
+  renderPanelIfMounted("counterfactual");
+  try {
+    const body = { trace: state.tracePath, patches: [v.patch] };
+    if (state.specPath) body.spec = state.specPath;
+    const r = await apiPost("/api/counterfactual", body);
+    if (!r.ok) {
+      state.cfError = r.data?.diagnostic?.message || r.data?.message || `HTTP ${r.status}`;
+      state.cfResult = null;
+    } else {
+      state.cfResult = r.data;
+      triggerFlowPulse(2.4);
+    }
+  } catch (err) {
+    state.cfError = String(err);
+  } finally {
+    state.cfRunning = false;
+    renderPanelIfMounted("counterfactual");
+  }
+}
+
 /* --- Bootstrap & Global Event Wiring --- */
 function init() {
   try {
-    const saved = JSON.parse(localStorage.getItem("rf.wb.layout.v1") || "null");
+    const saved = JSON.parse(localStorage.getItem("rf.wb.layout.v2") || "null");
     if (saved && saved.tree && LAYOUT_PRESETS[saved.presetKey]) {
       state.presetKey = saved.presetKey;
       state.layoutTree = saved.tree;
@@ -2898,18 +3486,38 @@ function init() {
       runDiff();
       return;
     }
+    if (e.altKey && e.shiftKey && e.key.toLowerCase() === "w") {
+      e.preventDefault();
+      if (state.selectedEvent) state.cfTargetEventId = String(state.selectedEvent.event_id);
+      focusOrOpenPanel("counterfactual");
+      return;
+    }
     const tag = (e.target?.tagName || "").toLowerCase();
     if (["input", "textarea", "select"].includes(tag) || document.querySelector("dialog[open]")) {
       return;
     }
     if (e.key === "t") setTheme(state.theme === "dark" ? "light" : "dark");
     else if (e.key === "?") $("helpDialog").showModal();
-    else if (e.key === "v") jumpToViolation();
+    else if (e.key === "v") {
+      jumpToViolation();
+      triggerFlowPulse(2.4);
+    } else if (e.key === "g") jumpToTrigger();
     else if (e.key === "c") collapseToBlocks();
+    else if (e.key === "[") stepTimeTravel(-1);
+    else if (e.key === "]") stepTimeTravel(1);
+    else if (e.key === " " && !["button", "a"].includes(tag) && e.target?.getAttribute?.("role") !== "tab") {
+      e.preventDefault();
+      togglePlayback();
+    }
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) requestPaint(DIRTY_FLOW);
+    if (document.hidden) {
+      pulseRemainingSec = 0;
+      stopPlayback();
+    } else {
+      triggerFlowPulse(1.2);
+    }
   });
   window.addEventListener("resize", () => requestPaint(DIRTY_STATIC));
 

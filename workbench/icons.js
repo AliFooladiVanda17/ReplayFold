@@ -40,6 +40,16 @@ export const ICON_PATHS = Object.freeze({
   explorer: "M2 3.5h4l1.5 1.5H14v8H2Z",
   lock: "M4.5 7V5.2a3.5 3.5 0 0 1 7 0V7M3.5 7h9v6.5h-9ZM8 9.8v1.4",
   protocol: "M2 4.5h12M2 8h12M2 11.5h7M11.5 10.5l2.5 1-2.5 1",
+  pause: "M3.5 3h2.5v10H3.5ZM10 3h2.5v10H10Z",
+  pin: "M5 2.5h6M6 2.5v4L3.8 9h8.4L10 6.5v-4M8 9v4.5",
+  clock: "M2 8a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M8 4.8V8l2.2 1.4",
+  bolt: "M9.2 2L2.8 9h4.6l-.6 5L13.2 7H8.6Z",
+  flag: "M3.5 2v12M3.5 2.5h9l-2 3.2l2 3.3h-9",
+  "counterfactual-fork":
+    "M2 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M5 8c2.2 0 2.8-3.8 5.6-3.8M5 8c2.2 0 2.8 3.8 5.4 3.8M10.6 4.2a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0M12 10.2l1.6 1.6l-1.6 1.6l-1.6-1.6Z",
+  "window-wrap-warning":
+    "M8 2.2L14.2 13.2H1.8Z M8 6.4v3.4 M8 11.4v.1",
+  rewind: "M3 10.5a5.5 5.5 0 1 0 0-5M3 2.6V5.5H5.9M8 5.2V8l-1.8 1.4",
 });
 
 export function icon(name, size = 16, cls = "") {

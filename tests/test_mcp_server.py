@@ -276,6 +276,8 @@ class TestMcpServerEndToEnd(unittest.TestCase):
                     "replayfold_export_formal",
                     "replayfold_minimize_fault",
                     "replayfold_replay",
+                    "replayfold_time_travel_step",
+                    "replayfold_counterfactual",
                     "replayfold_list_plugins",
                     "replayfold_run_plugin",
                 },
