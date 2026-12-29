@@ -91,8 +91,8 @@ Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
 
 | Platform / Channel | Toolchain / Manifest | Verification Status |
 | --- | --- | --- |
-| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`26/26` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `53/53` DLL exports) |
-| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`26/26` CTest on all 4 builds, `0` ASan/UBSan errors) |
+| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`27/27` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `53/53` DLL exports) |
+| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`27/27` CTest on all 4 builds, `0` ASan/UBSan errors) |
 | Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `sdk/c/src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
 | macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `sdk/c/src/replayfold_c.exp` (`53` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 | `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
