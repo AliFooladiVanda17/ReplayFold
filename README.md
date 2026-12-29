@@ -2,15 +2,15 @@
 
 **Deterministic causal trace recording, equivalence-preserving folding, fault minimization, formal invariant verification, and replay inspection — embeddable into both greenfield C++20 and huge legacy C/C++ codebases via an ABI-stable C99 SDK.**
 
-*`0.1.0` Release Candidate · [MIT License](LICENSE) · ISO C++20 · ABI-Stable C99 SDK (`38` `rf_*` exports) · Zero Third-Party C++ Runtime Dependencies · Zero Telemetry or External Network Calls*
+*`0.1.0` Release Candidate · [MIT License](LICENSE) · ISO C++20 · ABI-Stable C99 SDK (`51` `rf_*` exports) · Zero Third-Party C++ Runtime Dependencies · Zero Telemetry or External Network Calls*
 
-![ReplayFold Studio displaying a real 131,072-event folded RFTF trace with 257 DOM nodes, collapsible Inspector, and one-click sample switcher](docs/assets/studio-overview.png)
+![ReplayFold Workbench displaying a Bounded Queue invariant violation e3, highlighted backward causal cone e1 to e2 to e3, and verified .rfbundle v1 TLA+ preview](docs/assets/workbench-overview.png)
 
 ### Quick Navigation
 
 | Goal | Start Here |
 | --- | --- |
-| **Try CLI & Studio in 60s** | [§2 60-Second CLI & Studio Quickstart](#2-60-second-cli--studio-quickstart) · [Interactive Studio Views](#5-interactive-studio--classic-case-ab-viewer) |
+| **Try CLI & Workbench in 60s** | [§2 60-Second CLI & Studio Quickstart](#2-60-second-cli--studio-quickstart) · [Interactive Workbench Views](#5-interactive-workbench--classic-case-ab-viewer) |
 | **Embed in C/C++ or Legacy Code** | [§3 Installation](#3-installation) · [§4 Embedding Into Your Software](#4-embedding-into-your-software-tracing--fault-replay) · [Legacy Guide](docs/LEGACY_INTEGRATION_GUIDE.md) · [C SDK Spec](docs/C_SDK.md) |
 | **Verify Proofs & Formal Exports** | [§6 Bug-to-`.rfbundle` Workflow](#6-end-to-end-workflow-from-legacy-bug-to-verified-rfbundle-proof) · [Formal Model](docs/FORMAL_MODEL.md) · [Benchmarks](docs/BENCHMARKS.md) · [Changelog](CHANGELOG.md) |
 
@@ -83,7 +83,7 @@ cmake --install build/win-msvc-release --prefix /path/to/rf-prefix
 ```
 
 Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
-- **`ReplayFold::c_shared`** — ABI-stable C99 shared library (`replayfold_c.dll` / `libreplayfold_c.so` / `libreplayfold_c.dylib`); exports **only** the `38` `rf_*` C symbols.
+- **`ReplayFold::c_shared`** — ABI-stable C99 shared library (`replayfold_c.dll` / `libreplayfold_c.so` / `libreplayfold_c.dylib`); exports **only** the `51` `rf_*` C symbols.
 - **`ReplayFold::c_static`** — static C99 SDK (`RF_STATIC` defined automatically).
 - **`ReplayFold::core`** — ISO C++20 core library (folding, Merkle, monitors, causal reduction, and proof bundles).
 
@@ -91,10 +91,10 @@ Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
 
 | Platform / Channel | Toolchain / Manifest | Verification Status |
 | --- | --- | --- |
-| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`23/23` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `38/38` DLL exports) |
-| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`23/23` CTest on all 4 builds, `0` ASan/UBSan errors, `100k` libFuzzer runs) |
+| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`25/25` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `51/51` DLL exports) |
+| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`25/25` CTest on all 4 builds, `0` ASan/UBSan errors) |
 | Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `sdk/c/src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
-| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `sdk/c/src/replayfold_c.exp` (`38` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
+| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `sdk/c/src/replayfold_c.exp` (`51` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
 | `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
 | `Conan 2` | [packaging/conan/conanfile.py](packaging/conan/conanfile.py) | **Starter recipe only** (unexecuted locally) |
 
@@ -216,13 +216,17 @@ For isolated optional link-time or compiler-assisted hooking, see [examples/lega
 
 ---
 
-## 5. Interactive Studio & Classic Case A/B Viewer
+## 5. Interactive Workbench & Classic Case A/B Viewer
 
-The zero-dependency Canvas2D Studio (`workbench/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with a 1-click sample switcher, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), a collapsible right-hand Inspector drawer (`i`), a `?` Keyboard Shortcuts & Visual Legend dialog, Dark/Light themes (`t`), and copy-to-clipboard buttons for Merkle roots, `.rfbundle` hashes, CLI commands, and TLA+/SMT-LIB2 snippets.
+The zero-dependency dock-based Workbench IDE (`workbench/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with 4 layout presets (*Fault Debugging*, *Distributed Services*, *Formal Verification*, *Compact*), a 9-menu Application Menu Bar with a **dynamic `Plugins` menu** populated strictly from installed `plugin.json` manifests, a `Ctrl+Shift+P` Command Palette, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), HiDPI Canvas 2D causal DAG / swimlane rendering with critically damped spring physics and Reduced Motion support, a read-only Git panel, a default-disabled token-authenticated integrated Terminal (`--enable-terminal`), Dark/Light themes (`t`), and `?` Keyboard Shortcuts & Visual Legend.
 
-| First-Violation & Backward Causal Cone (Dark Theme) | Sublinear Merkle Trace Diff (Light Theme) |
+| Welcome Hero & Symmetrical Sample Launcher | 4-Service Exchange Topology & Native C99 Protocol Decoder |
 | :---: | :---: |
-| ![ReplayFold Studio showing Bounded Queue violation e3 and highlighted backward causal cone e1 to e2 to e3](docs/assets/studio-causal-cone.png) | ![ReplayFold Studio light theme showing Merkle Trace Diff heatmap and side-by-side state snapshots](docs/assets/studio-diff.png) |
+| ![ReplayFold Workbench welcome hero with origami brand mark, Minkowski light-cone backdrop, and six real sample workspaces](docs/assets/workbench-welcome.png) | ![ReplayFold Workbench showing 4-service distributed exchange topology, cross-service packets, full 34-event causal cone, and native C99 protocol-decoder output](docs/assets/workbench-distributed.png) |
+
+| Git Commit Correlation, Plugins & Authenticated Terminal |
+| :---: |
+| ![ReplayFold Workbench showing read-only Git commit correlation, distributed topology, declarative plugin tab, and token-authenticated integrated terminal](docs/assets/workbench-plugins-terminal.png) |
 
 For the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B), open [docs/index.html](docs/index.html) offline via `file://` or run:
 
@@ -278,7 +282,7 @@ See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / m
 | Bit-identical unfolding for `RFTF` v1 `FoldMode::kBitIdentical` (`unfold(fold(T)) == T`) | Arbitrary native OS thread/kernel-level replay outside explicit seams |
 | Tamper-evident CRC32C framing + RFC 6962 odd-promotion Merkle roots + domain-`0x08` `.rfbundle` binding | Certification across unrecorded external side effects (network, GPU, raw hardware) |
 | Honest 3-valued verdicts: never certifies `satisfied` across a `kDiscontinuityGap` or tainted scope | Global shortest trace length (verified reduction guarantees causal/1-minimality, not global optimum) |
-| Strict ISO C99 ABI v1.0 (`struct_size`/`abi_version`, zero exceptions/STL crossing `extern "C"`, `38` `rf_*` exports) | Custom-allocator control over internal C++20 core containers outside steady-state hot paths |
+| Strict ISO C99 ABI v1.1 (`struct_size`/`abi_version`, zero exceptions/STL crossing `extern "C"`, `51` `rf_*` exports) | Custom-allocator control over internal C++20 core containers outside steady-state hot paths |
 | `errno` & `GetLastError()` preservation and zero non-trivial globals in `replayfold_c.cpp` | Async-signal safety for recording, monitor, replay, or bundle APIs (only toggles/version are safe) |
 | Zero `innerHTML` / external CDN deps in Studio; strict `127.0.0.1` binding + CSP + path/symlink guards | Automated execution of external `z3`/`cvc5`/`tlc` solvers (unavailable locally; exporters validated via Python oracle) |
 
