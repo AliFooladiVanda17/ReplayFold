@@ -22,7 +22,7 @@ using VirtualTick = std::uint64_t;
 using CommandId = std::int64_t;
 using ReservationId = std::int64_t;
 
-inline constexpr std::string_view kToolVersion = "0.1.0";
+inline constexpr std::string_view kToolVersion = "1.0.0";
 inline constexpr std::uint32_t kTraceSchemaVersion = 1U;
 inline constexpr std::uint32_t kReportSchemaVersion = 1U;
 inline constexpr std::uint32_t kVerificationSchemaVersion = 1U;

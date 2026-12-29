@@ -532,7 +532,7 @@ RF_API uint32_t RF_CALL rf_abi_version(void) {
 }
 
 RF_API const char* RF_CALL rf_version_string(void) {
-  return "0.1.0";
+  return "1.0.0";
 }
 
 RF_API const char* RF_CALL rf_status_string(rf_status_t status) {

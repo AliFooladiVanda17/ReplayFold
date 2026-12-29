@@ -193,7 +193,7 @@ class TestReplayFoldCli(unittest.TestCase):
 
         res_ver = run_cli(self.cli, "--version")
         self.assertEqual(res_ver.returncode, 0, res_ver.stderr)
-        self.assertIn("0.1.0", res_ver.stdout)
+        self.assertIn("1.0.0", res_ver.stdout)
 
     def test_end_to_end_case_a_workflow_in_path_with_spaces(self) -> None:
         expected_key = {

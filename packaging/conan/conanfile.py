@@ -17,7 +17,7 @@ from conan.tools.files import copy
 
 class ReplayFoldConan(ConanFile):
     name = "replayfold"
-    version = "0.1.0"
+    version = "1.0.0"
     license = "MIT"
     url = "https://github.com/AliFooladiVanda17/ReplayFold"
     description = (

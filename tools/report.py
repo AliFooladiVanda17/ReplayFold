@@ -208,7 +208,7 @@ def build_demo_bundle(cli: Path, max_original_frames: int) -> dict[str, Any]:
     ]
 
     datasets: list[dict[str, Any]] = []
-    tool_version = "0.1.0"
+    tool_version = "1.0.0"
 
     with tempfile.TemporaryDirectory(prefix="replayfold_report_") as tmp_str:
         work = Path(tmp_str)
