@@ -350,7 +350,7 @@ bool ValidateEventDesc(const rf_event_desc_t* desc, rf_status_t& err) noexcept {
     err = RF_ERR_INVALID_ARG;
     return false;
   }
-  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_RECV)) {
+  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_TRIGGER)) {
     err = RF_ERR_INVALID_ARG;
     return false;
   }

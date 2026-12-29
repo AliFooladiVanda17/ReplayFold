@@ -235,6 +235,15 @@ void TestShmTriggerAndCAbiV12BackwardCompat() {
   CHECK_EQ(rf_recorder_trigger_dump(rec, RF_TRIGGER_LATENCY_SPIKE, &ev_id), RF_OK);
   CHECK_EQ(errno, EBADF);
   CHECK_TRUE(ev_id > 0ULL);
+  // Regression (M19 audit M4): RF_EVENT_TRIGGER (12) must be accepted by ValidateEventDesc.
+  rf_event_desc_t tdesc;
+  RF_INIT_STRUCT(&tdesc, rf_event_desc_t);
+  tdesc.kind = RF_EVENT_TRIGGER;
+  tdesc.op_descriptor = "manual_trigger";
+  tdesc.op_descriptor_len = 14u;
+  std::uint64_t manual_ev_id = 0ULL;
+  CHECK_EQ(rf_recorder_record_event(rec, &tdesc, &manual_ev_id), RF_OK);
+  CHECK_TRUE(manual_ev_id > ev_id);
   CHECK_EQ(rf_recorder_close(rec), RF_OK);
   rf_context_destroy(ctx);
 
@@ -242,6 +251,8 @@ void TestShmTriggerAndCAbiV12BackwardCompat() {
   CHECK_EQ(rd.OpenFile(td.path() / "trig.rftb", {}, false, &err), Verdict::kClean);
   CpgEvent ev;
   replayfold::CpgReadStatus st = replayfold::CpgReadStatus::kEvent;
+  CHECK_EQ(rd.NextEvent(ev, st, err), Verdict::kClean);
+  CHECK_EQ(ev.kind, CpgEventKind::kTrigger);
   CHECK_EQ(rd.NextEvent(ev, st, err), Verdict::kClean);
   CHECK_EQ(ev.kind, CpgEventKind::kTrigger);
   ShmRing::UnlinkIfPosix(ring_name);
