@@ -938,6 +938,13 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.kv-list dd.kv-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
 .kv-chip-strip {
   display: flex;
   flex-wrap: wrap;
