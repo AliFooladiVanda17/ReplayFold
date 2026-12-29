@@ -5,13 +5,16 @@
 #include "replayfold/cpg_format.hpp"
 #include "replayfold/distributed.hpp"
 #include "replayfold/engine.hpp"
+#include "replayfold/flight_recorder.hpp"
 #include "replayfold/fold.hpp"
 #include "replayfold/formal_export.hpp"
 #include "replayfold/merkle.hpp"
 #include "replayfold/monitor.hpp"
 #include "replayfold/plugin.hpp"
 #include "replayfold/proof_bundle.hpp"
+#include "replayfold/shm_ring.hpp"
 #include "replayfold/stitch.hpp"
+#include "replayfold/time_travel.hpp"
 #include "replayfold/trace.hpp"
 #include "replayfold/types.hpp"
 #include "safe_io.hpp"
@@ -188,6 +191,11 @@ void PrintUsage(std::ostream& os) {
      << "  replayfold stitch <node1.rftb> [<node2.rftb> ...] --out <stitched.rftb> "
         "[--report <stitch.json>] [--strict-no-gaps] [--force]\n"
      << "  replayfold replay-service <service.rftb> [--spec <spec.json>]\n"
+     << "  replayfold trigger --ring <name> [--reason <1..4>]\n"
+     << "  replayfold step <trace.rftb|trace.rftf> [--index <u64>] [--watch <k1,k2,...>] "
+        "[--stride <u64>]\n"
+     << "  replayfold counterfactual <trace.rftb|trace.rftf> --patches <file.json> "
+        "[--spec <spec.json>] [--out <cf.rftb>] [--force]\n"
      << "  replayfold plugin list [--plugin-dir <dir>]... [--config <path>] [--json]\n"
      << "  replayfold plugin inspect <id> [--plugin-dir <dir>]... [--config <path>] [--json]\n"
      << "  replayfold plugin validate <path> [--json]\n"
@@ -2989,6 +2997,261 @@ int HandleReplayService(const std::vector<std::string_view>& args) {
   return exit_code;
 }
 
+int HandleTrigger(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> ring_arg;
+  std::optional<std::string_view> reason_arg;
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--ring", ring_arg, parse_err) ||
+        MatchFlagValue(args, i, "--reason", reason_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return 2;
+      }
+      continue;
+    }
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "unknown argument: " + std::string(args[i]), 0U, 0U, 0U});
+    return 2;
+  }
+  if (!ring_arg.has_value() || !replayfold::ShmRing::IsValidName(*ring_arg)) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"invalid_ring", "trigger requires valid --ring <name>", 0U, 0U, 0U});
+    return 2;
+  }
+  std::uint32_t reason = static_cast<std::uint32_t>(replayfold::ShmTriggerReason::kOperator);
+  if (reason_arg.has_value()) {
+    const auto parsed = replayfold::ParseUint64Canonical(*reason_arg);
+    if (!parsed.has_value() || *parsed < 1ULL || *parsed > 4ULL) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_reason", "--reason must be in [1, 4]", 0U, 0U, 0U});
+      return 2;
+    }
+    reason = static_cast<std::uint32_t>(*parsed);
+  }
+  std::unique_ptr<replayfold::ShmRing> ring;
+  replayfold::Diagnostic err;
+  const replayfold::Verdict v = replayfold::ShmRing::Open(*ring_arg, ring, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  ring->RequestDumpTrigger(reason);
+  const replayfold::ShmTriggerSignal sig = ring->PollDumpTrigger();
+  std::cout << "{\"command\":\"trigger\",\"verdict\":\"clean\",\"exit_code\":0,\"ring\":\""
+            << replayfold::JsonEscapeString(*ring_arg) << "\",\"reason_code\":" << reason
+            << ",\"reason\":\""
+            << replayfold::TriggerReasonToString(static_cast<replayfold::ShmTriggerReason>(reason))
+            << "\",\"trigger_epoch\":\"" << replayfold::Uint64ToDecimal(sig.epoch) << "\"}\n";
+  return 0;
+}
+
+int HandleStep(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> idx_arg;
+  std::optional<std::string_view> watch_arg;
+  std::optional<std::string_view> stride_arg;
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--index", idx_arg, parse_err) ||
+        MatchFlagValue(args, i, "--watch", watch_arg, parse_err) ||
+        MatchFlagValue(args, i, "--stride", stride_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return 2;
+      }
+      continue;
+    }
+    const std::string_view arg = args[i];
+    if (!arg.empty() && arg[0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(arg), 0U, 0U, 0U});
+      return 2;
+    }
+    if (!trace_arg.has_value()) {
+      trace_arg = arg;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "unexpected positional argument: " + std::string(arg), 0U, 0U, 0U});
+      return 2;
+    }
+  }
+  if (!trace_arg.has_value()) {
+    PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                            {"cli_error", "step requires <trace.rftb|trace.rftf>", 0U, 0U, 0U});
+    return 2;
+  }
+  std::uint64_t step_idx = 0ULL;
+  if (idx_arg.has_value()) {
+    const auto p = replayfold::ParseUint64Canonical(*idx_arg);
+    if (!p.has_value()) {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"invalid_index", "--index must be a non-negative integer", 0U, 0U, 0U});
+      return 2;
+    }
+    step_idx = *p;
+  }
+  std::size_t stride = 16U;
+  if (stride_arg.has_value()) {
+    const auto p = replayfold::ParseUint64Canonical(*stride_arg);
+    if (!p.has_value() || *p == 0ULL || *p > 4096ULL) {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"invalid_stride", "--stride must be in [1, 4096]", 0U, 0U, 0U});
+      return 2;
+    }
+    stride = static_cast<std::size_t>(*p);
+  }
+  std::vector<std::string> watch_keys;
+  if (watch_arg.has_value() && !watch_arg->empty()) {
+    std::size_t pos = 0U;
+    while (pos <= watch_arg->size() && watch_keys.size() < 32U) {
+      const std::size_t comma = watch_arg->find(',', pos);
+      const std::string_view part = (comma == std::string_view::npos)
+                                        ? watch_arg->substr(pos)
+                                        : watch_arg->substr(pos, comma - pos);
+      if (!part.empty()) {
+        watch_keys.emplace_back(part);
+      }
+      if (comma == std::string_view::npos) {
+        break;
+      }
+      pos = comma + 1U;
+    }
+  }
+  std::vector<replayfold::CpgEvent> events;
+  replayfold::RfbdTraceFormat fmt = replayfold::RfbdTraceFormat::kRftb;
+  std::vector<std::uint8_t> raw;
+  std::uint64_t tid = 0ULL;
+  replayfold::Diagnostic err;
+  replayfold::Verdict v = LoadCpgEventsAutoDetect(Utf8ToPath(*trace_arg), replayfold::FoldLimits{},
+                                                  events, fmt, raw, tid, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  replayfold::TimeTravelStepResult res;
+  v = replayfold::ComputeTimeTravelStep(events, step_idx, stride, watch_keys, res, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  std::cout << replayfold::TimeTravelStepToJson(res) << "\n";
+  return 0;
+}
+
+int HandleCounterfactual(const std::vector<std::string_view>& args) {
+  std::optional<std::string_view> trace_arg;
+  std::optional<std::string_view> patches_arg;
+  std::optional<std::string_view> spec_arg;
+  std::optional<std::string_view> out_arg;
+  bool force = false;
+  for (std::size_t i = 0U; i < args.size(); ++i) {
+    std::string parse_err;
+    if (MatchFlagValue(args, i, "--patches", patches_arg, parse_err) ||
+        MatchFlagValue(args, i, "--spec", spec_arg, parse_err) ||
+        MatchFlagValue(args, i, "--out", out_arg, parse_err)) {
+      if (!parse_err.empty()) {
+        PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                                {"cli_error", parse_err, 0U, 0U, 0U});
+        return 2;
+      }
+      continue;
+    }
+    const std::string_view arg = args[i];
+    if (arg == "--force") {
+      force = true;
+    } else if (!arg.empty() && arg[0] == '-') {
+      PrintErrorJsonAndStderr(replayfold::Verdict::kMalformedInput,
+                              {"cli_error", "unknown argument: " + std::string(arg), 0U, 0U, 0U});
+      return 2;
+    } else if (!trace_arg.has_value()) {
+      trace_arg = arg;
+    } else {
+      PrintErrorJsonAndStderr(
+          replayfold::Verdict::kMalformedInput,
+          {"cli_error", "unexpected positional argument: " + std::string(arg), 0U, 0U, 0U});
+      return 2;
+    }
+  }
+  if (!trace_arg.has_value() || !patches_arg.has_value()) {
+    PrintErrorJsonAndStderr(
+        replayfold::Verdict::kMalformedInput,
+        {"cli_error", "counterfactual requires <trace> --patches <file.json>", 0U, 0U, 0U});
+    return 2;
+  }
+  replayfold::Diagnostic err;
+  std::vector<std::uint8_t> events_raw;
+  std::vector<replayfold::CpgEvent> events;
+  replayfold::RfbdTraceFormat fmt = replayfold::RfbdTraceFormat::kRftb;
+  std::uint64_t tid = 0ULL;
+  replayfold::Verdict v = LoadCpgEventsAutoDetect(Utf8ToPath(*trace_arg), replayfold::FoldLimits{},
+                                                  events, fmt, events_raw, tid, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  std::vector<std::uint8_t> patch_bytes;
+  v = ReadAllBinaryBytes(Utf8ToPath(*patches_arg), 1024ULL * 1024ULL, patch_bytes, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  std::vector<replayfold::CounterfactualPatch> patches;
+  v = replayfold::ParseCounterfactualPatchesJson(
+      std::string_view(reinterpret_cast<const char*>(patch_bytes.data()), patch_bytes.size()),
+      patches, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  replayfold::MonitorSpec spec;
+  const replayfold::MonitorSpec* spec_ptr = nullptr;
+  if (spec_arg.has_value()) {
+    v = LoadMonitorSpecFile(Utf8ToPath(*spec_arg), replayfold::MonitorLimits{}, spec, err);
+    if (v != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(v, err);
+      return replayfold::ReplayExitCode(v);
+    }
+    spec_ptr = &spec;
+  }
+  replayfold::CounterfactualComparison cmp;
+  v = replayfold::RunCounterfactualComparison(events, patches, tid, spec_ptr, cmp, err);
+  if (v != replayfold::Verdict::kClean) {
+    PrintErrorJsonAndStderr(v, err);
+    return replayfold::ReplayExitCode(v);
+  }
+  if (out_arg.has_value()) {
+    replayfold::CpgWriterOptions wopts;
+    wopts.header.trace_id = tid;
+    wopts.header.created_unix_ns = 0ULL;
+    wopts.force_overwrite = force;
+    wopts.write_index = true;
+    replayfold::CpgStreamWriter writer;
+    v = writer.OpenFile(Utf8ToPath(*out_arg), wopts, err);
+    if (v == replayfold::Verdict::kClean) {
+      for (const auto& ev : cmp.counterfactual_trace) {
+        v = writer.WriteEvent(ev, err);
+        if (v != replayfold::Verdict::kClean) {
+          break;
+        }
+      }
+    }
+    if (v == replayfold::Verdict::kClean) {
+      v = writer.Finalize(true, err);
+    }
+    if (v != replayfold::Verdict::kClean) {
+      PrintErrorJsonAndStderr(v, err);
+      return replayfold::ReplayExitCode(v);
+    }
+  }
+  std::cout << replayfold::CounterfactualComparisonToJson(cmp) << "\n";
+  return 0;
+}
+
 int HandlePlugin(const std::vector<std::string_view>& args, const std::string& exe_path_str) {
   if (args.empty()) {
     PrintErrorJsonAndStderr(
@@ -3364,6 +3627,15 @@ int RunCli(const std::vector<std::string>& args_owned) {
   }
   if (cmd == "replay-service") {
     return HandleReplayService(rest);
+  }
+  if (cmd == "trigger") {
+    return HandleTrigger(rest);
+  }
+  if (cmd == "step") {
+    return HandleStep(rest);
+  }
+  if (cmd == "counterfactual") {
+    return HandleCounterfactual(rest);
   }
   if (cmd == "plugin") {
     return HandlePlugin(rest, args_owned[0]);

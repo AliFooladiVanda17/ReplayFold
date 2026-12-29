@@ -365,7 +365,15 @@ def run_process_bytes(
             break
         time.sleep(min(0.01, remaining))
 
-    proc.wait(timeout=5.0)
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_proc_tree(proc)
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            pass
     out_thread.join(timeout=5.0)
     err_thread.join(timeout=5.0)
     if timed_out:
@@ -392,8 +400,11 @@ def run_cli_json(
             "engine JSON output exceeded safety cap",
         )
     try:
-        payload = json.loads(raw_out.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        payload = json.loads(
+            raw_out.decode("utf-8", errors="strict"),
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise BridgeError(
             HTTPStatus.INTERNAL_SERVER_ERROR,
             "invalid_cli_output",
@@ -593,6 +604,7 @@ class StudioServer(ThreadingHTTPServer):
         git_dir: Path | None = None,
         enable_terminal: bool = False,
         allow_plugin_exec: bool = False,
+        allow_counterfactual: bool = False,
         terminal_token: str | None = None,
     ):
         self.root_real = Path(os.path.realpath(root_dir))
@@ -613,6 +625,7 @@ class StudioServer(ThreadingHTTPServer):
         self.git_root = Path(os.path.realpath(gr)) if gr is not None else None
         self.enable_terminal = bool(enable_terminal)
         self.allow_plugin_exec = bool(allow_plugin_exec)
+        self.allow_counterfactual = bool(allow_counterfactual)
         self.terminal_token = terminal_token or secrets.token_urlsafe(32)
         self.active_term_lock = threading.Lock()
         self.active_term_proc: subprocess.Popen | None = None
@@ -654,12 +667,15 @@ def make_handler():
 
         def _send_json(self, status: int, body: dict[str, object]) -> None:
             raw = json.dumps(body, separators=(",", ":")).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self._security_headers()
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self._security_headers()
+                self.end_headers()
+                self.wfile.write(raw)
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
 
         def _check_host_and_origin(self) -> None:
             port = self.server.server_address[1]
@@ -794,6 +810,7 @@ def make_handler():
                             "bind": LOOPBACK_HOST,
                             "terminal_enabled": self.server.enable_terminal,
                             "plugin_exec_enabled": self.server.allow_plugin_exec,
+                            "counterfactual_enabled": self.server.allow_counterfactual,
                             "git_available": self.server.git_root is not None and shutil.which("git") is not None,
                             "plugin_dirs_count": len(self.server.effective_plugin_dirs),
                         },
@@ -1001,6 +1018,23 @@ def make_handler():
                     self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.UNPROCESSABLE_ENTITY, payload)
                     return
 
+                if route == "/api/step":
+                    trace_p = single_query_param(qs, "trace")
+                    if not trace_p:
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "missing_param", "missing trace")
+                    resolved = resolve_safe_artifact(self.server.root_real, trace_p, {".rftb", ".rftf"})
+                    idx = parse_nonneg_int(qs, "index", 0, 0, 100_000_000)
+                    stride = parse_nonneg_int(qs, "stride", 16, 1, 4096)
+                    watch_raw = single_query_param(qs, "watch")
+                    cli_args = ["step", str(resolved), "--index", str(idx), "--stride", str(stride)]
+                    if watch_raw:
+                        if len(watch_raw) > 512 or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in watch_raw):
+                            raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_param", "invalid watch expression")
+                        cli_args.extend(["--watch", watch_raw])
+                    rc, payload = run_cli_json(self.server.cli_bin, cli_args)
+                    self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.UNPROCESSABLE_ENTITY, payload)
+                    return
+
                 if route == "/api/bundle":
                     bundle_p = single_query_param(qs, "bundle")
                     if not bundle_p:
@@ -1013,6 +1047,8 @@ def make_handler():
                 raise BridgeError(HTTPStatus.NOT_FOUND, "not_found", "unknown route")
             except BridgeError as be:
                 self._send_json(be.status, {"error": be.code, "message": be.message})
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
             except Exception:
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -1025,6 +1061,44 @@ def make_handler():
                     raise BridgeError(HTTPStatus.REQUEST_URI_TOO_LONG, "url_too_long", "URL too long")
                 self._check_host_and_origin()
                 route = urlparse(self.path).path
+
+                if route == "/api/counterfactual":
+                    client_hdrs = self.headers.get_all("X-ReplayFold-Client") or []
+                    if len(client_hdrs) != 1 or client_hdrs[0] != "workbench":
+                        raise BridgeError(HTTPStatus.FORBIDDEN, "csrf_blocked", "missing X-ReplayFold-Client header")
+                    if not self.server.allow_counterfactual:
+                        raise BridgeError(
+                            HTTPStatus.FORBIDDEN,
+                            "counterfactual_disabled",
+                            "Counterfactual replay is gated off by default; restart with --allow-counterfactual",
+                        )
+                    body = self._read_json_body()
+                    trace_p = body.get("trace")
+                    patches = body.get("patches")
+                    spec_p = body.get("spec")
+                    if not isinstance(trace_p, str) or not trace_p:
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_param", "missing trace")
+                    if not isinstance(patches, list) or not patches or len(patches) > 64 or any(not isinstance(p, dict) for p in patches):
+                        raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_param", "patches must be 1..64 objects")
+                    resolved_t = resolve_safe_artifact(self.server.root_real, trace_p, {".rftb", ".rftf"})
+                    resolved_s: Path | None = None
+                    if spec_p is not None:
+                        if not isinstance(spec_p, str) or not spec_p:
+                            raise BridgeError(HTTPStatus.BAD_REQUEST, "invalid_param", "invalid spec")
+                        resolved_s = resolve_safe_artifact(self.server.root_real, spec_p, {".json"})
+                    with tempfile.TemporaryDirectory(prefix="rf_wb_cf_") as td:
+                        pf = Path(td) / "patches.json"
+                        pf.write_text(
+                            json.dumps({"patches": patches}, separators=(",", ":"), allow_nan=False),
+                            encoding="utf-8",
+                            newline="\n",
+                        )
+                        cli_args = ["counterfactual", str(resolved_t), "--patches", str(pf)]
+                        if resolved_s is not None:
+                            cli_args.extend(["--spec", str(resolved_s)])
+                        rc, payload = run_cli_json(self.server.cli_bin, cli_args)
+                    self._send_json(HTTPStatus.OK if rc == 0 else HTTPStatus.UNPROCESSABLE_ENTITY, payload)
+                    return
 
                 if route == "/api/plugins/run":
                     client_hdrs = self.headers.get_all("X-ReplayFold-Client") or []
@@ -1236,6 +1310,8 @@ def make_handler():
                 raise BridgeError(HTTPStatus.NOT_FOUND, "not_found", "unknown route")
             except BridgeError as be:
                 self._send_json(be.status, {"error": be.code, "message": be.message})
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                self.close_connection = True
             except Exception:
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -1255,6 +1331,7 @@ def create_server(
     git_dir: Path | None = None,
     enable_terminal: bool = False,
     allow_plugin_exec: bool = False,
+    allow_counterfactual: bool = False,
     terminal_token: str | None = None,
 ) -> StudioServer:
     validate_bind_host(host)
@@ -1271,6 +1348,7 @@ def create_server(
         git_dir=git_dir,
         enable_terminal=enable_terminal,
         allow_plugin_exec=allow_plugin_exec,
+        allow_counterfactual=allow_counterfactual,
         terminal_token=terminal_token,
     )
 
@@ -1293,6 +1371,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Opt-in: allow run_external_tool plugin commands (e.g. cppcheck/valgrind)",
     )
+    parser.add_argument(
+        "--allow-counterfactual",
+        action="store_true",
+        help="Opt-in: enable gated counterfactual What-If seam replay endpoint",
+    )
     args = parser.parse_args(argv)
     pdirs = [Path(p) for p in args.plugin_dir] if args.plugin_dir else None
     gdir = Path(args.git_dir) if args.git_dir else None
@@ -1306,6 +1389,7 @@ def main(argv: list[str] | None = None) -> int:
             git_dir=gdir,
             enable_terminal=args.enable_terminal,
             allow_plugin_exec=args.allow_plugin_exec,
+            allow_counterfactual=args.allow_counterfactual,
         )
     except BridgeError as be:
         print(f"error [{be.code}]: {be.message}", file=sys.stderr)

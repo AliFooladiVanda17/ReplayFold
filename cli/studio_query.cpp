@@ -424,6 +424,14 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
   bool saw_gap = false;
   bool saw_trunc = false;
   bool lossy = false;
+  bool flight_recorder = false;
+  bool window_wrapped = false;
+  std::uint64_t evicted_events = 0ULL;
+  std::string trigger_reason;
+  std::uint64_t trigger_event_id = 0ULL;
+  std::optional<std::uint64_t> trigger_step;
+  std::uint64_t trigger_latency_us = 0ULL;
+  std::uint64_t trigger_threshold_us = 0ULL;
   std::uint64_t gap_events = 0ULL;
   std::uint64_t dropped_events = 0ULL;
   std::size_t distinct_actors = 0U;
@@ -476,21 +484,81 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
         distinct_actors = root.distinct_actor_count;
         actors = root.actors_inline_exact;
       }
-      if (spec_arg.has_value()) {
-        if (lossy) {
+      if (spec_arg.has_value() || saw_gap) {
+        if (spec_arg.has_value() && lossy) {
           EmitError(Verdict::kMalformedInput,
                     {"lossy_folded_trace", "cannot run monitor on lossy RFTF trace", 0U, 0U, 0U});
           return 2;
         }
-        v = folded.Unfold(events_for_monitor, err);
-        if (v != Verdict::kClean) {
-          EmitError(v, err);
-          return ReplayExitCode(v);
+        if (spec_arg.has_value()) {
+          v = folded.Unfold(events_for_monitor, err);
+          if (v != Verdict::kClean) {
+            EmitError(v, err);
+            return ReplayExitCode(v);
+          }
+          loaded_events = true;
         }
-        loaded_events = true;
+      }
+      // Inspect leading event & small metadata efficiently for Flight-Recorder flags on RFTF.
+      if (event_count > 0ULL && !lossy) {
+        std::vector<CpgEvent> head_evs;
+        Diagnostic h_err;
+        if (folded.RangeUnfold(0ULL, std::min<std::uint64_t>(event_count, 2U), head_evs, h_err) ==
+            Verdict::kClean) {
+          for (const auto& he : head_evs) {
+            if (he.kind == CpgEventKind::kDiscontinuityGap && he.gap.has_value() &&
+                he.gap->drop_reason == DropReason::kWindowWrapped) {
+              flight_recorder = true;
+              window_wrapped = true;
+              saw_gap = true;
+              evicted_events = he.gap->dropped_count;
+            }
+          }
+        }
       }
     } else if (raw[0] == 'R' && raw[1] == 'F' && raw[2] == 'T' && raw[3] == 'B') {
       fmt_str = "rftb";
+      // Also parse RFTB metadata entries for Flight-Recorder trigger/wrap attributes.
+      {
+        MemorySpanStreambuf msbuf(raw);
+        std::istream mis(&msbuf);
+        CpgStreamReader mreader;
+        Diagnostic merr;
+        if (mreader.OpenStream(mis, CpgLimits{}, false, &merr) == Verdict::kClean) {
+          CpgEvent mev;
+          CpgReadStatus mst = CpgReadStatus::kEvent;
+          while (mreader.NextEvent(mev, mst, merr) == Verdict::kClean &&
+                 mst != CpgReadStatus::kEndOfFile) {
+          }
+          for (const auto& md : mreader.Metadata()) {
+            const std::string val(reinterpret_cast<const char*>(md.value.data()), md.value.size());
+            if (md.key == "flight_recorder" && val == "1") {
+              flight_recorder = true;
+            } else if (md.key == "window_wrapped" && val == "1") {
+              window_wrapped = true;
+              saw_gap = true;
+            } else if (md.key == "evicted_events") {
+              if (auto p = ParseUint64Canonical(val); p.has_value()) {
+                evicted_events = *p;
+              }
+            } else if (md.key == "trigger_reason" && val != "none") {
+              trigger_reason = val;
+            } else if (md.key == "trigger_event_id") {
+              if (auto p = ParseUint64Canonical(val); p.has_value()) {
+                trigger_event_id = *p;
+              }
+            } else if (md.key == "trigger_latency_us") {
+              if (auto p = ParseUint64Canonical(val); p.has_value()) {
+                trigger_latency_us = *p;
+              }
+            } else if (md.key == "trigger_threshold_us") {
+              if (auto p = ParseUint64Canonical(val); p.has_value()) {
+                trigger_threshold_us = *p;
+              }
+            }
+          }
+        }
+      }
       v = DecodeRftbEvents(raw, CpgLimits{}, events_for_monitor, trace_id, err);
       if (v != Verdict::kClean) {
         EmitError(v, err);
@@ -500,7 +568,10 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
       event_count = events_for_monitor.size();
       std::unordered_set<ActorId> aset;
       MerkleBuilder mb;
-      for (const auto& ev : events_for_monitor) {
+      std::optional<std::uint64_t> fallback_trigger_step;
+      EventId fallback_trigger_event_id = 0ULL;
+      for (std::size_t idx = 0U; idx < events_for_monitor.size(); ++idx) {
+        const auto& ev = events_for_monitor[idx];
         aset.insert(ev.actor_id);
         if (ev.kind == CpgEventKind::kDiscontinuityGap) {
           saw_gap = true;
@@ -508,13 +579,35 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
           if (ev.gap.has_value()) {
             const std::uint64_t avail = std::numeric_limits<std::uint64_t>::max() - dropped_events;
             dropped_events += std::min(ev.gap->dropped_count, avail);
+            if (ev.gap->drop_reason == DropReason::kWindowWrapped) {
+              flight_recorder = true;
+              window_wrapped = true;
+              evicted_events = std::max(evicted_events, ev.gap->dropped_count);
+            }
           }
+        }
+        if (ev.kind == CpgEventKind::kTrigger && !fallback_trigger_step.has_value()) {
+          fallback_trigger_step = static_cast<std::uint64_t>(idx);
+          fallback_trigger_event_id = ev.event_id;
+          if (trigger_reason.empty()) {
+            trigger_reason = "host_trigger";
+          }
+        }
+        if (trigger_event_id != 0ULL && ev.event_id == trigger_event_id &&
+            !trigger_step.has_value()) {
+          trigger_step = static_cast<std::uint64_t>(idx);
         }
         if ((ev.event_flags & (kCpgFlagInputTruncated | kCpgFlagOutputTruncated |
                                kCpgFlagSnapshotTruncated)) != 0U) {
           saw_trunc = true;
         }
         mb.PushEvent(ev);
+      }
+      if (!trigger_step.has_value() && fallback_trigger_step.has_value()) {
+        trigger_step = fallback_trigger_step;
+        if (trigger_event_id == 0ULL) {
+          trigger_event_id = fallback_trigger_event_id;
+        }
       }
       merkle_hex = DigestToHex(mb.FinalizeRoot());
       distinct_actors = aset.size();
@@ -553,6 +646,12 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
         return ReplayExitCode(v);
       }
       has_monitor = true;
+      if (window_wrapped) {
+        mrep.saw_gap = true;
+        if (mrep.status == MonitorStatus::kSatisfied) {
+          mrep.status = MonitorStatus::kInconclusiveDueToGap;
+        }
+      }
       saw_gap = saw_gap || mrep.saw_gap;
       saw_trunc = saw_trunc || mrep.saw_truncation;
       if (mrep.status == MonitorStatus::kViolated && mrep.first_violating_event_id != 0ULL) {
@@ -590,8 +689,21 @@ int HandleStudioSummary(const std::vector<std::string_view>& args) {
             << Uint64ToDecimal(block_events) << "\",\"merkle_root\":\"" << merkle_hex
             << "\",\"saw_gap\":" << (saw_gap ? "true" : "false")
             << ",\"saw_truncation\":" << (saw_trunc ? "true" : "false")
-            << ",\"lossy\":" << (lossy ? "true" : "false") << ",\"gap_events\":\""
-            << Uint64ToDecimal(gap_events) << "\",\"dropped_events\":\""
+            << ",\"lossy\":" << (lossy ? "true" : "false")
+            << ",\"flight_recorder\":" << (flight_recorder ? "true" : "false")
+            << ",\"window_wrapped\":" << (window_wrapped ? "true" : "false")
+            << ",\"evicted_events\":\"" << Uint64ToDecimal(evicted_events)
+            << "\",\"trigger_reason\":\"" << JsonEscapeString(trigger_reason)
+            << "\",\"trigger_event_id\":\"" << Uint64ToDecimal(trigger_event_id)
+            << "\",\"trigger_step\":";
+  if (trigger_step.has_value()) {
+    std::cout << '"' << Uint64ToDecimal(*trigger_step) << '"';
+  } else {
+    std::cout << "null";
+  }
+  std::cout << ",\"trigger_latency_us\":\"" << Uint64ToDecimal(trigger_latency_us)
+            << "\",\"trigger_threshold_us\":\"" << Uint64ToDecimal(trigger_threshold_us)
+            << "\",\"gap_events\":\"" << Uint64ToDecimal(gap_events) << "\",\"dropped_events\":\""
             << Uint64ToDecimal(dropped_events) << "\",\"distinct_actors\":\""
             << Uint64ToDecimal(distinct_actors) << "\",\"actors\":";
   WriteActorsArray(std::cout, actors);
