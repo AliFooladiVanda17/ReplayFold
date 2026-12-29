@@ -224,7 +224,22 @@ ReplayFold discovers versioned C99 ABI plugins (single export `rf_plugin_init_v1
 
 ## 6. Measured Performance Highlights
 
-*Clean-tree (`dirty=false`) `v1.0.0` benchmark results are stamped verbatim from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) after the clean-tree benchmark run.*
+Clean-tree Release measurements (`82edb00`, `dirty=false`, Windows 11 `x64`, Intel i7-13650HX, `20` logical CPUs). Full tables, p95/p99/IQR, flags, and limitations live in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) ([MSVC raw JSON](docs/benchmarks/m8_raw_msvc.json), [Clang raw JSON](docs/benchmarks/m8_raw_clang.json)).
+
+| Workload | MSVC `19.44` Release (`p50`) | Clang `21.1.8` Release (`p50`) |
+| --- | ---: | ---: |
+| Runtime-disabled hot-toggle | `1.025 ns/op` | `0.164 ns/op` |
+| Active C99 `rf_recorder_record_op` (file) | `547.965 ns/op` (`0` drops) | `411.855 ns/op` (`0` drops) |
+| Active C++ `Recorder::RecordOp` (`NullSink`) | `517.450 ns/op` (`0` drops) | `411.120 ns/op` (`0` drops) |
+| Local SHM ring publish (saturated, non-blocking) | `52.984 ns/op` (`p99` `76.2923 ns`) | `65.731 ns/op` (`p99` `91.1325 ns`) |
+| 16-thread recording (`4,000,000` events, `0` drops) | `5,301,931.759 ev/s` | `7,202,496.385 ev/s` |
+| Fold `tight_loop` `1,000,000` ev (`70.1 MB` -> `67.5 KB`, decimal SI) | `1037.735x` (`3551.849 ms`) | `1037.735x` (`3436.515 ms`) |
+| Fold `rpc_messaging` `1,000,000` ev (`79.8 MB` -> `1.41 MB`, decimal SI) | `56.383x` (`3188.119 ms`) | `56.383x` (`3181.515 ms`) |
+| Sublinear Merkle `Diff` (`1,000,000` ev) | `12.901 ms` (`47` cmp / `24` pruned) | `12.594 ms` (`47` cmp / `24` pruned) |
+| Causal `ddmin` (`1024` -> `6` ev, 1-minimal) | `170.667x` (`0.215 ms`, `7` evals) | `170.667x` (`0.269 ms`, `7` evals) |
+| Monitor `100,000` events | `428,876.237 ev/s` | `457,333.317 ev/s` |
+| `.rfbundle` v1 verify (`1,000` ev, `recheck=true`) | `8.880 ms` | `8.919 ms` |
+| Workbench Canvas frame (`131,072` ev folded trace, CDP, `ddc96bb`/`82edb00` identical `workbench/`) | `1.0 ms` (`768` DOM nodes, `70` prims) | — |
 
 ---
 

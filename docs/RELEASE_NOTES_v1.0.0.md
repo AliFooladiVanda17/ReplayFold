@@ -41,7 +41,19 @@ CMake consumers link against `ReplayFold::c_shared`, `ReplayFold::c_static`, or 
 
 ## Verified Performance Snapshot (`dirty=false`)
 
-*Populated verbatim from the clean-tree Release benchmark run (`docs/BENCHMARKS.md`) in the next commit.*
+Measured cleanly on commit `82edb00` (`dirty=false`, Windows 11 `x64`, Intel i7-13650HX, `20` logical CPUs; full p50/p95/p99/IQR tables in [BENCHMARKS.md](BENCHMARKS.md)):
+
+| Metric | MSVC `19.44` Release (`p50`) | Clang `21.1.8` Release (`p50`) |
+| --- | ---: | ---: |
+| Runtime-disabled hot-toggle | `1.025 ns/op` | `0.164 ns/op` |
+| Active C99 `rf_recorder_record_op` (file, `0` drops) | `547.965 ns/op` | `411.855 ns/op` |
+| SHM sidecar ring publish (`15 × 200k` timed + `50k` warmup) | `52.984 ns/op` (`p99` `76.2923 ns`) | `65.731 ns/op` (`p99` `91.1325 ns`) |
+| 16-thread recording (`4,000,000` ev, `0` drops) | `5,301,931.759 ev/s` | `7,202,496.385 ev/s` |
+| Fold `tight_loop` (`1,000,000` ev) | `1037.735x` (`3551.849 ms`) | `1037.735x` (`3436.515 ms`) |
+| Sublinear Merkle `Diff` (`1,000,000` ev) | `12.901 ms` (`47` cmp / `24` pruned) | `12.594 ms` (`47` cmp / `24` pruned) |
+| Causal `ddmin` (`1024` -> `6` ev, 1-minimal) | `170.667x` (`0.215 ms`) | `170.667x` (`0.269 ms`) |
+| `.rfbundle` v1 verify (`1,000` ev, `recheck=true`) | `8.880 ms` | `8.919 ms` |
+| Local Windows verification archive (verify tagged GH Release via `SHA256SUMS.txt`) | `replayfold-1.0.0-windows-x64.zip` (`22,831,683 B`) | SHA-256 `5b5660c02e3d9148bf9294d9233ed670f176937ca4baca5d7cf1a3a36d95a061` |
 
 ---
 
