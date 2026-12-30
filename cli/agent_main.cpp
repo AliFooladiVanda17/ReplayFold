@@ -536,7 +536,7 @@ int main(int argc, char** argv) {
       }
       const std::uint64_t first_drop = prev_seq + 1ULL;
       const std::uint64_t max_span = std::numeric_limits<std::uint64_t>::max() - first_drop;
-      const std::uint64_t clamped = std::min(count - 1ULL, max_span);
+      const std::uint64_t clamped = std::min<std::uint64_t>(count - std::uint64_t{1}, max_span);
       const std::uint64_t last_drop = first_drop + clamped;
       replayfold::CpgEvent gap;
       gap.event_id = rc.next_synthetic_id++;

@@ -462,7 +462,8 @@ Verdict RunCounterfactualComparison(const std::vector<CpgEvent>& original_events
       CpgEvent gap;
       gap.event_id = AllocSynthId();
       gap.actor_id = ev.actor_id;
-      const std::uint64_t seq = std::max(ev.seq_in_actor, prev_seq + 1ULL);
+      const std::uint64_t seq =
+          std::max<std::uint64_t>(ev.seq_in_actor, prev_seq + std::uint64_t{1});
       gap.seq_in_actor = seq;
       last_actor_seq[ev.actor_id] = seq;
       gap.kind = CpgEventKind::kDiscontinuityGap;
@@ -478,7 +479,8 @@ Verdict RunCounterfactualComparison(const std::vector<CpgEvent>& original_events
                          0U, cur.event_id};
       return Verdict::kResourceExhaustion;
     }
-    const std::uint64_t seq = std::max(cur.seq_in_actor, prev_seq + 1ULL);
+    const std::uint64_t seq =
+        std::max<std::uint64_t>(cur.seq_in_actor, prev_seq + std::uint64_t{1});
     cur.seq_in_actor = seq;
     last_actor_seq[cur.actor_id] = seq;
     cf_events.push_back(cur);
