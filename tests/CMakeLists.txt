@@ -141,12 +141,12 @@ target_include_directories(
   test_fuzz_corpus
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
     "${PROJECT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_fuzz_corpus
   PRIVATE
-    replayfold_core
     replayfold_c_static
     replayfold_warnings
     replayfold_sanitizers
@@ -160,12 +160,12 @@ target_include_directories(
   test_concurrency_chaos
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
     "${PROJECT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_concurrency_chaos
   PRIVATE
-    replayfold_core
     replayfold_c_static
     replayfold_warnings
     replayfold_sanitizers
@@ -175,13 +175,35 @@ add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
 
 # --- Milestone 12: Distributed Context, SHM Ring, Stitcher & Isolated Replay ---
 
-replayfold_add_test_executable(test_distributed test_distributed.cpp)
-target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)
+add_executable(test_distributed test_distributed.cpp)
+target_compile_features(test_distributed PRIVATE cxx_std_20)
+target_include_directories(
+  test_distributed
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
+)
+target_link_libraries(
+  test_distributed PRIVATE replayfold_c_static replayfold_warnings Threads::Threads
+)
+add_test(NAME test_distributed COMMAND test_distributed)
 
 # --- Milestone 17: Flight Recorder, Time-Travel & Counterfactual Replay ---
 
-replayfold_add_test_executable(test_flight_and_time_travel test_flight_and_time_travel.cpp)
-target_link_libraries(test_flight_and_time_travel PRIVATE replayfold_c_static Threads::Threads)
+add_executable(test_flight_and_time_travel test_flight_and_time_travel.cpp)
+target_compile_features(test_flight_and_time_travel PRIVATE cxx_std_20)
+target_include_directories(
+  test_flight_and_time_travel
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
+)
+target_link_libraries(
+  test_flight_and_time_travel PRIVATE replayfold_c_static replayfold_warnings Threads::Threads
+)
+add_test(NAME test_flight_and_time_travel COMMAND test_flight_and_time_travel)
 
 # --- Milestone 15: Native C99 Plugin ABI & Protocol Decoder Fuzz Test ---
 

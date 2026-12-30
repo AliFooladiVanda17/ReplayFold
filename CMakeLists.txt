@@ -333,10 +333,13 @@ endif()
 if(REPLAYFOLD_BUILD_BENCHMARKS)
   add_executable(replayfold_shm_bench benchmarks/shm_bench.cpp)
   target_compile_features(replayfold_shm_bench PRIVATE cxx_std_20)
-  target_include_directories(replayfold_shm_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src")
+  target_include_directories(
+    replayfold_shm_bench
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/include" "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
+  )
   target_link_libraries(
     replayfold_shm_bench
-    PRIVATE replayfold_core replayfold_c_static replayfold_warnings Threads::Threads
+    PRIVATE replayfold_c_static replayfold_warnings Threads::Threads
   )
 
   add_executable(
@@ -347,12 +350,11 @@ if(REPLAYFOLD_BUILD_BENCHMARKS)
   target_compile_features(replayfold_m8_bench PRIVATE cxx_std_20)
   target_include_directories(
     replayfold_m8_bench
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/include" "${CMAKE_CURRENT_SOURCE_DIR}/core/src"
   )
   target_link_libraries(
     replayfold_m8_bench
     PRIVATE
-      replayfold_core
       replayfold_c_static
       replayfold_warnings
       Threads::Threads
