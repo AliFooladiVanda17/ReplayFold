@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
   // Phase 1: forward client orders gateway -> matching_core (optionally duplicating order #1).
   ex::Packet p;
   while (ex::RecvIpcPacket(*ipc_gw_hub, p)) {
-    replayfold::AdvanceHlc(hlc_ns + 10000ULL, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
+    replayfold::AdvanceHlc(hlc_ns + std::uint64_t{10000}, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
                            p.ctx.hlc_logical);
     if (p.msg_type == ex::kMsgShutdown) {
       (void)ex::SendIpcPacket(*ipc_hub_match, p);
@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
   bool dup_fill_once = false;
   // Phase 2: forward fills matching_core -> risk_service.
   while (ex::RecvIpcPacket(*ipc_match_hub, p)) {
-    replayfold::AdvanceHlc(hlc_ns + 10000ULL, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
+    replayfold::AdvanceHlc(hlc_ns + std::uint64_t{10000}, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
                            p.ctx.hlc_logical);
     if (p.msg_type == ex::kMsgShutdown) {
       (void)ex::SendIpcPacket(*ipc_hub_risk, p);

@@ -46,27 +46,25 @@ constexpr std::uint32_t ReadLeU32NoAlias(const std::uint8_t* ptr) noexcept {
 constexpr std::uint32_t Crc32cUpdateConstexpr(std::uint32_t crc,
                                               std::span<const std::uint8_t> data) noexcept {
   std::uint32_t state = crc ^ kCrc32cXorOut;
-  std::size_t offset = 0U;
   const std::size_t size = data.size();
+  const std::size_t full_chunks = size / 8U;
+  const std::uint8_t* const base = data.data();
 
-  if (size >= 8U) {
-    const std::size_t slice_end = size - 8U;
-    while (offset <= slice_end) {
-      const std::uint8_t* ptr = data.data() + offset;
-      const std::uint32_t lo = ReadLeU32NoAlias(ptr) ^ state;
-      const std::uint32_t hi = ReadLeU32NoAlias(ptr + 4U);
-      state = kCrc32cTables[7][lo & 0xFFU] ^ kCrc32cTables[6][(lo >> 8U) & 0xFFU] ^
-              kCrc32cTables[5][(lo >> 16U) & 0xFFU] ^ kCrc32cTables[4][(lo >> 24U) & 0xFFU] ^
-              kCrc32cTables[3][hi & 0xFFU] ^ kCrc32cTables[2][(hi >> 8U) & 0xFFU] ^
-              kCrc32cTables[1][(hi >> 16U) & 0xFFU] ^ kCrc32cTables[0][(hi >> 24U) & 0xFFU];
-      offset += 8U;
-    }
+  for (std::size_t i = 0U; i < full_chunks; ++i) {
+    const std::uint8_t* ptr = base + (i * 8U);
+    const std::uint32_t lo = ReadLeU32NoAlias(ptr) ^ state;
+    const std::uint32_t hi = ReadLeU32NoAlias(ptr + 4U);
+    state = kCrc32cTables[7][lo & 0xFFU] ^ kCrc32cTables[6][(lo >> 8U) & 0xFFU] ^
+            kCrc32cTables[5][(lo >> 16U) & 0xFFU] ^ kCrc32cTables[4][(lo >> 24U) & 0xFFU] ^
+            kCrc32cTables[3][hi & 0xFFU] ^ kCrc32cTables[2][(hi >> 8U) & 0xFFU] ^
+            kCrc32cTables[1][(hi >> 16U) & 0xFFU] ^ kCrc32cTables[0][(hi >> 24U) & 0xFFU];
   }
 
-  while (offset < size) {
-    const std::uint8_t byte = data[offset];
+  const std::size_t tail_start = full_chunks * 8U;
+  const std::size_t tail_len = size - tail_start;
+  for (std::size_t i = 0U; i < tail_len; ++i) {
+    const std::uint8_t byte = base[tail_start + i];
     state = (state >> 8U) ^ kCrc32cTables[0][(state ^ byte) & 0xFFU];
-    ++offset;
   }
 
   return state ^ kCrc32cXorOut;

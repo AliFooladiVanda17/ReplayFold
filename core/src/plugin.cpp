@@ -806,6 +806,7 @@ bool HasExtensionAsciiCI(const std::filesystem::path& p, std::string_view ext) n
   return s == ext;
 }
 
+#ifdef _WIN32
 std::string QuoteWinArg(std::string_view arg) {
   std::string out;
   out.push_back('"');
@@ -827,6 +828,7 @@ std::string QuoteWinArg(std::string_view arg) {
   out.push_back('"');
   return out;
 }
+#endif
 
 std::string BuildCapabilitiesJsonArray(std::uint32_t mask) {
   std::string out = "[";

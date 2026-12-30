@@ -293,7 +293,8 @@ void TestRepeatedSaveSaveBeforeStepAndReusableCheckpoint() {
 
 void TestInvalidCommandAndCheckpointHistories() {
   // command_id <= 0.
-  for (const std::int64_t bad : {0LL, -1LL, -42LL, std::numeric_limits<std::int64_t>::min()}) {
+  for (const std::int64_t bad :
+       std::array<std::int64_t, 4>{0, -1, -42, std::numeric_limits<std::int64_t>::min()}) {
     const ReplayResult r = RunPolicy(MakeRetryTrace({MakeStep(1, 10, "0", bad)}), Policy::kFaulty);
     CHECK_EQ(r.verdict, Verdict::kInvalidHistory);
     CHECK_EQ(r.diagnostic.code, std::string("non_positive_command_id"));

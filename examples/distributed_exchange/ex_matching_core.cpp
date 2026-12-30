@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
   ex::Packet p;
 
   while (ex::RecvIpcPacket(*ipc_hub_match, p)) {
-    replayfold::AdvanceHlc(hlc_ns + 10000ULL, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
+    replayfold::AdvanceHlc(hlc_ns + std::uint64_t{10000}, hlc_ns, hlc_log, true, p.ctx.hlc_ns,
                            p.ctx.hlc_logical);
     if (p.msg_type == ex::kMsgShutdown) {
       (void)ex::SendIpcPacket(*ipc_match_hub, p);

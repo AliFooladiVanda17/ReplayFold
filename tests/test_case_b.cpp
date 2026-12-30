@@ -553,7 +553,8 @@ void TestSelfOverwriteMultiBayLargeIdsAndInvalidIds() {
   }
 
   // non_positive_reservation_id on REQUEST (0, -1, INT64_MIN).
-  for (const ReservationId bad : {0LL, -1LL, std::numeric_limits<ReservationId>::min()}) {
+  for (const ReservationId bad :
+       std::array<ReservationId, 3>{0, -1, std::numeric_limits<ReservationId>::min()}) {
     const ReplayResult r_bad =
         RunPolicy(MakeDispatchTrace({MakeRequest(1ULL, 1ULL, "A", "X", bad)}), Policy::kFaulty);
     CHECK_EQ(r_bad.verdict, Verdict::kInvalidHistory);

@@ -569,7 +569,8 @@ void TestHierarchicalAndDependencyStrategies() {
            static_cast<int>(ReductionOutcome::kVerified1Minimal));
   CHECK_TRUE(ExtractIds(dep_base_prov.reduced_items) == expected512);
   CHECK_EQ(dep_base_prov.evaluations_used, dep_prov.evaluations_used);
-  CHECK_EQ(static_cast<std::uint64_t>(pred_calls) + 1ULL, dep_base_prov.evaluations_used);
+  CHECK_EQ(static_cast<std::uint64_t>(pred_calls) + std::uint64_t{1},
+           dep_base_prov.evaluations_used);
 
   // Verify JSON serialization reports hierarchical and dependency strategy names.
   const std::string hier_json = SerializeVerificationJson(hier_res, KeyToJson, IdOf);
