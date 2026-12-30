@@ -351,7 +351,7 @@ Verdict ExportOtlpJson(std::span<const CpgEvent> events,
     os << "{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\""
        << JsonEsc(ActorLabel(actor_labels, aid))
        << "\"}},{\"key\":\"replayfold.actor_id\",\"value\":{\"stringValue\":\"" << aid
-       << "\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"replayfold\",\"version\":\"0.1.0\"},"
+       << "\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"replayfold\",\"version\":\"1.0.0\"},"
           "\"spans\":[";
     for (std::size_t i = 0U; i < ev_list.size(); ++i) {
       if (i > 0U) {

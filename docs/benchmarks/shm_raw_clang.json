@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "preset": "m8-clang-rel",
+    "compiler": "clang-21.1.8",
+    "git_sha": "82edb00",
+    "git_dirty": false,
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu_brand": "13th Gen Intel(R) Core(TM) i7-13650HX",
+    "logical_cpus": 20,
+    "warmup_ops": 50000,
+    "note": "published_ok + dropped_full = 3,050,000 includes the 50,000-op warmup phase before timed trials."
+  },
+  "result": {
+    "trials": 15,
+    "ops_per_trial": 200000,
+    "p50_ns_per_op": 65.731,
+    "p95_ns_per_op": 89.3926,
+    "p99_ns_per_op": 91.1325,
+    "iqr_ns_per_op": 24.2775,
+    "min_ns_per_op": 36.618,
+    "max_ns_per_op": 91.5675,
+    "published_ok": 1559934,
+    "consumed": 1559934,
+    "dropped_full": 1490066,
+    "dropped_oversize": 0
+  }
+}

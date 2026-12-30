@@ -1,11 +1,38 @@
 # ReplayFold Project Status
 
-Last updated: 2026-12-29 (Milestone 18: PCT Chaos Explorer, .rfspec DSL, OTLP Interop, CI Gate & Workbench Upgrade — Local Verified)
+Last updated: 2026-12-29 (Milestone 19: v1.0.0 Release Candidate — Local Verified)
 
 ## Current State
 
-- **Active branch: `feat/chaos-explorer-otel-gate`** (branched off updated `main` `c067efb`, which merged Milestone 17 `feat/flight-recorder-time-travel` via `--no-ff`; `main` untouched at `c067efb`, `release/v0.1` untouched at `0269e7a`; no remote push, no new tags, no published release).
-- **Milestone 18 — Systematic Concurrency/Chaos Bug Hunting, `.rfspec` DSL, OTLP/Perfetto Interop, CI Regression Gate & Deep Workbench Upgrade (read-only post-fix re-audit Verdict: GO — 0 Critical, 0 High, 0 Medium):**
+- **Active branch: `release/v1.0`** (branched off updated `main` `14beb56`, which merged Milestone 18 + README cleanup + unified `web/` redesign via `--no-ff`; `release/v0.1` untouched at `0269e7a`; no remote push, no Git tags, no published GitHub Release).
+- **Milestone 19 (`v1.0.0` Release Candidate — Final Visual Cohesion, Flagship Docs, Clean Benchmarks & Multi-Angle Audit):**
+  - **Closed L1–L4 README/Web audit items & polished Workbench captures:** raised dark `--status-conflict-border` to `#b074e8` (`L1`), added dark OS-preference shadow/contrast tokens (`L2`), wired SVG `play`/`pause` icons in `web/viewer.js` (`L3`), rewrote `plugins/README.md` + updated `plugins/{sdk,first_party}/README.md` (`L4`), fixed bidirectional topology edge-label separation (`drawTopology`) and Git bundle ellipsis (`workbench/studio.{js,css}`), added `docs/assets/replayfold-mark.svg`, upgraded `docs/assets/architecture.svg` (dual-theme, zero external assets, `v1.0.0` / ABI `v1.2` / `53 rf_*` / `19` MCP / `5` plugins / `5` bindings), rebuilt `docs/index.html` (`tools/report.py`), and recaptured 2× HiDPI (`2880×1800`) Workbench screenshots (`ro_errors: []`, `main_errors: []`, `131,072`-event Canvas render `1.0ms`, `DOM: 768`, `Prims: 70`).
+  - **Version `1.0.0` synchronized across all 22 code/config/packaging/binding/MCP files** while keeping C99 ABI backward-compatible at **v1.2** (`53` pure `rf_*` exports) and updating `examples/golden_cross_platform/expected_hashes.json` (LF-only; only `binding_hash` and `bundle_sha256` changed due to embedded `tool_version`; MSVC == Clang parity verified).
+  - **Flagship documentation suite:** added `docs/USER_GUIDE.md`, `docs/EMBEDDING_GUIDE.md`, `docs/RELEASE_NOTES_v1.0.0.md`; upgraded `README.md`, `CHANGELOG.md` (`[1.0.0] - 2026-12-29`), `docs/ARCHITECTURE.md`, `docs/REQUIREMENTS.md`, `docs/VERIFICATION_MATRIX.md`, `docs/BENCHMARKS.md`; and closed audit drift across `docs/C_SDK.md`, `docs/LEGACY_INTEGRATION_GUIDE.md`, `docs/MCP_GUIDE.md`, `mcp/README.md`, `docs/CAUSAL_TRACE.md`, `docs/FORMAL_MODEL.md`, `docs/LIMITATIONS.md`, `docs/DESIGN.md`, `docs/ENGINEERING_PROCESS.md`, `docs/TESTING.md`, `CONTRIBUTING.md`, `AI_USAGE.md`, and `bindings/`.
+  - **CI & ABI v1.2 audit remediations (caught by multi-angle read-only release audit):**
+    - Fixed `.github/workflows/ci.yml` export checks (`51` -> **`53`** `rf_*`/`_rf_*` exports on Linux, Windows, and macOS) and added `tests/test_m17_e2e.py` + `tests/test_m18_e2e.py` to `py_compile`.
+    - Tightened `.github/workflows/release.yml` PowerShell tag regex anchor (`$` -> `\z`).
+    - Fixed `ValidateEventDesc` in `sdk/c/src/replayfold_c.cpp` to accept `RF_EVENT_TRIGGER` (`12u`) and added regression coverage in `tests/test_flight_and_time_travel.cpp`.
+    - Updated `bindings/python/src/replayfold/_ffi.py` and `bindings/typescript/src/index.{d.ts,js}` to `RF_ABI_VERSION_MINOR = 2` (plus `EventKind.TRIGGER = 12`).
+    - Checked in `docs/benchmarks/shm_raw_{msvc,clang}.json` (disclosing the `50,000`-op warmup inside `published_ok + dropped_full = 3,050,000`).
+  - **Milestone 19 verification gates (exact observed results):**
+    | Gate | Result |
+    | --- | --- |
+    | `win-msvc-release` / `win-msvc-debug` | **`27/27`** each (`4.90s` / `28.97s`; `0` warnings) |
+    | `win-clang-release` / `win-clang-debug` | **`27/27`** each (`4.26s` / `25.86s`; `0` warnings) |
+    | `win-clang-asan-rel` / `win-clang-ubsan-mt` | **`27/27`** each (`19.94s` / `8.81s`; `0` ASan/UBSan errors; benign `LNK4217` on static `ubsan_standalone`) |
+    | Strict C99 headers (`replayfold_c.h`, `rf_plugin_v1.h`) | MSVC `/TC /W4 /WX /Zs` & Clang `-std=c99 -pedantic-errors -Wall -Wextra -Werror` OK |
+    | COFF exports (`llvm-readobj --coff-exports`) | `replayfold_c.dll`: **`53/53`** pure `rf_*`; `protocol_decoder.dll`: **`1/1`** `rf_plugin_init_v1` |
+    | Clean-tree benchmarks (`82edb00`, `dirty=false`) | `m8_raw_{msvc,clang}.json` + `shm_raw_{msvc,clang}.json` (`SHM p50`: `52.984 ns/op` MSVC, `65.731 ns/op` Clang; `16T`: `5.30M`/`7.20M ev/s`, `0` drops) |
+    | Python suite (`tests/test_*.py` + `test_plugins.py` under `vcvars64` + `test_cross_platform_golden.py`) | **`86/86 OK`** (all 84 passed + golden re-verified post-`1.0.0` + `test_plugins` `4/4` under `vcvars64`) |
+    | Python SDK / TS SDK / Workbench JS | **`2/2 OK`** (`0.089s`) / **`6/6 OK`** (`126.48ms`) / **`18/18 OK`** (`80.14ms`) |
+    | `examples/distributed_exchange/run_demo.py` | exit `0` |
+    | `clang-format --dry-run --Werror` / Markdown link check | exit `0` / **`264` links OK, `7` images OK, `0` errors** |
+    | Headless Chrome 2× HiDPI CDP (`workbench/` & `web/`) | **PASS** (`ro_errors: []`, `main_errors: []`, `external_urls: []`, `overflow_1440: false`, `overflow_390: false`, `131,072` ev `1.0 ms` frame) |
+    | Release packager (`scripts/package_release.py --version 1.0.0 --verify-package`) | **`VERIFIED OK`** (`22,831,683 B`, SHA-256 `5b5660c02e3d9148bf9294d9233ed670f176937ca4baca5d7cf1a3a36d95a061`) |
+    | Multi-angle read-only `v1.0.0` release audit | `v1-security-abi-auditor` **`Verdict: GO`** (`0C/0H/0M`), `v1-verification-auditor` **`Verdict: GO`** (`0C/0H/0M`), `v1-spec-docs-auditor` Pass 1 `NO-GO` (`H1`–`H4`, `M1`–`M4`) -> Pass 2 `NO-GO` (`M-new1`) -> Pass 3 **`Verdict: GO`** (`0C/0H/0M`; non-blocking Low `L-new4` retained in `docs/LIMITATIONS.md` historical table) |
+  - **Honest CI-only / locally unavailable platforms & tools:** Ubuntu Linux (GCC/Clang/`TSan`/ELF), macOS (AppleClang/Mach-O), Rust (`cargo`/`rustc`), Go (`go`), C#/.NET (`dotnet`), `tsc`, `pkg-config`, `vcpkg`, `conan`, `docker`, `z3`/`cvc5`/`tlc`, `cppcheck`/`valgrind`, and PyYAML.
+  - **Prior Milestone 18** (`feat/chaos-explorer-otel-gate`, merged to `main` at `14beb56` via `--no-ff`, branch deleted):
   - **M16 `L-B` Windows loopback RST flake fix (`tools/studio_server.py`):** tracked `_body_consumed` + bounded `_drain_unread_post_body()` + `close_conn=True` on rejected POST bodies; verified `10/10` consecutive runs of `tests/test_studio_bridge.py` passed and full Python suite ran cleanly (`86/86 OK`).
   - **Five new C++ core modules (`core/include/replayfold/`, `core/src/`, registered in `CMakeLists.txt`, `0` compiler warnings across all 6 presets):**
     - `rfspec.{hpp,cpp}`: declarative `.rfspec` DSL supporting all 10 rule kinds (`invariant`, `always`, `contract` `pre`/`post`, `eventually_within`, `precedes`, `since`, `monotonic`, `conservation`, `fifo`, `linearizable`) with `line:col` diagnostics, recursion/token/size caps, `ParseMonitorSpecAuto`, `SerializeRfSpecSummaryJson`, strict rejection of empty quoted identifiers / reserved `__causal_order__` / duplicate `pre`/`post` / conservation term caps / invalid `fifo` & `linearizable` ops, local-parse + `MonitorEngine::Init` parity before assigning `out_spec`.

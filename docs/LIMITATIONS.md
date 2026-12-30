@@ -6,7 +6,7 @@ This document records technical boundaries, resource limits, unverified environm
 
 Matches [TRACE.md](TRACE.md) and `replayfold::Limits` in [types.hpp](../core/include/replayfold/types.hpp):
 
-| Limit | Default (in-memory, implemented) | Opt-in streaming mode (specified only, **not implemented**) | Verdict on exceed |
+| Limit | Default (in-memory, implemented) | Opt-in streaming mode (`--stream`, implemented) | Verdict on exceed |
 | --- | ---: | ---: | --- |
 | Max file size | 64 MiB | 512 MiB | `resource_exhaustion` (`4`) |
 | Max line length | 16 KiB | 16 KiB | `resource_exhaustion` (`4`) |
@@ -71,7 +71,7 @@ Opt-in `--stream` mode ([stream.cpp](../core/src/stream.cpp)) supports `generate
 
 Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [packaging/Containerfile](../packaging/Containerfile), and [.github/workflows/ci.yml](../.github/workflows/ci.yml):
 
-- **Linux GCC / Clang builds & Linux ASan/UBSan**: configured in CI, **not executed locally** (WSL returned `E_ACCESSDENIED`). (Windows Clang 21 ASan and UBSan **were** verified locally: `7/7` CTest passed.)
+- **Linux GCC / Clang builds & Linux ASan/UBSan**: configured in CI, **not executed locally** (WSL returned `E_ACCESSDENIED`). (Windows Clang 21 ASan and UBSan **were** verified locally: `27/27` CTest passed on `v1.0.0`.)
 - **Docker container (`packaging/Containerfile`)**: **not built or run locally** (Docker unavailable; uses unpinned `debian:bookworm-slim` tag).
 - **GNU Make (`Makefile`)**: **not tested locally** (unavailable on Windows).
 - **Remote GitHub Actions**: **never executed** (no remote configured; local Git only).
@@ -80,13 +80,13 @@ Per [STATUS.md](STATUS.md), [TESTING.md](TESTING.md), [packaging/Containerfile](
 
 ## 8. Pending Governance & Security Decisions
 
-- **Security contact**: [SECURITY.md](../SECURITY.md) has no designated public contact email yet; the repository owner must publish a monitored contact or enable GitHub Private Vulnerability Reporting before any public release.
+- **Security contact**: See [SECURITY.md](../SECURITY.md) (GitHub Private Vulnerability Reporting designated).
 - **Open-source license**: Licensed under the [MIT License](../LICENSE).
 - **Publication / tags**: Local commits only; not pushed, and no Git release tags exist yet.
 - **AI adapter**: [tools/ai_adapter.py](../tools/ai_adapter.py) bundles no HTTP client and has no exercised external LLM integration; only the offline deterministic mock exists.
 
 ## 9. Remaining Technical Risks
 
-- Custom zero-dependency JSON parser (`core/src/json_strict.cpp`) has strong unit tests, deterministic mutation fuzz smoke coverage (`tests/test_fuzz_smoke.cpp`: `25k` mutated + `5k` random inputs), and passed Windows Clang 21 ASan/UBSan (`7/7`), but has not run a continuous standalone `libFuzzer` campaign.
+- Custom zero-dependency JSON parser (`core/src/json_strict.cpp`) has strong unit tests, deterministic mutation fuzz smoke coverage (`tests/test_fuzz_smoke.cpp`: `25k` mutated + `5k` random inputs) plus `tests/fuzz_corpus/` replay, and passed Windows Clang 21 ASan/UBSan (`27/27` CTest), though a continuous standalone `libFuzzer` campaign has not been run locally.
 - Heavily coupled histories (`dispatch_interdep_512`) still cause high evaluation counts under `ddmin` (`15,010`) and `dependency` (`6,116`) when hints cannot disconnect events.
 - `replayfold` has not been audited or certified for safety-critical or hostile multi-tenant environments.

@@ -1,310 +1,262 @@
-# ReplayFold
+<p align="center">
+  <img src="docs/assets/replayfold-mark.svg" alt="ReplayFold logo" width="60" height="60">
+</p>
 
-**Deterministic causal trace recording, equivalence-preserving folding, fault minimization, formal invariant verification, and replay inspection — embeddable into both greenfield C++20 and huge legacy C/C++ codebases via an ABI-stable C99 SDK.**
+<h1 align="center">ReplayFold</h1>
 
-*`0.1.0` Release Candidate · [MIT License](LICENSE) · ISO C++20 · ABI-Stable C99 SDK (`53` `rf_*` exports) · Zero Third-Party C++ Runtime Dependencies · Zero Telemetry or External Network Calls*
+<p align="center">
+  <strong>Deterministic causal trace recording, lossless folding, fault minimization, distributed SHM flight recording, formal invariant verification, and replay inspection — in one zero-dependency platform.</strong>
+</p>
 
-![ReplayFold Workbench displaying a Bounded Queue invariant violation e3, highlighted backward causal cone e1 to e2 to e3, and verified .rfbundle v1 TLA+ preview](docs/assets/workbench-overview.png)
+<p align="center">
+  <code>v1.0.0</code> · <a href="LICENSE">MIT License</a> · ISO C++20 · C99 ABI v1.2 (<code>53</code> <code>rf_*</code> exports) · 5 Bindings · 19 MCP Tools · 5 Official Plugins · Zero Telemetry
+</p>
 
-### Quick Navigation
+![ReplayFold Workbench displaying a Bounded Queue invariant violation e3, highlighted backward causal cone, time-travel scrubber, and verified .rfbundle v1 TLA+ preview](docs/assets/workbench-overview.png)
 
-| Goal | Start Here |
-| --- | --- |
-| **Try CLI & Workbench in 60s** | [§2 60-Second CLI & Studio Quickstart](#2-60-second-cli--studio-quickstart) · [Interactive Workbench Views](#5-interactive-workbench--classic-case-ab-viewer) |
-| **Embed in C/C++ or Legacy Code** | [§3 Installation](#3-installation) · [§4 Embedding Into Your Software](#4-embedding-into-your-software-tracing--fault-replay) · [Legacy Guide](docs/LEGACY_INTEGRATION_GUIDE.md) · [C SDK Spec](docs/C_SDK.md) |
-| **Verify Proofs & Formal Exports** | [§6 Bug-to-`.rfbundle` Workflow](#6-end-to-end-workflow-from-legacy-bug-to-verified-rfbundle-proof) · [Formal Model](docs/FORMAL_MODEL.md) · [Benchmarks](docs/BENCHMARKS.md) · [Changelog](CHANGELOG.md) |
-
----
-
-## 1. Architecture Overview
-
-![ReplayFold End-to-End Deterministic Trace, Proof, and Replay Pipeline](docs/assets/architecture.svg)
-
-Every stage preserves strict determinism, bounded memory/input limits, and honest gap/truncation accounting: no dropped-event gap (`kDiscontinuityGap`) or tainted payload scope can ever be silently certified as `satisfied`.
+![ReplayFold v1.0.0 End-to-End Deterministic Trace, Proof, and Replay Pipeline](docs/assets/architecture.svg)
 
 ---
 
-## 2. 60-Second CLI & Studio Quickstart
+## 1. Install (60 Seconds)
 
-### Build (Windows MSVC — Verified Locally)
+### Prebuilt Release Archive (verify SHA-256)
 
 ```powershell
-cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --preset win-msvc-release && cmake --build --preset win-msvc-release && ctest --preset win-msvc-release'
+# Windows x64 (PowerShell)
+Get-FileHash replayfold-1.0.0-windows-x64.zip -Algorithm SHA256
+Expand-Archive replayfold-1.0.0-windows-x64.zip -DestinationPath .
 ```
-
-### Build (Ubuntu/Linux GCC — CI-Configured)
 
 ```bash
-cmake --preset linux-gcc-release
-cmake --build --preset linux-gcc-release
-ctest --preset linux-gcc-release
+# Ubuntu Linux / macOS
+sha256sum -c --ignore-missing SHA256SUMS.txt     # Linux (macOS: shasum -a 256 -c)
+tar -xzf replayfold-1.0.0-linux-x64.tar.gz       # or: replayfold-1.0.0-macos-arm64.tar.gz
 ```
 
-### Generate Real Artifacts, Verify, Export & Launch Studio
+### Build From Source + Relocatable `cmake --install`
 
 ```powershell
-$cli = "D:\ReplayFold\build\win-msvc-release\replayfold.exe"
-$dir = Join-Path ([IO.Path]::GetTempPath()) "rf-quickstart"
-
-# 1. Generate realistic bounded-queue & legacy traces + .rfbundle pair + 131k folded trace
-python tools\generate_studio_samples.py --cli $cli --out-dir $dir --large-events 131072
-
-# 2. Verify, fold, diff, check invariants, and verify tamper-evident .rfbundle v1 proofs
-& $cli verify-cpg "$dir\bounded_queue_fail.rftb" --check-dag
-& $cli fold-cpg "$dir\bounded_queue_fail.rftb" --out "$dir\bq_fail.rftf" --mode bit-identical --force
-& $cli diff-cpg "$dir\bounded_queue_pass.rftf" "$dir\bounded_queue_fail.rftf"
-& $cli check-cpg "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue_spec.json" --enforce-causal-order
-& $cli bundle-verify "$dir\bounded_queue_pass.rfbundle" --require-causal-order
-& $cli bundle-verify "$dir\bounded_queue_fail.rfbundle" --require-causal-order
-
-# 3. Export formal verification artifacts (TLA+ structural harness + QF_LIA SMT-LIB2 query)
-& $cli export-tla "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue_spec.json" --out-dir "$dir\tla" --force
-& $cli export-smt "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue_spec.json" --out "$dir\bq.smt2" --force
-
-# 4. Launch the hardened local-only Studio UI (binds strictly to 127.0.0.1)
-python tools\studio_server.py --root $dir --cli $cli --port 8787
-# Open http://127.0.0.1:8787/ in your browser
+# Windows x64 (MSVC — verified locally)
+cmd /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --preset win-msvc-release && cmake --build --preset win-msvc-release && ctest --preset win-msvc-release && cmake --install build\win-msvc-release --prefix build\stage'
 ```
-
----
-
-## 3. Installation
-
-### Prebuilt Release Archives
-
-No prebuilt binary archives are checked into Git (`dist/` is gitignored). Build cleanly from source using the commands below, or package a relocatable staging prefix via `cmake --install`.
-
-### CMake Build + Relocatable `cmake --install`
 
 ```bash
-cmake --preset win-msvc-release   # or win-clang-release / linux-gcc-release
-cmake --build --preset win-msvc-release
-cmake --install build/win-msvc-release --prefix /path/to/rf-prefix
+# Ubuntu/Linux GCC (CI-configured)
+cmake --preset linux-gcc-release && cmake --build --preset linux-gcc-release && ctest --preset linux-gcc-release
+cmake --install build/linux-gcc-release --prefix /opt/replayfold
 ```
 
-Exported namespaced targets via `find_package(ReplayFold CONFIG REQUIRED)`:
-- **`ReplayFold::c_shared`** — ABI-stable C99 shared library (`replayfold_c.dll` / `libreplayfold_c.so` / `libreplayfold_c.dylib`); exports **only** the `53` `rf_*` C symbols.
-- **`ReplayFold::c_static`** — static C99 SDK (`RF_STATIC` defined automatically).
-- **`ReplayFold::core`** — ISO C++20 core library (folding, Merkle, monitors, causal reduction, and proof bundles).
-
-### Multi-Platform & Package Manager Matrix
-
-| Platform / Channel | Toolchain / Manifest | Verification Status |
-| --- | --- | --- |
-| Windows x64 (MSVC) | `win-msvc-debug`, `win-msvc-release` (`19.44.35229`) | **Verified locally** (`27/27` CTest, `4/4` installed consumers, `1/1` `FetchContent`, `53/53` DLL exports) |
-| Windows x64 (Clang) | `win-clang-debug`, `win-clang-release` presets + local `win-clang-asan-rel`, `win-clang-ubsan-mt` configs (`21.1.8`) | **Verified locally** (`27/27` CTest on all 4 builds, `0` ASan/UBSan errors) |
-| Ubuntu/Linux x64 | `linux-gcc-{debug,release}`, `linux-clang-{asan,tsan}`, ELF `sdk/c/src/replayfold_c.map`, `pkg-config` `.pc` | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) (WSL2 unavailable locally) |
-| macOS ARM64/x64 | `macos-clang-{debug,release,asan}`, Mach-O `sdk/c/src/replayfold_c.exp` (`53` `_rf_*` symbols) | **CI-configured only** in [.github/workflows/ci.yml](.github/workflows/ci.yml) |
-| `vcpkg` | [vcpkg.json](vcpkg.json) & [packaging/vcpkg/](packaging/vcpkg/) | **Starter manifest only** (`REF`/`SHA512` placeholders; unexecuted locally) |
-| `Conan 2` | [packaging/conan/conanfile.py](packaging/conan/conanfile.py) | **Starter recipe only** (unexecuted locally) |
-
----
-
-## 4. Embedding Into Your Software (Tracing & Fault Replay)
-
-### 4.1 CMake `find_package(ReplayFold CONFIG REQUIRED)`
-
-```cmake
-cmake_minimum_required(VERSION 3.24)
-project(MyLegacyApp LANGUAGES C CXX)
-
-find_package(ReplayFold CONFIG REQUIRED)
-
-add_executable(my_c_app main.c)
-set_target_properties(my_c_app PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_link_libraries(my_c_app PRIVATE ReplayFold::c_shared)
-```
-
-Pass `-DCMAKE_PREFIX_PATH=/path/to/rf-prefix` when configuring your application. On Windows, copy `$<TARGET_FILE:ReplayFold::c_shared>` next to your executable (or onto `PATH`).
-
-### 4.2 CMake `FetchContent` Drop-In Subproject
-
-`ReplayFold` guards global options and language standards with `PROJECT_IS_TOP_LEVEL`, so embedding it never pollutes your parent project:
+Or drop ReplayFold in via `FetchContent` (`PROJECT_IS_TOP_LEVEL` guards keep parent flags untouched):
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(
-  ReplayFold
-  SOURCE_DIR "/path/to/ReplayFold"   # or GIT_REPOSITORY + pinned commit SHA
-)
+FetchContent_Declare(ReplayFold SOURCE_DIR "/path/to/ReplayFold") # or GIT_REPOSITORY + commit SHA
 FetchContent_MakeAvailable(ReplayFold)
-
-target_link_libraries(my_app PRIVATE ReplayFold::c_static)
+target_link_libraries(my_app PRIVATE ReplayFold::c_shared) # or ReplayFold::c_static / ReplayFold::core
 ```
 
-### 4.3 Pure C99 Minimal Example (`replayfold_c.h`)
+| Platform / Channel | Toolchain | Verification Status |
+| --- | --- | --- |
+| Windows x64 | MSVC `19.44`, Clang `21.1.8` (`ASan`/`UBSan`) | **Verified locally** (`27/27` CTest, `53/53` `rf_*`, `1/1` `rf_plugin_init_v1`) |
+| Ubuntu Linux x64 | GCC, Clang (`ASan`/`TSan`), ELF `.map`, `pkg-config` | **CI-configured** ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml)) |
+| macOS arm64/x64 | AppleClang, Mach-O `.exp` | **CI-configured** ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml)) |
+| `vcpkg` / `Conan 2` / Docker | [vcpkg.json](vcpkg.json), [conanfile.py](packaging/conan/conanfile.py), [Containerfile](packaging/Containerfile) | **Starter manifests** (unexecuted locally) |
 
-Every option/descriptor struct starts with `struct_size` and `abi_version` initialized via `RF_INIT_STRUCT`. Zero C++ types or exceptions cross `extern "C"`, and `errno` / `GetLastError()` are preserved across probes.
+---
+
+## 2. Quickstart (CLI, Workbench IDE & MCP Agent)
+
+### CLI: Verify, Explore, Prove & Gate
+
+```powershell
+$cli = ".\build\win-msvc-release\replayfold.exe"
+$dir = Join-Path ([IO.Path]::GetTempPath()) "rf-quickstart"
+
+python tools\generate_studio_samples.py --cli $cli --out-dir $dir --large-events 131072
+& $cli verify-cpg "$dir\bounded_queue_fail.rftb" --check-dag
+& $cli explore --workload bounded_queue --seeds 1..40 --reorder-pct 25 --drop-pct 0 --out-dir "$dir\chaos" --force
+& $cli gate "$dir\bounded_queue_pass.rftf" "$dir\bounded_queue_fail.rftf" --spec "$dir\bounded_queue.rfspec" --max-diff-segments 0
+& $cli bundle-verify "$dir\bounded_queue_fail.rfbundle" --require-causal-order
+```
+
+### Workbench IDE (127.0.0.1 Only, Zero CDN)
+
+```powershell
+python tools\studio_server.py --root $dir --cli $cli --port 8787
+# Open http://127.0.0.1:8787/  (Ctrl+Shift+P palette · ? shortcuts · t Dark/Light)
+```
+
+For the zero-server Case A/B static report, open [docs/index.html](docs/index.html) offline via `file://`.
+
+### MCP Server for AI Coding Agents (19 Tools, Read-Only Default)
+
+```json
+{
+  "mcpServers": {
+    "replayfold": {
+      "command": "python",
+      "args": ["mcp/replayfold_mcp.py", "--root", "/path/to/traces", "--cli", "/path/to/replayfold"]
+    }
+  }
+}
+```
+
+Add `--allow-exec` or `--allow-write` only when you explicitly want counterfactual/minimization/export mutation tools enabled. See [docs/MCP_GUIDE.md](docs/MCP_GUIDE.md).
+
+---
+
+## 3. Embed Into Any Project or Language
+
+### C99 (`replayfold_c.h`, ABI v1.2 — `53` pure `rf_*` exports)
 
 ```c
 #include "replayfold/replayfold_c.h"
-#include <stdio.h>
 #include <string.h>
 
-int main(void) {
-  rf_context_options_t copts;
-  rf_context_t* ctx = NULL;
-  rf_recorder_config_t rcfg;
-  rf_recorder_t* rec = NULL;
-  rf_monitor_report_t report;
-  uint64_t ev_id = 0u;
-  const char* state = "{\"size\":1,\"cap\":4,\"enqueued\":1,\"dequeued\":0}";
+rf_context_options_t copts;
+rf_context_t* ctx = NULL;
+RF_INIT_STRUCT(&copts, rf_context_options_t);
+copts.start_active = 0u; /* Ship dormant; toggle on live during incidents */
+rf_context_create(&copts, &ctx);
 
-  RF_INIT_STRUCT(&copts, rf_context_options_t);
-  copts.start_active = 0u; /* Ship dormant in production; toggle on demand */
-  if (rf_context_create(&copts, &ctx) != RF_OK) return 1;
+rf_recorder_config_t rcfg;
+rf_recorder_t* rec = NULL;
+RF_INIT_STRUCT(&rcfg, rf_recorder_config_t);
+rcfg.force_overwrite = 1u;
+rf_recorder_open_file(ctx, "app.rftb", &rcfg, &rec);
 
-  RF_INIT_STRUCT(&rcfg, rf_recorder_config_t);
-  rcfg.force_overwrite = 1u;
-  if (rf_recorder_open_file(ctx, "app.rftb", &rcfg, &rec) != RF_OK) {
-    rf_context_destroy(ctx);
-    return 1;
-  }
-
-  (void)rf_context_set_active(ctx, 1); /* Hot-toggle ON */
-  RF_PROBE_ENTER(ctx, rec, "enqueue");
-  RF_PROBE_CHECKPOINT(ctx, rec, "queue_state", state, strlen(state), &ev_id);
-  RF_PROBE_EXIT(ctx, rec, "enqueue", ev_id);
-  (void)rf_recorder_flush(rec, 0);
-  (void)rf_recorder_close(rec); /* Always close child handles before ctx */
-
-  RF_INIT_STRUCT(&report, rf_monitor_report_t);
-  (void)rf_monitor_check_trace_file(ctx, "app.rftb", "spec.json", NULL, &report);
-  printf("monitor status=%u events=%llu\n",
-         (unsigned)report.status, (unsigned long long)report.total_events);
-
-  rf_context_destroy(ctx);
-  return 0;
-}
+rf_context_set_active(ctx, 1);
+RF_PROBE_ENTER(ctx, rec, "enqueue");
+RF_PROBE_CHECKPOINT(ctx, rec, "queue_state", "{\"size\":1,\"cap\":4}", 18u, NULL);
+rf_recorder_flush(rec, 0);
+rf_recorder_close(rec);
+rf_context_destroy(ctx);
 ```
 
-### 4.4 Legacy C++11–C++23, No-Exceptions/No-RTTI & Compile-Out (`replayfold.hpp`)
-
-Works cleanly with `-std=c++11` through `-std=c++23`, **without exceptions or RTTI** (`-fno-exceptions -fno-rtti` on Clang/GCC, `/EHs-c- /GR-` on MSVC; note that on Windows against MSVC `14.44` STL headers, both `cl` and `clang++` enforce a C++14 STL floor via `/std:c++14` / `-std=c++14`, whereas `-std=c++11` is CI-configured on Linux/macOS). Compile with `-DREPLAYFOLD_DISABLE=1` to eliminate instrumentation probes completely (side effects wrapped in `RF_CPP_PRESERVE` / `RF_EVAL_WITH_PROBE` always execute).
+### Legacy C++11–23 (`replayfold.hpp`, `-fno-exceptions -fno-rtti`, `REPLAYFOLD_DISABLE=1`)
 
 ```cpp
 #include "replayfold/replayfold.hpp"
-#include <cstring>
 
 int process_order(replayfold_sdk::Context& ctx, replayfold_sdk::Recorder& rec, int qty) {
-  /* Single relaxed atomic load when dormant; compiles to ((void)0) if REPLAYFOLD_DISABLE=1 */
-  (void)ctx;
-  (void)rec;
-  RF_CPP_PROBE_OP(ctx, rec, "process_order");
-  const int result = RF_CPP_PRESERVE(qty * 2);
-  const char* state = "{\"size\":1,\"cap\":4}";
-  (void)state;
-  RF_CPP_PROBE_CHECKPOINT(ctx, rec, "after_order", state, std::strlen(state), NULL);
-  return result;
+  RF_CPP_PROBE_OP(ctx, rec, "process_order");     // Compiles to ((void)0) with -DREPLAYFOLD_DISABLE=1
+  const int out = RF_CPP_PRESERVE(qty * 2);       // Side effects always execute even when disabled
+  RF_CPP_PROBE_CHECKPOINT(ctx, rec, "after", "{\"size\":1,\"cap\":4}", 18u, NULL);
+  return out;
 }
 ```
 
-### 4.5 Non-Invasive Legacy Shims (`legacy_shims.h`)
+### 24/7 SHM Flight Recorder (Distributed Trading & Microservices)
 
-Wrap OS time, PRNG, yield, or I/O sites one line at a time without refactoring legacy internals. When dormant or compiled out, calls fall through to host OS APIs while preserving `errno` / `GetLastError()`:
-
-```c
-#include "replayfold/legacy_shims.h"
-
-uint64_t now_ns = rf_shim_time_ns(ctx);              /* Calls rf_seams_t.clock_now_ns when active */
-uint64_t r      = rf_shim_rand_u64(ctx, &rng_state); /* Calls rf_seams_t.entropy_next_u64 */
-rf_shim_yield(ctx, 42u);                             /* Deterministic yield hook site */
-rf_shim_io_event(ctx, "write", fd, buf, len, rc);    /* Non-invasive I/O record hook */
-```
-
-For isolated optional link-time or compiler-assisted hooking, see [examples/legacy_interposition/](examples/legacy_interposition/) (`win_hook_table.c`, `posix_wrap_bridge.c`, and `finstrument_bridge.c`). On POSIX, define `-D_POSIX_C_SOURCE=200809L` before the first include of `legacy_shims.h`.
-
----
-
-## 5. Interactive Workbench & Classic Case A/B Viewer
-
-The zero-dependency dock-based Workbench IDE (`workbench/`, served strictly over `127.0.0.1` by `tools/studio_server.py`) ships with 4 layout presets (*Fault Debugging*, *Distributed Services*, *Formal Verification*, *Compact*), a 9-menu Application Menu Bar with a **dynamic `Plugins` menu** populated strictly from installed `plugin.json` manifests, a `Ctrl+Shift+P` Command Palette, color-blind-safe semantic status badges (`✓ SATISFIED`, `✕ VIOLATED`, `▲ INCONCLUSIVE_DUE_TO_GAP`, `◆ CONFLICT`), HiDPI Canvas 2D causal DAG / swimlane rendering with critically damped spring physics and Reduced Motion support, a read-only Git panel, a default-disabled token-authenticated integrated Terminal (`--enable-terminal`), Dark/Light themes (`t`), and `?` Keyboard Shortcuts & Visual Legend.
-
-| Welcome Hero & Symmetrical Sample Launcher | 4-Service Exchange Topology & Native C99 Protocol Decoder |
-| :---: | :---: |
-| ![ReplayFold Workbench welcome hero with origami brand mark, Minkowski light-cone backdrop, and real sample workspaces](docs/assets/workbench-welcome.png) | ![ReplayFold Workbench showing 4-service distributed exchange topology, cross-service packets, full 34-event causal cone, and native C99 protocol-decoder output](docs/assets/workbench-distributed.png) |
-
-| Git Commit Correlation, Plugins & Authenticated Terminal | Wrapped 24/7 Flight-Recorder Dump & Trigger Beacon |
-| :---: | :---: |
-| ![ReplayFold Workbench showing read-only Git commit correlation, distributed topology, declarative plugin tab, and token-authenticated integrated terminal](docs/assets/workbench-plugins-terminal.png) | ![ReplayFold Workbench showing a wrapped Flight-Recorder dump with WINDOW WRAPPED hazard banner, latency_spike trigger beacon, time-travel scrubber, and baseline state watch chips](docs/assets/workbench-flight-recorder.png) |
-
-| Counterfactual "What-If" Split Lens (`VIOLATED` → `SATISFIED`) | PCT Chaos Explorer, `.rfspec` Studio & CI Gate |
-| :---: | :---: |
-| ![ReplayFold Workbench What-If split lens comparing ORIGINAL violated trace against COUNTERFACTUAL satisfied branch with Merkle divergence at step 2](docs/assets/workbench-counterfactual.png) | ![ReplayFold Workbench CI regression gate displaying p50 and p99 latency delta bars and pass-vs-fail Merkle comparison](docs/assets/workbench-gate.png) |
-
-A self-contained offline HTML report for the classic discrete-event failure case studies (`retry` Case A and `dispatch` Case B) is also generated reproducibly at [docs/index.html](docs/index.html) (`file://`, zero external assets or fetches):
+Publish lock-free to local shared memory (`rf_shm_create` / `rf_shm_publish`, propagating `rf_trace_ctx_t` via `wire32` or W3C `traceparent`/`tracestate`) with zero disk I/O or mutex contention on the hot path:
 
 ```powershell
-& $cli generate --case retry --seed 17 --events 512 --out "$dir\retry512.jsonl" --force
-& $cli reduce "$dir\retry512.jsonl" --strategy ddmin --out "$dir\retry4.jsonl" --verification-out "$dir\retry4.verif.json" --force
-& $cli compare "examples\dispatch-golden.jsonl" --out "$dir\dispatch-compare.json" --force
+.\build\win-msvc-release\replayfold-agent.exe --flight-recorder `
+  --window-events 4096 --window-bytes 4194304 --post-trigger-events 64 `
+  --trigger-latency-us 500 --ring matching_core --out-dir .\flight_out
 ```
 
+Triggers on invariant violation, hop latency spike, `rf_shm_trigger_dump()`, or `replayfold trigger --ring matching_core` — emitting an unforgeable `kWindowWrapped` gap prefix if history rolled over.
+
+### Python, TypeScript, Rust, Go & C# (`bindings/`)
+
+```python
+import replayfold as rf
+with rf.Context(start_active=True) as ctx, rf.Recorder(ctx, "py.rftb") as rec:
+    with rec.span("order_submit"):
+        tctx = rf.TraceContext(trace_id_lo=1, origin_node_id=1001, origin_event_id=1, hlc_ns=100)
+        wire32 = rf.encode_binary_header(tctx)
+```
+
+```js
+import { encodeBinaryHeader, formatW3cHeaders, withTraceContext } from "./bindings/typescript/src/index.js";
+const ctx = { traceIdHi: 0n, traceIdLo: 1n, originNodeId: 1001n, originEventId: 1n, hlcNs: 100n };
+const { traceparent, tracestate } = formatW3cHeaders(ctx);
+const wire32 = encodeBinaryHeader(ctx);
+```
+
+Python (`2/2` SDK + polyglot E2E) and TypeScript (`6/6` SDK + polyglot E2E) are verified locally; idiomatic **Rust** ([bindings/rust/](bindings/rust/)), **Go** ([bindings/go/](bindings/go/)), and **C# / .NET** ([bindings/dotnet/](bindings/dotnet/)) bindings are CI-configured. See [docs/EMBEDDING_GUIDE.md](docs/EMBEDDING_GUIDE.md).
+
 ---
 
-## 6. End-to-End Workflow: From Legacy Bug to Verified `.rfbundle` Proof
+## 4. Prove Correctness, Hunt Heisenbugs & Replay Faults
 
-1. **Instrument minimally & deploy dormant:** Embed `replayfold_c.h` / `replayfold.hpp` with `start_active = 0` (`~0.164 ns` Clang / `~1.088 ns` MSVC hot-toggle check).
-2. **Capture on trigger:** Call `rf_context_set_active(ctx, 1)` to emit an append-only `RFTB` v1 trace via lock-free per-thread SPSC ring buffers (`kDropWithMarker` ensures drops emit explicit gap records).
-3. **Detect invariant violations:** Run `replayfold check-cpg trace.rftb --spec spec.json --enforce-causal-order` (or online `MonitorEngine`). Any dropped-event gap prevents false `satisfied` certification (`inconclusive_due_to_gap`, exit `3`).
-4. **Fold & minimize causally:** Run `fold-cpg` for `RFTF` v1 storage/diffing and `ReduceCausalTraceIndices` (or `reduce` on discrete-event JSONL traces) to isolate a causally-closed failing slice.
-5. **Replay deterministically & export proofs:** Replay via `rf_replay_open_file` / `replay`, package trace + spec hash + RFC 6962 root + domain-`0x08` binding + optional TLA+/SMT-LIB2 exports with `bundle-create`, and verify with `bundle-verify --require-causal-order`.
-6. **Inspect in Studio:** Launch `python tools/studio_server.py --root <dir> --cli <replayfold>` to inspect folded swimlanes, backward causal cones, Merkle diffs, seam payloads, and embedded TLA+/SMT previews.
+- **Declarative `.rfspec` DSL:** Write `invariant`, `always`, `contract pre/post`, `eventually_within`, `precedes`, `since`, `monotonic`, `conservation`, `fifo`, and `linearizable` rules with `line:col` errors and honest 3-valued verdicts (`SATISFIED`, `VIOLATED`, `INCONCLUSIVE_DUE_TO_GAP`).
+- **PCT Chaos Exploration (`replayfold explore`):** Systematically explores seeded schedules with reorder/drop/dup/skew faults, minimizes counterexamples via causal `ddmin`, and outputs a self-contained failing `.rfbundle` + reproducible seed report.
+- **Counterfactual "What-If" Replay & Time-Travel:** Step forward/backward (`replayfold step`) and patch seams (`drop`, `duplicate`, `delay_skew_ms`, `inject_error`, `override_rng`, `mutate_payload`) via `replayfold counterfactual` with RFC 6962 Merkle diffs.
+- **CI Regression Gate & Observability Interop:** Fail-closed `replayfold gate` enforces invariant, Merkle-diff, and p99 latency budgets; `export-trace`/`import-trace` interoperate with Perfetto/Chrome Trace and OTLP JSON (flagging orphan/cycle parents with explicit gap markers); `replayfold prove` safely runs local `z3`/`cvc5`/`tlc` or honestly reports `SOLVER_UNAVAILABLE`.
+
+| 4-Service Distributed Exchange & Native C99 Decoder | Wrapped 24/7 Flight-Recorder Dump & Trigger Beacon |
+| :---: | :---: |
+| ![ReplayFold Workbench 4-service exchange topology and native C99 protocol-decoder output](docs/assets/workbench-distributed.png) | ![ReplayFold Workbench wrapped Flight-Recorder dump with hazard banner and trigger beacon](docs/assets/workbench-flight-recorder.png) |
+
+| Counterfactual "What-If" Split Lens (`VIOLATED` → `SATISFIED`) | CI Regression Gate & `.rfspec` Studio |
+| :---: | :---: |
+| ![ReplayFold Workbench What-If split lens comparing violated and satisfied counterfactual branches](docs/assets/workbench-counterfactual.png) | ![ReplayFold Workbench CI regression gate showing latency delta bars and .rfspec syntax gutter](docs/assets/workbench-gate.png) |
 
 ---
 
-## 7. Measured Performance Highlights
+## 5. Extend With Plugins
 
-Copied verbatim from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) (raw artifacts: [m8_raw_msvc.json](docs/benchmarks/m8_raw_msvc.json), [m8_raw_clang.json](docs/benchmarks/m8_raw_clang.json)). Measured on Windows 11 `x64`, 13th Gen Intel(R) Core(TM) i7-13650HX (`20` logical CPUs), MSVC `19.44` (`/O2 /Ob2 /DNDEBUG`) and Clang `21.1.8` (`-O3 -DNDEBUG`), Git SHA `ff17d55` (`dirty=false`).
+ReplayFold discovers versioned C99 ABI plugins (single export `rf_plugin_init_v1`) and crash-isolated JSON-RPC 2.0 plugins with deny-by-default capabilities. A minimal `plugin.json` menu contribution:
 
-| Metric | MSVC Release (`m8-msvc-rel`) | Clang Release (`m8-clang-rel`) |
+```json
+{
+  "id": "io.replayfold.protocol-decoder",
+  "version": "1.0.0", "api_version": 1, "runtime": "native_c_abi",
+  "capabilities": ["decode_payload", "ui_contribute"],
+  "ui": { "menus": [{ "path": "Plugins/Decoders/Protocol Decoder", "command": "decode", "context": "event" }] }
+}
+```
+
+| Official Plugin | Runtime | Purpose |
+| --- | --- | --- |
+| [`cppcheck`](plugins/official/cppcheck/) | `jsonrpc_process` | Import Cppcheck XML v2 reports (or run gated `cppcheck`) |
+| [`valgrind`](plugins/official/valgrind/) | `jsonrpc_process` | Import Memcheck/Helgrind/DRD XML reports (or run gated `valgrind`) |
+| [`system-telemetry`](plugins/official/system-telemetry/) | `jsonrpc_process` | Process RSS & handle snapshot KPI + SVG timeseries panel |
+| [`filesystem-trace`](plugins/official/filesystem-trace/) | `jsonrpc_process` | JSONL/CSV I/O latency ingest → `IoSeam` records |
+| [`protocol-decoder`](plugins/official/protocol-decoder/) | `native_c_abi` | Zero-alloc `wire32`, `exchange_packet_v1`, FIX, and strict JSON decoder |
+
+![ReplayFold Workbench showing Git commit correlation, distributed topology, declarative plugin tab, and authenticated integrated terminal](docs/assets/workbench-plugins-terminal.png)
+
+---
+
+## 6. Measured Performance Highlights
+
+Clean-tree Release measurements (`82edb00`, `dirty=false`, Windows 11 `x64`, Intel i7-13650HX, `20` logical CPUs). Full tables, p95/p99/IQR, flags, and limitations live in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) ([MSVC raw JSON](docs/benchmarks/m8_raw_msvc.json), [Clang raw JSON](docs/benchmarks/m8_raw_clang.json)).
+
+| Workload | MSVC `19.44` Release (`p50`) | Clang `21.1.8` Release (`p50`) |
 | --- | ---: | ---: |
-| Hot-path native baseline (p50 `ns/op`) | `0.557` | `0.164` |
-| Hot-path runtime-disabled hot-toggle (p50 `ns/op`) | `1.088` | `0.164` |
-| Hot-path active C99 `rf_recorder_record_op` (p50 `ns/op`, `300,000` deliv / `0` drop) | `515.075` | `393.750` |
-| Hot-path active C++ `Recorder::RecordOp` (p50 `ns/op`, `300,000` deliv / `0` drop) | `503.560` | `406.850` |
-| `16`-thread `NullSink` recording (p50 `ev/s`, `4,000,000` deliv / `0` drop) | `5,374,595.898` | `7,386,724.579` |
-| `1M` `tight_loop` fold (`70,078,268 B` → `67,530 B`) | `1037.735x` (`2848.507 ms`) | `1037.735x` (`2714.222 ms`) |
-| `1M` `rpc_messaging` fold (`79,765,768 B` → `1,414,718 B`) | `56.383x` (`2511.575 ms`) | `56.383x` (`2478.209 ms`) |
-| `1M` `concurrent_sm` fold (`89,936,964 B` → `51,560,874 B`) | `1.744x` (`4705.944 ms`) | `1.744x` (`4725.274 ms`) |
-| Sublinear Merkle `Diff` on `1M` (`1` mutated event, `47` comps / `24` pruned) | `9.236–10.706 ms` p50 | `8.522–10.143 ms` p50 |
-| Causal reduction (`1,024 → 6`, `7` evals, `causal_one_minimal=true`) | `0.216 ms` p50 | `0.214 ms` p50 |
-| Monitor throughput (`100k` bounded-queue events, p50 `ev/s`) | `524,717.059` | `586,405.364` |
-| `.rfbundle` v1 verify (`1k` ev, `recheck=true`, p50 `ms`) | `7.931` | `7.439` |
-| Cold CLI `studio-summary` (`131,072` ev / `1,000,000` ev, p50 `ms`) | `161.207` / `1821.464` | `158.017` / `1793.291` |
-
-See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `p50 / p95 / p99 / IQR / min / max` tables, warmup disclosures, and `100 ns` timer quantization notes. Prior reducer strategy benchmarks (`probdd` / `wprobdd` / `1M --stream`) remain in [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md).
+| Runtime-disabled hot-toggle | `1.025 ns/op` | `0.164 ns/op` |
+| Active C99 `rf_recorder_record_op` (file) | `547.965 ns/op` (`0` drops) | `411.855 ns/op` (`0` drops) |
+| Active C++ `Recorder::RecordOp` (`NullSink`) | `517.450 ns/op` (`0` drops) | `411.120 ns/op` (`0` drops) |
+| Local SHM ring publish (saturated, non-blocking) | `52.984 ns/op` (`p99` `76.2923 ns`) | `65.731 ns/op` (`p99` `91.1325 ns`) |
+| 16-thread recording (`4,000,000` events, `0` drops) | `5,301,931.759 ev/s` | `7,202,496.385 ev/s` |
+| Fold `tight_loop` `1,000,000` ev (`70.1 MB` -> `67.5 KB`, decimal SI) | `1037.735x` (`3551.849 ms`) | `1037.735x` (`3436.515 ms`) |
+| Fold `rpc_messaging` `1,000,000` ev (`79.8 MB` -> `1.41 MB`, decimal SI) | `56.383x` (`3188.119 ms`) | `56.383x` (`3181.515 ms`) |
+| Sublinear Merkle `Diff` (`1,000,000` ev) | `12.901 ms` (`47` cmp / `24` pruned) | `12.594 ms` (`47` cmp / `24` pruned) |
+| Causal `ddmin` (`1024` -> `6` ev, 1-minimal) | `170.667x` (`0.215 ms`, `7` evals) | `170.667x` (`0.269 ms`, `7` evals) |
+| Monitor `100,000` events | `428,876.237 ev/s` | `457,333.317 ev/s` |
+| `.rfbundle` v1 verify (`1,000` ev, `recheck=true`) | `8.880 ms` | `8.919 ms` |
+| Workbench Canvas frame (`131,072` ev folded trace, CDP, `ddc96bb`/`82edb00` identical `workbench/`) | `1.0 ms` (`768` DOM nodes, `70` prims) | — |
 
 ---
 
-## 8. Formal Guarantees & Explicit Non-Guarantees
+## 7. Guarantees & Explicit Non-Guarantees
 
-| ReplayFold **Guarantees** | ReplayFold **Does NOT Guarantee** |
+| Guarantees | Does NOT Guarantee |
 | --- | --- |
-| Bit-identical unfolding for `RFTF` v1 `FoldMode::kBitIdentical` (`unfold(fold(T)) == T`) | Arbitrary native OS thread/kernel-level replay outside explicit seams |
-| Tamper-evident CRC32C framing + RFC 6962 odd-promotion Merkle roots + domain-`0x08` `.rfbundle` binding | Certification across unrecorded external side effects (network, GPU, raw hardware) |
-| Honest 3-valued verdicts: never certifies `satisfied` across a `kDiscontinuityGap` or tainted scope | Global shortest trace length (verified reduction guarantees causal/1-minimality, not global optimum) |
-| Strict ISO C99 ABI v1.2 (`struct_size`/`abi_version`, zero exceptions/STL crossing `extern "C"`, `53` `rf_*` exports) | Custom-allocator control over internal C++20 core containers outside steady-state hot paths |
-| `errno` & `GetLastError()` preservation and zero non-trivial globals in `replayfold_c.cpp` | Async-signal safety for recording, monitor, replay, or bundle APIs (only toggles/version are safe) |
-| Zero `innerHTML` / external CDN deps in Studio; strict `127.0.0.1` binding + CSP + path/symlink guards | Automated execution of external `z3`/`cvc5`/`tlc` solvers (unavailable locally; exporters validated via Python oracle) |
+| Bit-identical unfolding for `RFTF` v1 `kBitIdentical` (`unfold(fold(T)) == T`) | Arbitrary OS/kernel-level replay outside explicit seams |
+| Tamper-evident CRC32C framing, RFC 6962 Merkle roots & domain-`0x08` `.rfbundle` binding | Certification across unrecorded external side effects |
+| Honest 3-valued verdicts (gaps, wraps, orphan spans never certify `SATISFIED`) | Global shortest trace length (1-minimal / `causal_one_minimal`) |
+| C99 ABI v1.2 (`53` `rf_*` exports) + `errno`/`GetLastError()` preservation | Automated execution of uninstalled external solvers (`z3`/`cvc5`/`tlc`) |
+| Strict `127.0.0.1` loopback, CSP, zero `innerHTML`/CDN deps, default-deny exec/write | Custom `rf_allocator_t` control over internal C++20 containers |
 
 ---
 
-## 9. Documentation Index
+## 8. Documentation Index & License
 
-| Guide | Purpose |
-| --- | --- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | 1-page monorepo layout, module dependency diagram, and concise requirements baseline |
-| [docs/LEGACY_INTEGRATION_GUIDE.md](docs/LEGACY_INTEGRATION_GUIDE.md) | Phased rollout playbook for embedding ReplayFold in huge legacy C/C++ codebases |
-| [docs/FORMAL_MODEL.md](docs/FORMAL_MODEL.md) | Concise math/contract summary: CPG, clocks, folding, Merkle, monitors, causal reduction & TLA+/SMT |
-| [docs/C_SDK.md](docs/C_SDK.md) | Authoritative C99 ABI v1.0, C++11–23 wrapper, host-safety, and interposition specification |
-| [docs/FORMAL_VALIDATION.md](docs/FORMAL_VALIDATION.md) | Authoritative monitor rules, TLA+/SMT-LIB2 exporters, and `.rfbundle` v1 wire spec |
-| [docs/CAUSAL_TRACE.md](docs/CAUSAL_TRACE.md) | `RFTB` v1 binary wire format, Vector/ITC clocks, and SPSC lock-free recorder |
-| [docs/FOLDING.md](docs/FOLDING.md) | `RFTF` v1 hierarchical folding, RFC 6962 Merkle store, and causal reducer |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Controlled Milestone 8 MSVC & Clang Release benchmarks and raw JSON artifacts |
-| [docs/VERIFICATION_MATRIX.md](docs/VERIFICATION_MATRIX.md) | Traceability matrix mapping specification requirements to code, tests, and observed verdicts |
-| [docs/ENGINEERING_PROCESS.md](docs/ENGINEERING_PROCESS.md) | Multi-agent workflow, read-only audits, fuzzing/oracle methodology & platform honesty |
-| [docs/STATUS.md](docs/STATUS.md) | Persistent milestone ledger, commit log, and unverified external targets |
-| [examples/legacy_integration/](examples/legacy_integration/) | End-to-end legacy C99 + C++11 no-exc/no-RTTI testbed with fault capture, replay & `.rfbundle` |
-| [docs/DESIGN.md](docs/DESIGN.md) · [docs/TRACE.md](docs/TRACE.md) · [docs/LIMITATIONS.md](docs/LIMITATIONS.md) · [docs/RESEARCH.md](docs/RESEARCH.md) | Discrete-event Case A/B contracts, JSONL v1 format, limits, and literature survey |
-| [LICENSE](LICENSE) · [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md) · [AI_USAGE.md](AI_USAGE.md) | License, changelog, contributor guide, CoC, security reporting & AI transparency |
+- **Guides:** [User Guide](docs/USER_GUIDE.md) · [Embedding Guide](docs/EMBEDDING_GUIDE.md) · [Legacy Integration](docs/LEGACY_INTEGRATION_GUIDE.md) · [Plugin SDK](docs/PLUGIN_SDK.md) · [MCP Guide](docs/MCP_GUIDE.md) · [C SDK Spec](docs/C_SDK.md)
+- **Architecture & Contracts:** [Architecture](docs/ARCHITECTURE.md) · [Requirements](docs/REQUIREMENTS.md) · [Formal Model](docs/FORMAL_MODEL.md) · [Formal Validation](docs/FORMAL_VALIDATION.md) · [Causal Trace](docs/CAUSAL_TRACE.md) · [Folding](docs/FOLDING.md)
+- **Evidence & Governance:** [Benchmarks](docs/BENCHMARKS.md) · [Verification Matrix](docs/VERIFICATION_MATRIX.md) · [Release Notes v1.0.0](docs/RELEASE_NOTES_v1.0.0.md) · [Status](docs/STATUS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License (MIT)](LICENSE)

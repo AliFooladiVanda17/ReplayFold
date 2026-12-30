@@ -52,7 +52,7 @@ ReplayFold's existing JSONL v1 format (`replayfold.trace`, [TRACE.md](TRACE.md))
 
 | Offset | Size | Field | Type | Rule |
 | ---: | ---: | --- | --- | --- |
-| `[0..2)` | 2 | `chunk_type` | `uint16_t` | `0x0001 kEvents`, `0x0002 kActorTable`, `0x0003 kMetadata`, `0x0004 kChunkIndex`, `0xFFFF kEofTrailer` |
+| `[0..2)` | 2 | `chunk_type` | `uint16_t` | `0x0001 kEvents`, `0x0002 kActorTable`, `0x0003 kMetadata`, `0x0004 kChunkIndex`, `0x0005 kTraceContextTable`, `0xFFFF kEofTrailer` |
 | `[2..4)` | 2 | `chunk_flags` | `uint16_t` | Bit `0` = `kChunkFlagOptional`; bits `1..15` must be `0` on known types |
 | `[4..8)` | 4 | `payload_len` | `uint32_t` | Must be `<= limits.max_payload_bytes` |
 | `[8..12)` | 4 | `record_count` | `uint32_t` | Record count in payload (`0` for `kEofTrailer`) |
@@ -90,7 +90,7 @@ Each record begins with `record_len` (`uint32_t` LE, bytes strictly after `recor
 - `[0..8)` `event_id` (`>= 1`, globally unique opaque ID; parent IDs need not be numerically smaller than child IDs)
 - `[8..16)` `actor_id` (`>= 1`; `0` reserved for global `kMetadata`)
 - `[16..24)` `seq_in_actor` (`>= 1`, strictly monotonic per actor)
-- `[24..25)` `kind`: `1=kOp, 2=kSpawn, 3=kJoin, 4=kSyncSend, 5=kSyncRecv, 6=kCheckpoint, 7=kDiscontinuityGap, 8=kThreadExit, 9=kMetadata`
+- `[24..25)` `kind`: `1=kOp, 2=kSpawn, 3=kJoin, 4=kSyncSend, 5=kSyncRecv, 6=kCheckpoint, 7=kDiscontinuityGap, 8=kThreadExit, 9=kMetadata, 10=kSend, 11=kRecv, 12=kTrigger`
 - `[25..26)` `event_flags`: `0x01 kHasStateSnapshot`, `0x02 kInputTruncated`, `0x04 kOutputTruncated`, `0x08 kSnapshotTruncated`
 - `[26..27)` `clock_tag`: `0=kNone`, `1=kVectorClock` (requires `kFeatVectorClock`), `2=kIntervalTreeClock` (requires `kFeatIntervalTreeClock`)
 - `[27..28)` `reserved` (`0`)
@@ -102,7 +102,7 @@ Each record begins with `record_len` (`uint32_t` LE, bytes strictly after `recor
 - `[44..48)` `snapshot_len` (`uint32_t <= limits.max_snapshot_bytes`, `0` unless `kHasStateSnapshot`)
 
 Variable body sections in exact order:
-1. Optional 32-byte gap block (present iff `kind == kDiscontinuityGap`): `dropped_count u64 (>= 1)`, `first_dropped_seq u64 (>= 1)`, `last_dropped_seq u64 (>= first, last - first == count - 1, == seq_in_actor)`, `drop_reason u8 (1..5)`, 7 zero reserved bytes.
+1. Optional 32-byte gap block (present iff `kind == kDiscontinuityGap`): `dropped_count u64 (>= 1)`, `first_dropped_seq u64 (>= 1)`, `last_dropped_seq u64 (>= first, last - first == count - 1, == seq_in_actor)`, `drop_reason u8 (1..6, 6=kWindowWrapped)`, 7 zero reserved bytes.
 2. `causal_deps` (`dep_count * 8` bytes; non-zero, no self-edge, no duplicates in record).
 3. `clock_bytes` (`clock_len` bytes, strictly decoded with zero trailing bytes).
 4. `op_descriptor` (`op_len` bytes, valid UTF-8, no control bytes `< 0x20` or `0x7F`).

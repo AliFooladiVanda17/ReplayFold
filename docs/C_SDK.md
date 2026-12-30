@@ -6,7 +6,9 @@ Status: Authoritative contract for [replayfold_c.h](../sdk/c/include/replayfold/
 
 ## 1. ABI Stability & Versioning
 
-- **ABI version macro:** `RF_ABI_VERSION` (`major=1, minor=0`, encoded as `(major << 16) | minor`).
+- **ABI version macro:** `RF_ABI_VERSION` (`major=1, minor=2`, encoded as `(major << 16) | minor` = `0x00010002u`; backward-compatible with `v1.0` and `v1.1` callers).
+  - **v1.1 additions:** `rf_shm_ring_t`, `rf_shm_*`, `rf_trace_ctx_t`, `rf_trace_ctx_*`, `RF_EVENT_SEND`, `RF_EVENT_RECV`.
+  - **v1.2 additions:** `RF_EVENT_TRIGGER`, `RF_TRIGGER_*`, `rf_recorder_trigger_dump()`, `rf_shm_trigger_dump()` (total: **53** pure `rf_*` exports).
 - **Option/descriptor structs:** Every public input/output struct starts with `uint32_t struct_size;` and `uint32_t abi_version;`. Initialize structs with `RF_INIT_STRUCT(&cfg, rf_recorder_config_t)` (zeroes memory, sets `struct_size` and `abi_version`).
 - **Validation rules:**
   - Null required pointers return `RF_ERR_INVALID_ARG`.
@@ -14,7 +16,7 @@ Status: Authoritative contract for [replayfold_c.h](../sdk/c/include/replayfold/
   - Higher minor versions with `struct_size >= sizeof(T)` are forward-compatible (unknown trailing bytes ignored).
 - **Symbol exports:** Shared library `replayfold_c` compiles with hidden default visibility (with `-fPIC`, hidden core visibility, `-Wl,--exclude-libs,ALL`, and `sdk/c/src/replayfold_c.map` linker version script on Linux/ELF) and exports **only** `rf_*` C ABI symbols via `RF_API` (`__declspec(dllexport/dllimport)` on Windows, `__attribute__((visibility("default")))` on POSIX). Static library consumers define `RF_STATIC` (automatically propagated by CMake target `replayfold_c_static`).
 - **Frozen embedded struct:** `rf_allocator_t` is embedded by value inside `rf_context_options_t` and is therefore layout-frozen across all `v1.x` minor releases.
-- **Handle lifetime order:** Close/destroy every child handle (`rf_recorder_t`, `rf_monitor_t`, `rf_replay_t`) before calling `rf_context_destroy(ctx)`.
+- **Handle lifetime order:** Close/destroy every child handle (`rf_recorder_t`, `rf_shm_ring_t`, `rf_monitor_t`, `rf_replay_t`) before calling `rf_context_destroy(ctx)`.
 - **Exception & RTTI boundary:** Zero C++ types or exceptions cross `extern "C"`. Every entry point catches `std::bad_alloc` -> `RF_ERR_OOM` and any other exception -> `RF_ERR_INTERNAL`.
 
 ---

@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "preset": "m8-msvc-rel",
+    "compiler": "msvc-1944",
+    "git_sha": "82edb00",
+    "git_dirty": false,
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu_brand": "13th Gen Intel(R) Core(TM) i7-13650HX",
+    "logical_cpus": 20,
+    "warmup_ops": 50000,
+    "note": "published_ok + dropped_full = 3,050,000 includes the 50,000-op warmup phase before timed trials."
+  },
+  "result": {
+    "trials": 15,
+    "ops_per_trial": 200000,
+    "p50_ns_per_op": 52.984,
+    "p95_ns_per_op": 75.3216,
+    "p99_ns_per_op": 76.2923,
+    "iqr_ns_per_op": 10.7088,
+    "min_ns_per_op": 14.992,
+    "max_ns_per_op": 76.535,
+    "published_ok": 1487062,
+    "consumed": 1487062,
+    "dropped_full": 1562938,
+    "dropped_oversize": 0
+  }
+}

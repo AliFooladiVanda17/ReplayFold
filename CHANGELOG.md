@@ -3,11 +3,42 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`0.x.y` pre-1.0; no public release tags have been published yet).
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 - Nothing yet.
+
+## [1.0.0] - 2026-12-29 (Local Release Candidate)
+
+### Added
+- **Distributed SHM tracing & 24/7 Flight Recorder (Milestones 12 & 17):**
+  - Backward-compatible C99 ABI v1.2 (`53` pure `rf_*` exports) adding `rf_trace_ctx_t`, compact 32-byte Castagnoli-CRC32C binary wire headers, strict W3C `traceparent`/`tracestate` HLC propagation, `SEND`/`RECV`/`TRIGGER` events, and `rf_shm_*` wait-free SPSC/MPSC shared-memory rings.
+  - Out-of-process `replayfold-agent` sidecar collector with zero hot-path disk I/O, crash recovery, bounded rolling Flight-Recorder windows, 4 freeze-and-dump triggers (`monitor_violated`, `latency_spike`, `host_trigger`, `operator_trigger`), and unforgeable `kWindowWrapped` gap markers.
+  - Multi-node `replayfold stitch`, isolated single-service `replayfold replay-service`, and synthetic 4-process `examples/distributed_exchange/` reference stack.
+- **Bidirectional Time-Travel & Counterfactual "What-If" Replay (Milestone 17):**
+  - Indexed `replayfold step` with key-level state diffs and `replayfold counterfactual` supporting `drop`, `duplicate`, `delay_skew_ms`, `inject_error`, `override_rng`, and `mutate_payload` seam patches with RFC 6962 Merkle diff + monitor verdict deltas.
+- **Multi-language SDK bindings (Milestone 13):**
+  - Unified `Context`/`Recorder`/`span()`/`wire32`/`W3C`/`ShmRing` SDKs under `bindings/` for Python (`ctypes`, locally verified), TypeScript/Node.js (`AsyncLocalStorage`, locally verified), Rust (`cargo`), Go (`cgo`), and C#/.NET (`SafeHandle`/`Cdecl`), plus live 5-node polyglot interop test (`tests/test_polyglot_interop.py`).
+- **Spec-compliant MCP server (Milestone 14):**
+  - Zero-dependency `replayfold-mcp` (`stdio` + loopback Streamable HTTP with bearer auth and strict `Host`/`Origin` checks), `19` schema-validated tools (read-only default; `--allow-exec` and `--allow-write` opt-ins), `4` prompts, and `2` resources.
+- **Plugin SDK & 5 official plugins (Milestone 15):**
+  - Versioned C99 ABI (`plugins/sdk/rf_plugin_v1.h`, single export `rf_plugin_init_v1`) and crash-isolated JSON-RPC 2.0 plugin runtime with deny-by-default capabilities and manifest validation.
+  - Official plugins: `cppcheck`, `valgrind`, `system-telemetry`, `filesystem-trace`, and native C99 `protocol-decoder`.
+- **Dockable Workbench IDE & unified offline viewer (Milestones 16–19):**
+  - Zero-dependency dockable Canvas 2D Workbench (`workbench/`) with 4 layout presets, dynamic `Plugins` menu, grouped `Ctrl+Shift+P` Command Palette, Time-Travel Scrubber, Counterfactual Split Lens, Flight-Recorder Trigger HUD, Chaos Explorer, `.rfspec` Studio, CI Gate scorecard, read-only Git correlation, and opt-in token-authenticated Terminal.
+  - Unified Graphite Dark + Porcelain Light offline Case A/B viewer (`web/`, `tools/view.html`, `docs/index.html`) with bespoke 16px SVG icons, custom hairline range scrubber, Dark/Light toggle, and strict offline CSP.
+- **Systematic Chaos Exploration, `.rfspec` DSL, OTLP/Perfetto Interop & CI Gate (Milestone 18):**
+  - PCT-inspired `replayfold explore` (`bounded_queue` and `distributed_exchange`), declarative `.rfspec` DSL (10 rule kinds with `line:col` diagnostics and `MonitorEngine::Init` parity), honest `replayfold prove` solver runner (`SOLVER_UNAVAILABLE` when `z3`/`cvc5`/`tlc` are absent, strict multi-file TLC split matching `BundleTraceSpec`), Perfetto/Chrome Trace & OTLP JSON export/import (orphan & self-cycle gap markers), and fail-closed `replayfold gate` with overflow-safe p99 regression budgets.
+- **Flagship documentation & assets (Milestone 19):**
+  - Added `docs/USER_GUIDE.md`, `docs/EMBEDDING_GUIDE.md`, `docs/RELEASE_NOTES_v1.0.0.md`, `docs/assets/replayfold-mark.svg`, refreshed `docs/assets/architecture.svg`, and 2× HiDPI (`2880×1800`) Workbench screenshots.
+
+### Fixed
+- Closed all M18 and README/web audit items: Windows loopback RST drain on rejected POST bodies (`tools/studio_server.py`), dark `--status-conflict-border` raised to `#b074e8` (`L1`), OS-dark CSS fallback shadows/tokens (`L2`), SVG play/pause icons in `updatePlayButton()` (`L3`), and updated `plugins/README.md` (`L4`).
+- Removed legacy `docs/assets/replayfold-demo.gif` from `README.md` and `docs/assets/`.
+
+### Version Synchronization
+- Synchronized package/build versions to `1.0.0` across `CMakeLists.txt`, `types.hpp`, `otel_interop.cpp`, `replayfold_c.cpp`, `report.py`, `workbench/`, `vcpkg`, `conan`, `Containerfile`, `bindings/`, `mcp/`, and `scripts/package_release.py` while keeping C99 ABI at backward-compatible **v1.2**.
 
 ## [0.1.0] - 2026-12-25 (Local Release Candidate)
 

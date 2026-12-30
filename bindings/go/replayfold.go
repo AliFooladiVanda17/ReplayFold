@@ -297,11 +297,36 @@ func (r *Recorder) Close() error {
 	return statusErr(C.rf_recorder_close(ptr), r.ctxPtr)
 }
 
-func bytesPtr(b []byte) (*C.uint8_t, C.size_t) {
+// cBytes copies b into C heap memory so pointers stored in C structs passed to
+// cgo never reference Go memory (satisfying cgocheck). Returns (nil, 0) for
+// empty slices. Callers must pass any non-nil returned pointer to C.free.
+func cBytes(b []byte) (*C.uint8_t, C.size_t) {
 	if len(b) == 0 {
 		return nil, 0
 	}
-	return (*C.uint8_t)(unsafe.Pointer(&b[0])), C.size_t(len(b))
+	return (*C.uint8_t)(C.CBytes(b)), C.size_t(len(b))
+}
+
+// cUint64s copies vals into C heap memory so pointers stored in C structs
+// passed to cgo never reference Go memory. Returns (nil, 0, nil) for empty
+// slices. Callers must pass any non-nil returned pointer to C.free.
+func cUint64s(vals []uint64) (*C.uint64_t, C.size_t, error) {
+	if len(vals) == 0 {
+		return nil, 0, nil
+	}
+	const elemSize = unsafe.Sizeof(C.uint64_t(0))
+	if uintptr(len(vals)) > ^uintptr(0)/elemSize {
+		return nil, 0, errors.New("replayfold: uint64 slice length overflows size_t")
+	}
+	raw := C.malloc(C.size_t(uintptr(len(vals)) * elemSize))
+	if raw == nil {
+		return nil, 0, errors.New("replayfold: out of memory allocating uint64 buffer")
+	}
+	dst := unsafe.Slice((*C.uint64_t)(raw), len(vals))
+	for i, v := range vals {
+		dst[i] = C.uint64_t(v)
+	}
+	return (*C.uint64_t)(raw), C.size_t(len(vals)), nil
 }
 
 // Record records a generic operation event.
@@ -313,8 +338,14 @@ func (r *Recorder) Record(op string, input, output []byte) (uint64, error) {
 	}
 	cop := C.CString(op)
 	defer C.free(unsafe.Pointer(cop))
-	inP, inN := bytesPtr(input)
-	outP, outN := bytesPtr(output)
+	inP, inN := cBytes(input)
+	if inP != nil {
+		defer C.free(unsafe.Pointer(inP))
+	}
+	outP, outN := cBytes(output)
+	if outP != nil {
+		defer C.free(unsafe.Pointer(outP))
+	}
 	var evID C.uint64_t
 	if err := statusErr(C.rf_recorder_record_op(r.ptr, cop, inP, inN, outP, outN, &evID), r.ctxPtr); err != nil {
 		return 0, err
@@ -337,7 +368,10 @@ func (r *Recorder) Send(op string, nodeID uint64, payload []byte, parent *TraceC
 		parentC = parent.toC()
 		pParent = &parentC
 	}
-	pIn, pN := bytesPtr(payload)
+	pIn, pN := cBytes(payload)
+	if pIn != nil {
+		defer C.free(unsafe.Pointer(pIn))
+	}
 	var outC C.rf_trace_ctx_t
 	var evID C.uint64_t
 	rc := C.rf_recorder_record_send(r.ptr, cop, C.uint64_t(nodeID), pParent, pIn, pN, &outC, &evID)
@@ -357,7 +391,10 @@ func (r *Recorder) Recv(op string, rxCtx TraceContext, payload []byte) (uint64, 
 	cop := C.CString(op)
 	defer C.free(unsafe.Pointer(cop))
 	cRx := rxCtx.toC()
-	pIn, pN := bytesPtr(payload)
+	pIn, pN := cBytes(payload)
+	if pIn != nil {
+		defer C.free(unsafe.Pointer(pIn))
+	}
 	var evID C.uint64_t
 	rc := C.rf_recorder_record_recv(r.ptr, cop, &cRx, pIn, pN, &evID)
 	if err := statusErr(rc, r.ctxPtr); err != nil {
@@ -375,13 +412,19 @@ func (r *Recorder) Checkpoint(op string, stateJSON []byte, deps []uint64) (uint6
 	}
 	cop := C.CString(op)
 	defer C.free(unsafe.Pointer(cop))
-	sP, sN := bytesPtr(stateJSON)
-	var dP *C.uint64_t
-	if len(deps) > 0 {
-		dP = (*C.uint64_t)(unsafe.Pointer(&deps[0]))
+	sP, sN := cBytes(stateJSON)
+	if sP != nil {
+		defer C.free(unsafe.Pointer(sP))
+	}
+	dP, dN, err := cUint64s(deps)
+	if err != nil {
+		return 0, err
+	}
+	if dP != nil {
+		defer C.free(unsafe.Pointer(dP))
 	}
 	var evID C.uint64_t
-	rc := C.rf_recorder_record_checkpoint(r.ptr, cop, sP, sN, dP, C.size_t(len(deps)), &evID)
+	rc := C.rf_recorder_record_checkpoint(r.ptr, cop, sP, sN, dP, dN, &evID)
 	if err := statusErr(rc, r.ctxPtr); err != nil {
 		return 0, err
 	}
@@ -415,7 +458,6 @@ func (s *Span) End() {
 		}
 		cop := C.CString(s.exitOp)
 		defer C.free(unsafe.Pointer(cop))
-		var dep C.uint64_t = C.uint64_t(s.enterID)
 		var desc C.rf_event_desc_t
 		desc.struct_size = C.uint32_t(unsafe.Sizeof(desc))
 		desc.abi_version = C.uint32_t(C.RF_ABI_VERSION)
@@ -423,8 +465,13 @@ func (s *Span) End() {
 		desc.op_descriptor = cop
 		desc.op_descriptor_len = C.size_t(len(s.exitOp))
 		if s.enterID != 0 {
-			desc.causal_deps = &dep
-			desc.causal_dep_count = 1
+			depPtr, depCount, err := cUint64s([]uint64{s.enterID})
+			if err != nil {
+				return
+			}
+			defer C.free(unsafe.Pointer(depPtr))
+			desc.causal_deps = depPtr
+			desc.causal_dep_count = depCount
 		}
 		_ = C.rf_recorder_record_event(s.rec.ptr, &desc, nil)
 	})
@@ -497,7 +544,10 @@ func (s *ShmRing) Publish(kind uint32, op string, payload []byte, tc *TraceConte
 	}
 	cop := C.CString(op)
 	defer C.free(unsafe.Pointer(cop))
-	inP, inN := bytesPtr(payload)
+	inP, inN := cBytes(payload)
+	if inP != nil {
+		defer C.free(unsafe.Pointer(inP))
+	}
 	var desc C.rf_event_desc_t
 	desc.struct_size = C.uint32_t(unsafe.Sizeof(desc))
 	desc.abi_version = C.uint32_t(C.RF_ABI_VERSION)

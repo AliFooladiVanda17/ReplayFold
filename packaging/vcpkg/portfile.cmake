@@ -1,4 +1,4 @@
-# Starter vcpkg port skeleton for ReplayFold 0.1.0.
+# Starter vcpkg port skeleton for ReplayFold 1.0.0.
 # Replace REF and SHA512 with a published release tag commit and archive hash
 # before submitting to a vcpkg registry or overlay port.
 # ReplayFold unconditionally builds both static (core, c_static) and shared

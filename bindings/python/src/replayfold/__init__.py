@@ -1,4 +1,4 @@
-"""ReplayFold Python SDK (ABI-stable ctypes binding over replayfold_c v1.1)."""
+"""ReplayFold Python SDK (ABI-stable ctypes binding over replayfold_c v1.2)."""
 
 from .sdk import (
     BundleSummary,

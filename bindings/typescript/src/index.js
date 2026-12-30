@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export const RF_ABI_VERSION_MAJOR = 1;
-export const RF_ABI_VERSION_MINOR = 1;
+export const RF_ABI_VERSION_MINOR = 2;
 export const RF_ABI_VERSION = (RF_ABI_VERSION_MAJOR << 16) | RF_ABI_VERSION_MINOR;
 export const RF_WIRE_HEADER_BYTES = 32;
 export const RF_TRACEPARENT_LEN = 55;
@@ -29,6 +29,7 @@ export const EventKind = Object.freeze({
   METADATA: 9,
   SEND: 10,
   RECV: 11,
+  TRIGGER: 12,
 });
 
 export const TraceCtxFlag = Object.freeze({

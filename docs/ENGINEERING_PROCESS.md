@@ -1,5 +1,7 @@
 # Engineering Process & Independent Verification
 
+> **Historical note (Milestones 0–9 snapshot):** Counts below reflect Milestone 9 (`38` exports, `7/7` Studio JS tests). For current `v1.0.0` verification totals (`27/27` CTest, `53` `rf_*` exports, `86/86` Python, `18/18` Workbench JS), see [VERIFICATION_MATRIX.md](VERIFICATION_MATRIX.md) and [STATUS.md](STATUS.md).
+
 ReplayFold was built incrementally across Milestones 0–9 using a multi-agent engineering workflow anchored on explicit correctness contracts, atomic local Git commits, independent oracles, and strict read-only post-fix audits.
 
 ---

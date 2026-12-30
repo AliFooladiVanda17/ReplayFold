@@ -1,6 +1,6 @@
 {
   "name": "@replayfold/sdk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "TypeScript/Node.js SDK for ReplayFold (W3C & 32-byte wire codecs, AsyncLocalStorage, RFTB v1 writer, CLI bridge, optional native FFI loader)",
   "type": "module",
   "main": "./src/index.js",

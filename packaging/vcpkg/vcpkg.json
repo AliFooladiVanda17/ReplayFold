@@ -1,6 +1,6 @@
 {
   "name": "replayfold",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Deterministic replay, hierarchical trace folding, causal fault minimization, formal trace validation, and ABI-stable C99 embeddable SDK.",
   "homepage": "https://github.com/AliFooladiVanda17/ReplayFold",
   "license": "MIT",

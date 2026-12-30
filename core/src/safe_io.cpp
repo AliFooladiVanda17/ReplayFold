@@ -31,6 +31,61 @@ Verdict SetIoErr(Verdict v, Diagnostic& error, std::string code, std::string msg
   return v;
 }
 
+std::filesystem::path NormalizeAppleRootSystemSymlink(const std::filesystem::path& input) {
+#ifdef __APPLE__
+  if (!input.is_absolute()) {
+    return input;
+  }
+  const std::string& raw = input.native();
+  struct RootAlias {
+    const char* link_path;
+    std::size_t link_len;
+    std::string_view expected_target;
+    const char* canonical_prefix;
+  };
+  static constexpr RootAlias kAliases[] = {
+      {"/var", 4U, "private/var", "/private/var"},
+      {"/tmp", 4U, "private/tmp", "/private/tmp"},
+  };
+  for (const auto& alias : kAliases) {
+    const bool exact = (raw.size() == alias.link_len &&
+                        raw.compare(0U, alias.link_len, alias.link_path, alias.link_len) == 0);
+    const bool under = raw.size() > alias.link_len &&
+                       raw.compare(0U, alias.link_len, alias.link_path, alias.link_len) == 0 &&
+                       raw[alias.link_len] == '/';
+    if (!exact && !under) {
+      continue;
+    }
+    struct stat st = {};
+    if (::lstat(alias.link_path, &st) != 0 || !S_ISLNK(st.st_mode) || st.st_uid != 0U) {
+      return input;
+    }
+    char target_buf[256] = {};
+    const ssize_t n = ::readlink(alias.link_path, target_buf, sizeof(target_buf) - 1U);
+    if (n <= 0) {
+      return input;
+    }
+    const std::string_view actual_target(target_buf, static_cast<std::size_t>(n));
+    if (actual_target != alias.expected_target && actual_target != alias.canonical_prefix) {
+      return input;
+    }
+    struct stat canon_st = {};
+    if (::lstat(alias.canonical_prefix, &canon_st) != 0 || !S_ISDIR(canon_st.st_mode) ||
+        canon_st.st_uid != 0U) {
+      return input;
+    }
+    std::string out(alias.canonical_prefix);
+    if (under) {
+      out.append(raw, alias.link_len, raw.size() - alias.link_len);
+    }
+    return std::filesystem::path(out);
+  }
+  return input;
+#else
+  return input;
+#endif
+}
+
 std::filesystem::path MakeTempSiblingPath(const std::filesystem::path& target,
                                           std::uint64_t attempt) {
   const std::uint64_t seq = g_tmp_counter.fetch_add(1ULL, std::memory_order_relaxed);
@@ -65,9 +120,10 @@ void BestEffortFsyncParentDir(const std::filesystem::path& file_path) {
 
 }  // namespace
 
-Verdict ReadRegularFileSafe(const std::filesystem::path& path, std::uint64_t max_bytes,
+Verdict ReadRegularFileSafe(const std::filesystem::path& raw_path, std::uint64_t max_bytes,
                             std::vector<std::uint8_t>& out_bytes, Diagnostic& error) {
   out_bytes.clear();
+  const std::filesystem::path path = NormalizeAppleRootSystemSymlink(raw_path);
 #ifdef _WIN32
   // FILE_FLAG_BACKUP_SEMANTICS allows opening directories/junctions so we can
   // classify them deterministically via handle attributes rather than failing
@@ -155,7 +211,7 @@ Verdict ReadRegularFileSafe(const std::filesystem::path& path, std::uint64_t max
     return SetIoErr(Verdict::kInternalError, error, "file_open_failed",
                     "failed to open file: " + PathToUtf8Safe(path));
   }
-  struct stat st{};
+  struct stat st = {};
   if (::fstat(fd, &st) != 0) {
     while (::close(fd) < 0 && errno == EINTR) {
     }
@@ -198,8 +254,10 @@ Verdict ReadRegularFileSafe(const std::filesystem::path& path, std::uint64_t max
 #endif
 }
 
-Verdict WriteBytesFileSafe(const std::filesystem::path& path, std::span<const std::uint8_t> bytes,
-                           bool force_overwrite, Diagnostic& error) {
+Verdict WriteBytesFileSafe(const std::filesystem::path& raw_path,
+                           std::span<const std::uint8_t> bytes, bool force_overwrite,
+                           Diagnostic& error) {
+  const std::filesystem::path path = NormalizeAppleRootSystemSymlink(raw_path);
   constexpr std::uint64_t kMaxTempAttempts = 16ULL;
 #ifdef _WIN32
   const DWORD existing_attrs = GetFileAttributesW(path.c_str());
@@ -277,7 +335,7 @@ Verdict WriteBytesFileSafe(const std::filesystem::path& path, std::span<const st
   }
   return Verdict::kClean;
 #else
-  struct stat lst{};
+  struct stat lst = {};
   if (::lstat(path.c_str(), &lst) == 0) {
     if (S_ISLNK(lst.st_mode)) {
       return SetIoErr(Verdict::kMalformedInput, error, "symlink_rejected",
@@ -376,11 +434,12 @@ Verdict WriteBytesFileSafe(const std::filesystem::path& path, std::span<const st
 #endif
 }
 
-Verdict EnsureRealDirectorySafe(const std::filesystem::path& dir_path, Diagnostic& error) {
-  if (dir_path.empty()) {
+Verdict EnsureRealDirectorySafe(const std::filesystem::path& raw_dir_path, Diagnostic& error) {
+  if (raw_dir_path.empty()) {
     return SetIoErr(Verdict::kMalformedInput, error, "invalid_directory",
                     "output directory path must not be empty");
   }
+  const std::filesystem::path dir_path = NormalizeAppleRootSystemSymlink(raw_dir_path);
   // Check every existing ancestor component for symlinks / Windows reparse points
   // before creating or entering the directory.
   std::filesystem::path cur;

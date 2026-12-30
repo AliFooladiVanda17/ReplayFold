@@ -626,7 +626,7 @@ def verify_package(archive_path: Path, sums_path: Path, version: str, os_name: s
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Package and verify ReplayFold release archives")
     ap.add_argument("--prefix", required=True, help="Path to cmake --install staging prefix")
-    ap.add_argument("--version", default="0.1.0", help="Release version without leading v")
+    ap.add_argument("--version", default="1.0.0", help="Release version without leading v")
     ap.add_argument("--os", dest="os_name", default=detect_os(), help="Target OS label")
     ap.add_argument("--arch", default=detect_arch(), help="Target arch label")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "dist"), help="Output directory (gitignored)")

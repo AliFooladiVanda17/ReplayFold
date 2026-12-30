@@ -1,8 +1,8 @@
 # ReplayFold Rust SDK (`replayfold-sys` + `replayfold`)
 
-Safe idiomatic Rust workspace over `replayfold_c` (C99 ABI v1.1) with `Arc`-guarded context lifetime, `SpanGuard` RAII, `Send`/`Sync` matching `replayfold_c.h`, SHM ring support, and W3C / 32-byte wire codecs.
+Safe idiomatic Rust workspace over `replayfold_c` (C99 ABI v1.2; backward-compatible v1.1 surface) with `Arc`-guarded context lifetime, `SpanGuard` RAII, `Send`/`Sync` matching `replayfold_c.h`, SHM ring support, and W3C / 32-byte wire codecs.
 
-> **Toolchain status:** `cargo` / `rustc` were not installed on the local Windows build host; this crate is CI-configured in `.github/workflows/ci.yml` and its `#[repr(C)]` struct sizes are cross-checked against compiler-verified `replayfold_c.h` v1.1 layouts (`assert!(size_of::<...>())`).
+> **Toolchain status:** `cargo` / `rustc` were not installed on the local Windows build host; this crate is CI-configured in `.github/workflows/ci.yml` and its `#[repr(C)]` struct sizes are cross-checked against compiler-verified `replayfold_c.h` v1.2 layouts (`assert!(size_of::<...>())`).
 
 ## Quickstart
 

@@ -1,6 +1,6 @@
-# ReplayFold Go SDK (`cgo`, ABI v1.1)
+# ReplayFold Go SDK (`cgo`, ABI v1.2)
 
-Idiomatic Go binding over `replayfold_c` (C99 ABI v1.1) with `context.Context` trace propagation, `defer span.End()`, `HTTPMiddleware`, refcounted context cleanup, and 32-byte binary + W3C codecs.
+Idiomatic Go binding over `replayfold_c` (C99 ABI v1.2; backward-compatible v1.1 surface) with `context.Context` trace propagation, `defer span.End()`, `HTTPMiddleware`, refcounted context cleanup, and 32-byte binary + W3C codecs.
 
 > **Toolchain status:** `go` was not installed on the local Windows build host; this package is CI-configured in `.github/workflows/ci.yml`.
 

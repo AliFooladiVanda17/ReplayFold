@@ -205,7 +205,7 @@ static uint32_t crc32c_wire32(const uint8_t* bytes) {
     uint32_t b = (i == 2u || i == 3u) ? 0u : (uint32_t)bytes[i];
     crc ^= b;
     for (bit = 0u; bit < 8u; ++bit) {
-      uint32_t mask = (uint32_t)-(int32_t)(crc & 1u);
+      uint32_t mask = 0u - (crc & 1u);
       crc = (crc >> 1u) ^ (0x82F63B78u & mask);
     }
   }

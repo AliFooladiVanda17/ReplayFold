@@ -5,7 +5,7 @@ function(replayfold_add_test_executable target_name source_file)
     ${target_name}
     PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_SOURCE_DIR}/core/src"
+      "${PROJECT_SOURCE_DIR}/core/src"
   )
   target_link_libraries(
     ${target_name}
@@ -31,7 +31,7 @@ replayfold_add_test_executable(test_fold test_fold.cpp)
 replayfold_add_test_executable(test_causal_reduce test_causal_reduce.cpp)
 replayfold_add_test_executable(test_monitor test_monitor.cpp)
 replayfold_add_test_executable(test_formal_and_bundle test_formal_and_bundle.cpp)
-target_compile_definitions(test_formal_and_bundle PRIVATE REPLAYFOLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(test_formal_and_bundle PRIVATE REPLAYFOLD_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 # --- Milestone 5: C99 Embeddable SDK & Legacy Integration Tests ---
 
@@ -43,7 +43,7 @@ endif()
 
 set(rf_c99_extra_sources "")
 if(WIN32)
-  list(APPEND rf_c99_extra_sources "${CMAKE_SOURCE_DIR}/examples/legacy_interposition/win_hook_table.c")
+  list(APPEND rf_c99_extra_sources "${PROJECT_SOURCE_DIR}/examples/legacy_interposition/win_hook_table.c")
 endif()
 
 add_executable(test_c_sdk_c99 test_c_sdk_c99.c ${rf_c99_extra_sources})
@@ -56,7 +56,7 @@ set_target_properties(
 )
 target_include_directories(
   test_c_sdk_c99
-  PRIVATE "${CMAKE_SOURCE_DIR}/examples/legacy_interposition"
+  PRIVATE "${PROJECT_SOURCE_DIR}/examples/legacy_interposition"
 )
 target_link_libraries(test_c_sdk_c99 PRIVATE replayfold_c_static replayfold_c_warnings)
 if(MSVC)
@@ -78,9 +78,9 @@ target_compile_definitions(test_c_sdk_disabled PRIVATE REPLAYFOLD_DISABLE=1)
 target_include_directories(
   test_c_sdk_disabled
   PRIVATE
-    "${CMAKE_SOURCE_DIR}/sdk/c/include"
-    "${CMAKE_SOURCE_DIR}/sdk/cpp/include"
-    "${CMAKE_SOURCE_DIR}/sdk/shims/include"
+    "${PROJECT_SOURCE_DIR}/sdk/c/include"
+    "${PROJECT_SOURCE_DIR}/sdk/cpp/include"
+    "${PROJECT_SOURCE_DIR}/sdk/shims/include"
 )
 target_link_libraries(test_c_sdk_disabled PRIVATE replayfold_c_warnings)
 if(MSVC)
@@ -116,7 +116,7 @@ target_include_directories(
   test_c_sdk_abi
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/include"
 )
 target_link_libraries(test_c_sdk_abi PRIVATE replayfold_c replayfold_warnings replayfold_sanitizers Threads::Threads)
 if(WIN32)
@@ -135,18 +135,18 @@ add_test(NAME test_c_sdk_abi COMMAND test_c_sdk_abi)
 add_executable(test_fuzz_corpus test_fuzz_corpus.cpp fuzz/fuzz_targets.cpp)
 target_compile_features(test_fuzz_corpus PRIVATE cxx_std_20)
 target_compile_definitions(
-  test_fuzz_corpus PRIVATE REPLAYFOLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  test_fuzz_corpus PRIVATE REPLAYFOLD_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
 target_include_directories(
   test_fuzz_corpus
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/core/src"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_fuzz_corpus
   PRIVATE
-    replayfold_core
     replayfold_c_static
     replayfold_warnings
     replayfold_sanitizers
@@ -160,12 +160,12 @@ target_include_directories(
   test_concurrency_chaos
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/core/src"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_concurrency_chaos
   PRIVATE
-    replayfold_core
     replayfold_c_static
     replayfold_warnings
     replayfold_sanitizers
@@ -175,24 +175,46 @@ add_test(NAME test_concurrency_chaos COMMAND test_concurrency_chaos)
 
 # --- Milestone 12: Distributed Context, SHM Ring, Stitcher & Isolated Replay ---
 
-replayfold_add_test_executable(test_distributed test_distributed.cpp)
-target_link_libraries(test_distributed PRIVATE replayfold_c_static Threads::Threads)
+add_executable(test_distributed test_distributed.cpp)
+target_compile_features(test_distributed PRIVATE cxx_std_20)
+target_include_directories(
+  test_distributed
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
+)
+target_link_libraries(
+  test_distributed PRIVATE replayfold_c_static replayfold_warnings Threads::Threads
+)
+add_test(NAME test_distributed COMMAND test_distributed)
 
 # --- Milestone 17: Flight Recorder, Time-Travel & Counterfactual Replay ---
 
-replayfold_add_test_executable(test_flight_and_time_travel test_flight_and_time_travel.cpp)
-target_link_libraries(test_flight_and_time_travel PRIVATE replayfold_c_static Threads::Threads)
+add_executable(test_flight_and_time_travel test_flight_and_time_travel.cpp)
+target_compile_features(test_flight_and_time_travel PRIVATE cxx_std_20)
+target_include_directories(
+  test_flight_and_time_travel
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/core/include"
+    "${PROJECT_SOURCE_DIR}/core/src"
+)
+target_link_libraries(
+  test_flight_and_time_travel PRIVATE replayfold_c_static replayfold_warnings Threads::Threads
+)
+add_test(NAME test_flight_and_time_travel COMMAND test_flight_and_time_travel)
 
 # --- Milestone 15: Native C99 Plugin ABI & Protocol Decoder Fuzz Test ---
 
 add_executable(
   test_plugin_abi
   test_plugin_abi.cpp
-  "${CMAKE_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
+  "${PROJECT_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
 )
 target_compile_features(test_plugin_abi PRIVATE cxx_std_20)
 set_source_files_properties(
-  "${CMAKE_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
+  "${PROJECT_SOURCE_DIR}/plugins/official/protocol-decoder/protocol_decoder.c"
   PROPERTIES
     LANGUAGE C
     COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/TC;/W4;/WX,-std=c99;-pedantic-errors;-Werror>"
@@ -201,8 +223,8 @@ target_include_directories(
   test_plugin_abi
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_SOURCE_DIR}/core/src"
-    "${CMAKE_SOURCE_DIR}/plugins/sdk"
+    "${PROJECT_SOURCE_DIR}/core/src"
+    "${PROJECT_SOURCE_DIR}/plugins/sdk"
 )
 target_link_libraries(
   test_plugin_abi
@@ -253,7 +275,7 @@ endif()
 add_executable(test_m18_core test_m18_core.cpp)
 target_include_directories(
   test_m18_core
-  PRIVATE "${CMAKE_SOURCE_DIR}/core/src"
+  PRIVATE "${PROJECT_SOURCE_DIR}/core/src"
 )
 target_link_libraries(
   test_m18_core

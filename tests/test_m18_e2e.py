@@ -24,10 +24,23 @@ import studio_server as ss  # noqa: E402
 
 
 def _default_cli() -> Path:
-    env = os.environ.get("REPLAYFOLD_CLI")
-    if env:
-        return Path(env)
-    return REPO_ROOT / "build" / "win-msvc-release" / ("replayfold.exe" if os.name == "nt" else "replayfold")
+    for var in ("REPLAYFOLD_BIN", "REPLAYFOLD_CLI"):
+        env = os.environ.get(var)
+        if env:
+            return Path(env)
+    for rel in (
+        "build/win-msvc-release/replayfold.exe",
+        "build/win-clang-release/replayfold.exe",
+        "build/linux-gcc-release/replayfold",
+        "build/linux-gcc-debug/replayfold",
+        "build/linux-clang-asan/replayfold",
+        "build/macos-clang-release/replayfold",
+        "build/macos-clang-debug/replayfold",
+    ):
+        cand = REPO_ROOT / rel
+        if cand.is_file():
+            return cand
+    raise unittest.SkipTest("No built replayfold CLI found")
 
 
 def _mcp_call(cli: Path, root: Path, calls: list[dict], extra_args: list[str] | None = None) -> list[dict]:

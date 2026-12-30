@@ -486,7 +486,9 @@
     }
     const frames = getFrames(getActiveReport());
     refs.btnPlay.disabled = frames.length <= 1;
-    refs.btnPlay.textContent = state.playing ? "❚❚ Pause" : "▶ Play";
+    clearNode(refs.btnPlay);
+    refs.btnPlay.appendChild(rfIcon(state.playing ? "pause" : "play", 13));
+    refs.btnPlay.appendChild(document.createTextNode(state.playing ? "Pause" : "Play"));
     refs.btnPlay.setAttribute("aria-pressed", state.playing ? "true" : "false");
     refs.btnPlay.setAttribute("aria-label", state.playing ? "Pause trace playback" : "Play trace step by step");
   }
@@ -557,7 +559,7 @@
         schema: "replayfold.viewer_bundle",
         schema_version: 1,
         default_dataset_id: "single",
-        tool_version: (raw.metadata && asStr(raw.metadata.tool_version)) || "0.1.0",
+        tool_version: (raw.metadata && asStr(raw.metadata.tool_version)) || "1.0.0",
         static_precomputed: true,
         datasets: [
           {
@@ -3252,7 +3254,7 @@
 
     const footerMeta = document.getElementById("footer-meta");
     if (footerMeta) {
-      const ver = (report.metadata && asStr(report.metadata.tool_version)) || "0.1.0";
+      const ver = (report.metadata && asStr(report.metadata.tool_version)) || "1.0.0";
       footerMeta.textContent = "ReplayFold v" + ver + " · replayfold.report v1 · replayfold.verification v1 · offline CSP";
     }
 

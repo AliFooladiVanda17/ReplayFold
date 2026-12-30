@@ -21,13 +21,14 @@ else()
   target_compile_options(consumer_c99_shared PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 if(WIN32)
-  add_custom_command(
-    TARGET consumer_c99_shared
-    POST_BUILD
+  add_custom_target(
+    copy_replayfold_c_dll
+    ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       $<TARGET_FILE:ReplayFold::c_shared>
-      $<TARGET_FILE_DIR:consumer_c99_shared>
+      "${CMAKE_CURRENT_BINARY_DIR}/$<TARGET_FILE_NAME:ReplayFold::c_shared>"
   )
+  add_dependencies(consumer_c99_shared copy_replayfold_c_dll)
 endif()
 add_test(NAME consumer_c99_shared COMMAND consumer_c99_shared)
 
@@ -70,13 +71,7 @@ else()
   )
 endif()
 if(WIN32)
-  add_custom_command(
-    TARGET consumer_cpp11_noexc
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_FILE:ReplayFold::c_shared>
-      $<TARGET_FILE_DIR:consumer_cpp11_noexc>
-  )
+  add_dependencies(consumer_cpp11_noexc copy_replayfold_c_dll)
 endif()
 add_test(NAME consumer_cpp11_noexc COMMAND consumer_cpp11_noexc)
 

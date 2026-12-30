@@ -1,4 +1,4 @@
-"""Low-level ctypes definitions matching sdk/c/include/replayfold/replayfold_c.h (ABI v1.1)."""
+"""Low-level ctypes definitions matching sdk/c/include/replayfold/replayfold_c.h (ABI v1.2)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 from typing import Optional
 
 RF_ABI_VERSION_MAJOR = 1
-RF_ABI_VERSION_MINOR = 1
+RF_ABI_VERSION_MINOR = 2
 RF_ABI_VERSION = (RF_ABI_VERSION_MAJOR << 16) | RF_ABI_VERSION_MINOR
 
 RF_WIRE_HEADER_BYTES = 32
@@ -44,6 +44,7 @@ RF_EVENT_THREAD_EXIT = 8
 RF_EVENT_METADATA = 9
 RF_EVENT_SEND = 10
 RF_EVENT_RECV = 11
+RF_EVENT_TRIGGER = 12
 
 # Trace context flags
 RF_TRACE_CTX_FLAG_SAMPLED = 0x01

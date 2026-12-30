@@ -2307,15 +2307,18 @@ function renderPanelInto(panelId, body) {
     const pad = el("div", { class: "panel-pad" });
     if (state.gitStatus?.bundle_correlation) {
       const bc = state.gitStatus.bundle_correlation;
-      pad.append(
-        el("h3", { class: "section-title" }, text("Bundle ↔ Commit Correlation")),
-        makeKvList([
-          ["bundle", bc.bundle],
-          ["HEAD", bc.head],
-          ["merkle_root", shortDigest(bc.merkle_root, 16)],
-          ["note", bc.note],
-        ])
-      );
+      const kv = makeKvList([
+        ["bundle", bc.bundle],
+        ["HEAD", bc.head],
+        ["merkle_root", shortDigest(bc.merkle_root, 16)],
+        ["note", bc.note],
+      ]);
+      const firstDd = kv.querySelector("dd");
+      if (firstDd) {
+        firstDd.classList.add("kv-ellipsis");
+        firstDd.title = String(bc.bundle || "");
+      }
+      pad.append(el("h3", { class: "section-title" }, text("Bundle ↔ Commit Correlation")), kv);
     }
     pad.append(el("h3", { class: "section-title" }, text("Recent Commits")));
     const cl = el("ul", { class: "item-list mono" });
@@ -3571,28 +3574,67 @@ function drawTopology(canvas) {
   const boxH = w < 440 ? 34 : 52;
   const hits = [];
 
+  const pairCounts = new Map();
   for (const ed of lay.edges) {
-    const mx = (ed.x1 + ed.x2) * 0.5;
-    const my = (ed.y1 + ed.y2) * 0.5;
+    const pk = ed.srcId < ed.dstId ? `${ed.srcId}|${ed.dstId}` : `${ed.dstId}|${ed.srcId}`;
+    pairCounts.set(pk, (pairCounts.get(pk) || 0) + 1);
+  }
+  const pairSeen = new Map();
+
+  for (const ed of lay.edges) {
+    const pk = ed.srcId < ed.dstId ? `${ed.srcId}|${ed.dstId}` : `${ed.dstId}|${ed.srcId}`;
+    const totalInPair = pairCounts.get(pk) || 1;
+    const idxInPair = pairSeen.get(pk) || 0;
+    pairSeen.set(pk, idxInPair + 1);
+    const dx = ed.x2 - ed.x1;
+    const dy = ed.y2 - ed.y1;
+    const segLen = Math.hypot(dx, dy) || 1;
+    // Canonical normal based on min->max endpoint order so bidirectional pairs always split apart.
+    const fwd = ed.srcId < ed.dstId;
+    const cdx = fwd ? dx : -dx;
+    const cdy = fwd ? dy : -dy;
+    const nx = -cdy / segLen;
+    const ny = cdx / segLen;
+    const sep = totalInPair > 1 ? (idxInPair - (totalInPair - 1) * 0.5) * 34 : 0;
+    const cx1 = ed.x1 + dx * 0.35 + nx * sep;
+    const cy1 = ed.y1 + dy * 0.35 + ny * sep;
+    const cx2 = ed.x1 + dx * 0.65 + nx * sep;
+    const cy2 = ed.y1 + dy * 0.65 + ny * sep;
     const isFaultPath = Boolean(ed.hasFault) || (violActor !== "" && (ed.srcId === violActor || ed.dstId === violActor));
     const edgeCol = isFaultPath ? (dark ? "#fb7185" : "#e11d48") : dark ? "#5b677b" : "#8b98ab";
     ctx.strokeStyle = edgeCol;
     ctx.lineWidth = isFaultPath ? 2 : 1.5;
     ctx.beginPath();
     ctx.moveTo(ed.x1, ed.y1);
-    ctx.bezierCurveTo(mx, ed.y1, mx, ed.y2, ed.x2, ed.y2);
+    ctx.bezierCurveTo(cx1, cy1, cx2, cy2, ed.x2, ed.y2);
     ctx.stroke();
-    ctx.fillStyle = dark ? "#cbd5e1" : "#334155";
-    ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
-    ctx.fillText(`${ed.count}`, mx - 6, my - 8);
+    // Place count pill cleanly on the curve midpoint (bezier at t=0.5).
+    const lx = 0.125 * ed.x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * ed.x2;
+    const ly = 0.125 * ed.y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * ed.y2 + (totalInPair > 1 ? 0 : -11);
+    const lbl = `${ed.count}`;
+    ctx.font = "600 10px ui-monospace, Menlo, Consolas, monospace";
+    const pw = Math.max(16, ctx.measureText(lbl).width + 8);
+    ctx.fillStyle = dark ? "#181c24" : "#ffffff";
+    ctx.strokeStyle = isFaultPath ? (dark ? "rgba(251,113,133,0.45)" : "rgba(225,29,72,0.35)") : dark ? "#343d4f" : "#d0d7de";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(lx - pw * 0.5, ly - 8, pw, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = dark ? "#e6eaf2" : "#161b26";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(lbl, lx, ly + 0.5);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
     if (isFaultPath && !state.reducedMotion && pulseRemainingSec > 0) {
       const env = Math.min(1, pulseRemainingSec / 0.5);
       ctx.globalAlpha = env;
       for (let k = 0; k < 2; ++k) {
         const u = (flowPhase / 1.8 + k * 0.5) % 1;
         const mu = 1 - u;
-        const px = mu * mu * mu * ed.x1 + 3 * mu * mu * u * mx + 3 * mu * u * u * mx + u * u * u * ed.x2;
-        const py = mu * mu * mu * ed.y1 + 3 * mu * mu * u * ed.y1 + 3 * mu * u * u * ed.y2 + u * u * u * ed.y2;
+        const px = mu * mu * mu * ed.x1 + 3 * mu * mu * u * cx1 + 3 * mu * u * u * cx2 + u * u * u * ed.x2;
+        const py = mu * mu * mu * ed.y1 + 3 * mu * mu * u * cy1 + 3 * mu * u * u * cy2 + u * u * u * ed.y2;
         ctx.fillStyle = dark ? "#fda4af" : "#be123c";
         ctx.beginPath();
         ctx.arc(px, py, 3, 0, Math.PI * 2);
@@ -3746,7 +3788,7 @@ function buildPaletteEntries() {
     { group: "Theme & Motion", label: `Toggle Reduced Motion (${state.reducedMotion ? "OFF" : "ON"})`, detail: "Motion", action: () => setReducedMotion(!state.reducedMotion) },
     { group: "Theme & Motion", label: "Keyboard Shortcuts & Visual Legend", detail: "?", action: () => $("helpDialog").showModal() },
     { group: "Plugins", label: "Manage Plugins…", detail: `${state.plugins.length} loaded`, action: () => openPluginManager() },
-    { group: "Plugins", label: "About ReplayFold", detail: "v0.1.0", action: () => openAbout() },
+    { group: "Plugins", label: "About ReplayFold", detail: "v1.0.0", action: () => openAbout() },
     ...state.plugins.flatMap((p) =>
       (p.ui?.commands || []).map((c) => ({
         group: "Plugins",

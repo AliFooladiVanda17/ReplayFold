@@ -507,10 +507,10 @@ void TestSelfOverwriteMultiBayLargeIdsAndInvalidIds() {
 
   // Multiple bays held simultaneously by one rover.
   const Trace multi_bay = MakeDispatchTrace({
-      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),
-      MakeRequest(2ULL, 2ULL, "A", "Y", 12LL),
-      MakeRelease(3ULL, 3ULL, "A", "X", 11LL),
-      MakeRequest(4ULL, 4ULL, "A", "X", 13LL),
+      MakeRequest(1ULL, 1ULL, "A", "X", 11LL),  // A claims X
+      MakeRequest(2ULL, 2ULL, "A", "Y", 12LL),  // A claims Y
+      MakeRelease(3ULL, 3ULL, "A", "X", 11LL),  // A releases X
+      MakeRequest(4ULL, 4ULL, "A", "X", 13LL),  // A re-claims X
       MakeRedeliver(5ULL, 5ULL, "A", 3ULL),     // clears X only, never Y
       MakeRequest(6ULL, 6ULL, "B", "Y", 21LL),  // Y still occupied by A -> denied
       MakeRequest(7ULL, 7ULL, "B", "X", 22LL),  // X wrongly freed -> conflict on X
@@ -553,7 +553,8 @@ void TestSelfOverwriteMultiBayLargeIdsAndInvalidIds() {
   }
 
   // non_positive_reservation_id on REQUEST (0, -1, INT64_MIN).
-  for (const ReservationId bad : {0LL, -1LL, std::numeric_limits<ReservationId>::min()}) {
+  for (const ReservationId bad :
+       std::array<ReservationId, 3>{0, -1, std::numeric_limits<ReservationId>::min()}) {
     const ReplayResult r_bad =
         RunPolicy(MakeDispatchTrace({MakeRequest(1ULL, 1ULL, "A", "X", bad)}), Policy::kFaulty);
     CHECK_EQ(r_bad.verdict, Verdict::kInvalidHistory);

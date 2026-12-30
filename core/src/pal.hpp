@@ -81,7 +81,7 @@ inline std::uint64_t MonotonicTimeNs() noexcept {
   }
   return 0ULL;
 #else
-  struct timespec ts{};
+  struct timespec ts = {};
   if (::clock_gettime(CLOCK_MONOTONIC, &ts) == 0 && ts.tv_sec >= 0 && ts.tv_nsec >= 0) {
     return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ULL +
            static_cast<std::uint64_t>(ts.tv_nsec);

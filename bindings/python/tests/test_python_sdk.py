@@ -72,7 +72,7 @@ class TestPythonSdk(unittest.TestCase):
         abi = rf.abi_version(lib_path)
         self.assertEqual(abi >> 16, 1)
         self.assertGreaterEqual(abi & 0xFFFF, 1)
-        self.assertEqual(rf.version_string(lib_path), "0.1.0")
+        self.assertEqual(rf.version_string(lib_path), "1.0.0")
 
         # 32-byte wire header & golden parity.
         tx = rf.TraceContext(

@@ -1,9 +1,9 @@
 [package]
 name = "replayfold-sys"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
-description = "Raw C99 ABI v1.1 FFI bindings for libreplayfold_c / replayfold_c.dll"
+description = "Raw C99 ABI v1.2 FFI bindings for libreplayfold_c / replayfold_c.dll (v1.1 surface)"
 links = "replayfold_c"
 
 [build-dependencies]

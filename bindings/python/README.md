@@ -1,4 +1,4 @@
-# ReplayFold Python SDK (`ctypes`, ABI v1.1)
+# ReplayFold Python SDK (`ctypes`, ABI v1.2)
 
 Zero-compiler-required Python binding over `replayfold_c.{dll,so,dylib}` with PEP 561 type annotations (`py.typed`), context-managed lifetime safety, `@trace`, SHM sidecar producer support, W3C + 32-byte wire codecs, monitor, replay, and `.rfbundle` v1 verification.
 

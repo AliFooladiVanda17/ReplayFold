@@ -1,5 +1,5 @@
 export declare const RF_ABI_VERSION_MAJOR: 1;
-export declare const RF_ABI_VERSION_MINOR: 1;
+export declare const RF_ABI_VERSION_MINOR: 2;
 export declare const RF_ABI_VERSION: number;
 export declare const RF_WIRE_HEADER_BYTES: 32;
 export declare const RF_TRACEPARENT_LEN: 55;
@@ -16,6 +16,7 @@ export declare const EventKind: Readonly<{
   readonly METADATA: 9;
   readonly SEND: 10;
   readonly RECV: 11;
+  readonly TRIGGER: 12;
 }>;
 export type EventKindValue = (typeof EventKind)[keyof typeof EventKind];
 

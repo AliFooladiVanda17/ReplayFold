@@ -31,7 +31,7 @@ ReplayFold's deterministic engine, reducer, CLI, and offline viewer require **no
 ## 3. Automated Checks vs Pending Human Decisions
 
 ### Automated verification (what has run)
-- Local Windows builds & CTest (`23/23` executables) across all 6 local configs (`win-msvc-{debug,release}`, `win-clang-{debug,release}`, `win-clang-asan-rel`, `win-clang-ubsan-mt`), Python oracle/integration suites, Node Studio tests, and `scripts/package_release.py --verify-package`, as recorded in [docs/STATUS.md](docs/STATUS.md) and [docs/VERIFICATION_MATRIX.md](docs/VERIFICATION_MATRIX.md).
+- Local Windows builds & CTest (`27/27` executables) across all 6 local configs (`win-msvc-{debug,release}`, `win-clang-{debug,release}`, `win-clang-asan-rel`, `win-clang-ubsan-mt`), Python oracle/integration suites, Node Workbench tests, and `scripts/package_release.py --verify-package`, as recorded in [docs/STATUS.md](docs/STATUS.md) and [docs/VERIFICATION_MATRIX.md](docs/VERIFICATION_MATRIX.md).
 - Reproducible release-mode benchmarks verified from raw JSON in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md).
 
 ### Pending human review & decisions (not performed by AI agents)

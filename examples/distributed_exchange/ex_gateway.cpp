@@ -19,7 +19,8 @@ int main(int argc, char** argv) {
   std::uint64_t seq = 1ULL;
 
   for (int i = 1; i <= order_count; ++i) {
-    replayfold::AdvanceHlc(hlc_ns + static_cast<std::uint64_t>(i) * 10000ULL, hlc_ns, hlc_log);
+    replayfold::AdvanceHlc(hlc_ns + static_cast<std::uint64_t>(i) * std::uint64_t{10000}, hlc_ns,
+                           hlc_log);
     ex::Packet p;
     p.msg_type = ex::kMsgOrderNew;
     p.side = (i % 2 == 1) ? 0U : 1U;
@@ -58,7 +59,7 @@ int main(int argc, char** argv) {
   done.ctx.trace_id_lo = 999999ULL;
   done.ctx.origin_node_id = ex::kNodeGateway;
   done.ctx.origin_event_id = seq;
-  done.ctx.hlc_ns = hlc_ns + 50000ULL;
+  done.ctx.hlc_ns = hlc_ns + std::uint64_t{50000};
   done.ctx.flags = replayfold::kTraceCtxFlagSampled | replayfold::kTraceCtxFlagHasHlc;
   (void)ex::SendIpcPacket(*ipc_out, done);
 

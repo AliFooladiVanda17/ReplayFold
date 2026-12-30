@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "replayfold"
-version = "0.1.0"
-description = "ABI-stable ctypes SDK binding for ReplayFold (C99 ABI v1.1)"
+version = "1.0.0"
+description = "ABI-stable ctypes SDK binding for ReplayFold (C99 ABI v1.2)"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

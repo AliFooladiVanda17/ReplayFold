@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "replayfold-mcp"
-version = "0.1.0"
+version = "1.0.0"
 description = "Zero-dependency, security-hardened Model Context Protocol (MCP) server for ReplayFold"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -316,7 +316,7 @@ rf_status_t RecordStatusToRfStatus(replayfold::RecordStatus s) noexcept {
 
 void TranslateEventDesc(const rf_event_desc_t& d, replayfold::EventInput& out) noexcept {
   out = replayfold::EventInput{};
-  const std::uint32_t kind = (d.kind == 0U) ? RF_EVENT_OP : d.kind;
+  const std::uint32_t kind = (d.kind == 0U) ? static_cast<std::uint32_t>(RF_EVENT_OP) : d.kind;
   out.kind = static_cast<replayfold::CpgEventKind>(kind);
   if (d.op_descriptor != nullptr && d.op_descriptor_len > 0U) {
     out.op_descriptor = std::string_view(d.op_descriptor, d.op_descriptor_len);
@@ -350,7 +350,7 @@ bool ValidateEventDesc(const rf_event_desc_t* desc, rf_status_t& err) noexcept {
     err = RF_ERR_INVALID_ARG;
     return false;
   }
-  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_RECV)) {
+  if (desc->kind != 0U && (desc->kind < RF_EVENT_OP || desc->kind > RF_EVENT_TRIGGER)) {
     err = RF_ERR_INVALID_ARG;
     return false;
   }
@@ -532,7 +532,7 @@ RF_API uint32_t RF_CALL rf_abi_version(void) {
 }
 
 RF_API const char* RF_CALL rf_version_string(void) {
-  return "0.1.0";
+  return "1.0.0";
 }
 
 RF_API const char* RF_CALL rf_status_string(rf_status_t status) {
@@ -1147,7 +1147,8 @@ RF_API rf_status_t RF_CALL rf_monitor_feed_event(rf_monitor_t* mon, uint64_t eve
     ev.event_id = event_id;
     ev.actor_id = actor_id;
     ev.seq_in_actor = seq_in_actor;
-    ev.kind = static_cast<replayfold::CpgEventKind>((desc->kind == 0U) ? RF_EVENT_OP : desc->kind);
+    ev.kind = static_cast<replayfold::CpgEventKind>(
+        (desc->kind == 0U) ? static_cast<std::uint32_t>(RF_EVENT_OP) : desc->kind);
     if (desc->op_descriptor != nullptr && desc->op_descriptor_len > 0U) {
       ev.op_descriptor.assign(desc->op_descriptor, desc->op_descriptor_len);
     }

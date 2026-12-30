@@ -879,7 +879,8 @@ struct Recorder::Impl {
     if (emitted == std::numeric_limits<std::uint64_t>::max()) {
       return true;
     }
-    const std::uint64_t trimmed_first = std::max(first_seq, emitted + 1ULL);
+    const std::uint64_t trimmed_first =
+        std::max<std::uint64_t>(first_seq, emitted + std::uint64_t{1});
     if (trimmed_first > last_seq) {
       return true;
     }
