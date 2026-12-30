@@ -155,7 +155,7 @@ Verdict ReadRegularFileSafe(const std::filesystem::path& path, std::uint64_t max
     return SetIoErr(Verdict::kInternalError, error, "file_open_failed",
                     "failed to open file: " + PathToUtf8Safe(path));
   }
-  struct stat st{};
+  struct stat st = {};
   if (::fstat(fd, &st) != 0) {
     while (::close(fd) < 0 && errno == EINTR) {
     }
@@ -277,7 +277,7 @@ Verdict WriteBytesFileSafe(const std::filesystem::path& path, std::span<const st
   }
   return Verdict::kClean;
 #else
-  struct stat lst{};
+  struct stat lst = {};
   if (::lstat(path.c_str(), &lst) == 0) {
     if (S_ISLNK(lst.st_mode)) {
       return SetIoErr(Verdict::kMalformedInput, error, "symlink_rejected",

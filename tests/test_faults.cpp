@@ -221,10 +221,10 @@ void TestDuplicationFaultFamily() {
   // Duplicate STEP (distinct event_id) after RESTART: positive under faulty, negative under fixed.
   const Trace dup_step_faulty =
       MakeTrace(Model::kRetry, {
-                                   MakeStep(1ULL, 10ULL, "0", 42LL),
-                                   MakeSave(2ULL, 20ULL, "0"),
-                                   MakeRestart(3ULL, 30ULL, "0"),
-                                   MakeStep(4ULL, 40ULL, "0", 42LL),
+                                   MakeStep(1ULL, 10ULL, "0", 42LL),  // initial step
+                                   MakeSave(2ULL, 20ULL, "0"),        // checkpoint saved
+                                   MakeRestart(3ULL, 30ULL, "0"),     // actor restart
+                                   MakeStep(4ULL, 40ULL, "0", 42LL),  // first duplicate
                                    MakeStep(5ULL, 50ULL, "0", 42LL),  // second duplicate record
                                });
   const ReplayResult r_df = Run(dup_step_faulty, Policy::kFaulty);

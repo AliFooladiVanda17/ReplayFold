@@ -591,7 +591,7 @@ Verdict VerifyAndPinEntrypoint(const std::filesystem::path& plugin_dir,
     return SetErr(Verdict::kMalformedInput, error, "entrypoint_open_failed",
                   "failed to open entrypoint without following symlinks");
   }
-  struct stat st{};
+  struct stat st = {};
   if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
     ::close(fd);
     return SetErr(Verdict::kMalformedInput, error, "entrypoint_not_regular",
@@ -1306,7 +1306,7 @@ PluginRunResult ExecuteJsonRpcProcess(const LoadedPluginRecord& record,
     if (masked) {
       if (got_epipe) {
 #if defined(__linux__)
-        struct timespec zero_ts{};
+        struct timespec zero_ts = {};
         (void)::sigtimedwait(&pset, nullptr, &zero_ts);
 #else
         // Only call sigwait if SIGPIPE is actually pending (never block when host set SIG_IGN).

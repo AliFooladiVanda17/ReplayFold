@@ -533,7 +533,7 @@ Verdict ShmRing::Open(std::string_view name, std::unique_ptr<ShmRing>& out, Diag
   if (impl->fd < 0) {
     return SetErr(Verdict::kMalformedInput, error, "shm_not_found", "SHM ring not found");
   }
-  struct stat st{};
+  struct stat st = {};
   if (::fstat(impl->fd, &st) != 0 || st.st_size < 0 ||
       static_cast<std::uint64_t>(st.st_size) < static_cast<std::uint64_t>(kHeaderSize)) {
     return SetErr(Verdict::kMalformedInput, error, "shm_truncated", "SHM segment smaller than hdr");
