@@ -21,8 +21,10 @@ struct JsonNumber {
   std::optional<std::int64_t> int_val;
 };
 
+struct JsonObjectMember;
+
 struct JsonValue {
-  using Object = std::vector<std::pair<std::string, JsonValue>>;
+  using Object = std::vector<JsonObjectMember>;
   using Array = std::vector<JsonValue>;
   using Storage = std::variant<std::monostate, bool, JsonNumber, std::string, Array, Object>;
 
@@ -64,6 +66,13 @@ struct JsonValue {
   }
 
   [[nodiscard]] const JsonValue* Find(std::string_view key) const noexcept;
+};
+
+// Plain aggregate (rather than std::pair) avoids recursive C++20 conditionally-explicit
+// default-constructibility SFINAE cycles with std::variant under libstdc++-14 / Clang 18.
+struct JsonObjectMember {
+  std::string first;
+  JsonValue second;
 };
 
 struct JsonParseResult {

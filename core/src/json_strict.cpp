@@ -533,7 +533,7 @@ private:
       if (!ParseValue(val)) {
         return false;
       }
-      obj.emplace_back(std::move(key), std::move(val));
+      obj.push_back(JsonObjectMember{std::move(key), std::move(val)});
 
       SkipWhitespace();
       if (pos_ >= input_.size()) {
