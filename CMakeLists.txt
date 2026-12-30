@@ -169,7 +169,7 @@ target_link_libraries(
   PRIVATE replayfold_core "$<BUILD_INTERFACE:replayfold_warnings>"
 )
 if(REPLAYFOLD_ENABLE_SANITIZERS)
-  target_link_libraries(replayfold_c PRIVATE "$<BUILD_INTERFACE:replayfold_sanitizers>")
+  target_link_libraries(replayfold_c PUBLIC "$<BUILD_INTERFACE:replayfold_sanitizers>")
 endif()
 set_target_properties(
   replayfold_c
